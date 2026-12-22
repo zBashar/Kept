@@ -79,6 +79,9 @@ static void Names()
     CHECK(Matches(Fold(L"Poster.png"), Words(L"*.png")));
     CHECK(Matches(Fold(L"\x0623\x062D\x0645\x062F"), Words(L"\x0627\x062D\x0645\x062F"))); // with and without hamza
     CHECK(Words(L"   ").empty());
+    CHECK(Newer(L"1.0.1", L"1.0.0") && Newer(L"0.10.0", L"0.9.0") && !Newer(L"1.0.0", L"1.0.0"));
+    CHECK(Newer(L"0.1.0-test.10", L"0.1.0-test.9") && Newer(L"0.1.0", L"0.1.0-test.9") && !Newer(L"0.1.0-test.9", L"0.1.0") && !Newer(L"", L"0.1.0"));
+    CHECK(Sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 }
 
 static void Listing_()
@@ -115,7 +118,8 @@ static void Listing_()
     CHECK(SamePath(ResolveTyped(L"..", f), root));
     CHECK(ResolveTyped(L"no such thing", f).empty());
     CHECK(!ResolveTyped(L"%WINDIR%", f).empty());
-    CHECK(ResolveTyped(L"c:", f) == L"c:\\");
+    CHECK(ResolveTyped(L"c:", f) == L"C:\\");
+    CHECK(ResolveTyped(f + L"\\zOO", L"") == Join(f, L"Zoo"));
 }
 
 static void Jobs()
@@ -259,8 +263,16 @@ static void Background()
     DestroyWindow(ear);
 }
 
-int wmain()
+// tests.exe update <address> <program> <version>: updates that program from a server of the test, and prints what happened.
+int wmain(int count, wchar_t** words)
 {
+    if (count == 5)
+    {
+        wstring version;
+        const Update what = UpdateFrom({ words[2] }, words[3], words[4], version);
+        printf("%d %ls\n", (int)what, version.c_str());
+        return 0;
+    }
     OleInitialize(nullptr);
     wchar_t temp[MAX_PATH], whole[MAX_PATH];
     GetTempPathW(MAX_PATH, temp);

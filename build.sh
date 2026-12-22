@@ -7,7 +7,7 @@ X=x86_64-w64-mingw32
 NAME=$(sed -n 's/#define APP_NAME "\(.*\)"/\1/p' src/version.h)
 $X-windres -c 65001 -Isrc -Ires res/app.rc -O coff -o build/res.o
 FLAGS="-std=c++20 -Os -municode -D_WIN32_WINNT=0x0A00 -DNTDDI_VERSION=0x0A000007 -DUNICODE -D_UNICODE -ffunction-sections -fdata-sections -Wall -Wno-unknown-pragmas -Wno-missing-field-initializers -Wno-cast-function-type"
-LIBS="-static -s -Wl,--gc-sections -ld2d1 -ldwrite -ldwmapi -lole32 -loleaut32 -luuid -lshell32 -lshlwapi -lcomctl32 -luxtheme -lgdi32 -ladvapi32"
+LIBS="-static -s -Wl,--gc-sections -ld2d1 -ldwrite -ldwmapi -lole32 -loleaut32 -luuid -lshell32 -lshlwapi -lcomctl32 -luxtheme -lgdi32 -ladvapi32 -lwinhttp -lbcrypt"
 # Only what changed. A changed header rebuilds everything.
 for f in src/*.cpp; do
   o=build/$(basename "$f" .cpp).o

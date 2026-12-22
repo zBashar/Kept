@@ -62,6 +62,7 @@ void Settings::Load()
             else if (key == L"hidden") hidden = n;
             else if (key == L"extensions") extensions = n;
             else if (key == L"preview") preview = n;
+            else if (key == L"tests") tests = n;
             else if (key == L"sidebar") sidebar = (float)std::clamp(n, 140, 480);
             else if (key == L"pane") pane = (float)std::clamp(n, 200, 640);
             else if (key == L"columns")
@@ -89,7 +90,7 @@ void Settings::Save() const
     auto line = [](const wchar_t* key, const wstring& value) { return key + (L"=" + value) + L"\n"; };
     auto number = [&](const wchar_t* key, int n) { return line(key, std::to_wstring(n)); };
     wstring text = line(L"window", std::to_wstring(x) + L" " + std::to_wstring(y) + L" " + std::to_wstring(width) + L" " + std::to_wstring(height));
-    text += number(L"maximized", maximized) + number(L"hidden", hidden) + number(L"extensions", extensions) + number(L"preview", preview);
+    text += number(L"maximized", maximized) + number(L"hidden", hidden) + number(L"extensions", extensions) + number(L"preview", preview) + number(L"tests", tests);
     text += number(L"sidebar", (int)sidebar) + number(L"pane", (int)pane);
     text += line(L"columns", std::to_wstring((int)columns[0]) + L" " + std::to_wstring((int)columns[1]) + L" " + std::to_wstring((int)columns[2]));
     text += line(L"view", ViewText(view));

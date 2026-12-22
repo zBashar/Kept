@@ -27,7 +27,7 @@ enum class Hot
     None, Drag, Tab, TabClose, TabAdd, Minimize, Maximize, Close,
     Back, Forward, Up, Refresh, Address, Crumb, Search, SearchClear,
     New, Cut, Copy, Paste, Rename, Delete, Sort, View, More, Preview,
-    Place, PlaceEdge, List, Column, ColumnEdge, Scroll, PaneEdge, ViewList, ViewGrid, RenameField, Look
+    Place, PlaceEdge, List, Column, ColumnEdge, Scroll, PaneEdge, ViewList, ViewGrid, RenameField, Look, Restart
 };
 
 struct Zone { Hot hot = Hot::None; int index = -1; Box box = {}; const wchar_t* tip = nullptr; };
@@ -74,6 +74,7 @@ private:
     Grid Measure(const Tab& t);
     Box BoxOf(const Grid& g, const Tab& t, int index) const; // on screen
     Box NameBox(const Grid& g, const Box& item) const;
+    std::vector<float> Columns(const Grid& g) const; // where name, modified, type and size start, and the end. Without room some have no width.
 
     // window.cpp
     Tab& Now() { return *tabs[current]; }
@@ -116,7 +117,8 @@ private:
     void DeleteFiles(bool forever);
     void Undo();
     void JobDone(JobResult& result);
-    void Notice(const wstring& text);
+    void Notice(const wstring& text, bool good = false);
+    void Restart();
     void SetView(int icons);
     void SetSort(Sort by, bool down);
     void Zoom(int steps);
@@ -184,12 +186,13 @@ private:
     ULONGLONG frame = 0, painted = 0;
     bool moving = false;      // something is still animating
 
+    wstring update;           // a newer version that waits for a restart
     std::vector<UndoList> undo;
     std::set<wstring> cut;
     DWORD pasted = 0;         // the clipboard as it was when a cut was pasted
     wstring notice, typed;
     ULONGLONG noticeAt = 0, typedAt = 0;
-    bool looking = false, active = true, closing = false;
+    bool noticeGood = false, looking = false, active = true, closing = false;
 };
 
 struct MenuLine { int id = 0; wstring text; bool checked = false, enabled = true; };

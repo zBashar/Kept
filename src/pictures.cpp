@@ -92,7 +92,11 @@ static void Fetch(const Wanted& want, Picture& picture)
         HBITMAP bitmap = nullptr;
         HRESULT hr = E_FAIL;
         if (want.thumbnail && want.inCloud) hr = factory->GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY, &bitmap); // never start a download for a picture
-        else if (want.thumbnail) hr = factory->GetImage(size, SIIGBF_RESIZETOFIT, &bitmap);
+        else if (want.thumbnail)
+        {
+            hr = factory->GetImage(size, SIIGBF_THUMBNAILONLY, &bitmap);
+            if (FAILED(hr)) hr = factory->GetImage(size, SIIGBF_RESIZETOFIT, &bitmap);
+        }
         if (FAILED(hr)) hr = factory->GetImage(size, SIIGBF_ICONONLY, &bitmap);
         if (SUCCEEDED(hr) && bitmap) { Pixels(bitmap, picture); DeleteObject(bitmap); }
         if (want.dimensions && !want.inCloud)

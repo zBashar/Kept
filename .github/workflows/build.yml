@@ -1,4 +1,7 @@
-# Builds every push, tests it on Windows, and tries the real window there.
+# Builds every push, tests it on Windows, tries the real window there, and publishes from two branches:
+#   test  a test version, for copies with "Test versions" on. It replaces the test version before it.
+#   main  a release for everyone, when the version in src/version.h is new and does not start with "0.". Otherwise nothing.
+# Copies can only find updates while the repository is public.
 name: build
 on:
   push:
@@ -6,21 +9,41 @@ permissions:
   contents: read
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/#define APP_VERSION "\(.*\)"/\1/p' src/version.h)
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No version in src/version.h"; exit 1; }
+          grep -qx "#define APP_VERSION_W L\"$v\"" src/version.h && grep -qx "#define APP_NUMBERS ${v//./,},0" src/version.h || { echo "The three lines in src/version.h do not match"; exit 1; }
+          if gh release view "v$v" >/dev/null 2>&1; then new=false; else new=true; fi
+          publish=false
+          if [ "$GITHUB_REF" = refs/heads/main ] && [[ $v != 0.* ]]; then publish=$new; fi
+          if [ "$GITHUB_REF" = refs/heads/test ]; then
+            [ $new = true ] || { echo "$v is already released. Raise src/version.h first, or nobody will see this as newer."; exit 1; }
+            n=$GITHUB_RUN_NUMBER; publish=true
+            sed -i "s/$v\"/$v-test.$n\"/; s/${v//./,},0/${v//./,},$n/" src/version.h; v=$v-test.$n
+          fi
+          cat src/version.h; echo "version=$v" >> "$GITHUB_OUTPUT"; echo "publish=$publish" >> "$GITHUB_OUTPUT"
       - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
       - run: ./build.sh test
+      - run: printf '{"version":"%s","sha256":"%s"}\n' "${{ steps.version.outputs.version }}" "$(sha256sum build/Kept.exe | cut -d' ' -f1)" | tee build/kept.json
       - uses: actions/upload-artifact@v7
         with:
           name: kept
           path: |
             build/Kept.exe
+            build/kept.json
             build/tests.exe
-            tools/try.ps1
+            tools/*.ps1
   test:
     needs: build
     runs-on: windows-latest
@@ -36,7 +59,30 @@ jobs:
           if (-not $p.WaitForExit(90000)) { $p.Kill(); Get-Content tests.txt; throw "The tests did not finish" }
           Get-Content tests.txt
           if ($p.ExitCode -ne 0) { throw "Some tests failed" }
+      - name: Updating
+        shell: pwsh
+        run: ./tools/update.ps1
       - name: The real window
         if: always()
         shell: pwsh
         run: ./tools/try.ps1 build\Kept.exe
+  publish:
+    needs: [build, test]
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      V: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - if: github.ref == 'refs/heads/main'
+        run: gh release create "v$V" build/Kept.exe build/kept.json --target "$GITHUB_SHA" --title "Kept $V" --generate-notes --latest
+      - if: github.ref == 'refs/heads/test'
+        run: |
+          gh release delete test --yes --cleanup-tag || true
+          gh release create test build/Kept.exe build/kept.json --target "$GITHUB_SHA" --title "Test version $V" --notes "For trying changes before they are released." --prerelease

@@ -315,8 +315,15 @@ Box Window::BoxOf(const Grid& g, const Tab& t, int i) const
 Box Window::NameBox(const Grid& g, const Box& b) const
 {
     if (!g.details) return { b.left + 4, b.bottom - 42, b.right - 4, b.bottom - 6 };
-    const float others = settings.columns[0] + settings.columns[1] + settings.columns[2];
-    return { b.left + 36, b.top + 2, std::max(b.left + 116, b.right - others), b.bottom - 2 };
+    return { b.left + 36, b.top + 2, Columns(g)[1], b.bottom - 2 };
+}
+
+std::vector<float> Window::Columns(const Grid& g) const
+{
+    const float left = g.area.left + g.left, right = left + g.width;
+    float w[3] = { settings.columns[0], settings.columns[1], settings.columns[2] };
+    for (int least : { 1, 0, 2 }) if (g.width - w[0] - w[1] - w[2] < 220) w[least] = 0; // the name matters most, then size, date and type
+    return { left, right - w[2] - w[1] - w[0], right - w[2] - w[1], right - w[2], right };
 }
 
 static wstring ErrorText(DWORD error)
@@ -349,12 +356,9 @@ void Window::PaintFiles()
 
     if (g.details)
     {
-        const float y = panel.top, right = g.area.left + g.left + g.width, ends = panel.top + Size::header;
+        const float y = panel.top, ends = panel.top + Size::header;
         const wchar_t* names[] = { L"Name", L"Date modified", L"Type", L"Size" };
-        float x[5] = { g.area.left + g.left, 0, 0, 0, right };
-        x[3] = right - settings.columns[2];
-        x[2] = x[3] - settings.columns[1];
-        x[1] = std::max(x[0] + 116, x[2] - settings.columns[0]);
+        const std::vector<float> x = Columns(g);
         canvas.Push({ panel.left, y, panel.right, ends });
         for (int i = 0; i < 4; i++)
         {
@@ -367,6 +371,7 @@ void Window::PaintFiles()
         }
         for (int i = 1; i < 4; i++)
         {
+            if (x[i + 1] - x[i] < 10) continue;
             canvas.Line({ x[i], y + 9 }, { x[i], ends - 9 }, look.line);
             Add(Hot::ColumnEdge, { x[i] - 4, y, x[i] + 4, ends }, i - 1);
         }
@@ -451,13 +456,11 @@ void Window::PaintRow(int index, const Box& b)
         }
         canvas.Text(shown, line, Font::Body, text);
     }
-    float x = name.right;
+    const std::vector<float> x = Columns(g);
     const wstring cells[] = { DateText(item.modified), item.type ? *item.type : L"", item.Folder() ? L"" : SizeText(item.size) };
     for (int i = 0; i < 3; i++)
     {
-        const float right = std::min(b.right, x + settings.columns[i]);
-        canvas.Text(cells[i], { x + 8, b.top, right - 10, b.bottom }, Font::Small, dim, i == 2 ? Right : DWRITE_TEXT_ALIGNMENT_LEADING);
-        x = right;
+        canvas.Text(cells[i], { x[i + 1] + 8, b.top, x[i + 2] - 10, b.bottom }, Font::Small, dim, i == 2 ? Right : DWRITE_TEXT_ALIGNMENT_LEADING);
     }
     if (renaming == path)
     {
@@ -576,7 +579,16 @@ void Window::PaintStatus()
     if (t.loading && !t.query.empty()) text += L"     Searching\x2026";
     if (JobsRunning()) text += L"     Working\x2026";
     const bool note = !notice.empty() && GetTickCount64() - noticeAt < 6000;
-    canvas.Text(note ? notice : text, { settings.sidebar + 14, y, width - 100, height }, Font::Small, note ? look.warn : look.dim);
+    canvas.Text(note ? notice : text, { settings.sidebar + 14, y, width - 100, height }, Font::Small, !note ? look.dim : noticeGood ? look.text : look.warn);
+    if (!update.empty())
+    {
+        const wstring words = L"Restart to update";
+        const float w = canvas.Measure(words, Font::Small) + 20;
+        const Box b = { width - 90 - w, y + 3, width - 90, height - 3 };
+        canvas.Fill(b, look.accent, Size::radius);
+        canvas.Text(words, b, Font::Small, look.onAccent, Center);
+        Add(Hot::Restart, b, -1, L"A new version is ready. Your tabs come back.");
+    }
     if (t.path.empty()) return;
     const Box list = { width - 72, y + 3, width - 44, height - 3 }, grid = { width - 40, y + 3, width - 12, height - 3 };
     Button(Hot::ViewList, Glyph::List, list, L"Details (Ctrl+Shift+6)", true, !t.view.icons);

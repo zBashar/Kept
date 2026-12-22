@@ -32,6 +32,7 @@ enum : UINT
     WM_PICTURE,             // Picture*
     WM_JOBDONE,             // JobResult*
     WM_PLACES,              // std::vector<Item>*, the drives
+    WM_UPDATED,             // UpdateResult*
 };
 
 template <class T> void Send(HWND window, UINT message, WPARAM w, T* data)
@@ -186,6 +187,17 @@ struct MenuExtra { int id; const wchar_t* text; }; // id 0: a line
 MenuChoice ShowShellMenu(HWND window, POINT at, const wstring& folder, const std::vector<wstring>& paths, bool more, const std::vector<MenuExtra>& extras);
 bool ShellMenuMessage(UINT message, WPARAM w, LPARAM l, LRESULT& result);
 
+// ---------------------------------------------------------------- updates (update.cpp)
+
+enum class Update { Latest, Ready, Unreachable, Refused, Blocked };
+struct UpdateResult { Update what = Update::Latest; wstring version; bool asked = false; };
+bool Newer(const wstring& candidate, const wstring& current);
+std::string Sha256(const std::string& data);
+Update UpdateFrom(const std::vector<wstring>& places, const wstring& exe, const wstring& current, wstring& version);
+void UpdateInBackground(HWND window, bool tests, bool asked);
+void SweepOldVersions();
+wstring OwnPath();
+
 // ---------------------------------------------------------------- settings (settings.cpp)
 
 struct FolderView { int icons = 0; Sort sort = Sort::Name; bool down = false; }; // icons 0: the details list
@@ -194,6 +206,7 @@ struct Settings
 {
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT, width = 0, height = 0;
     bool maximized = false, hidden = false, extensions = true, preview = false;
+    bool tests = true; // test versions too. On until there is a first real release.
     float sidebar = 220, pane = 300, columns[3] = { 150, 140, 90 }; // modified, type, size
     FolderView view; // for folders that have none of their own
     std::vector<wstring> pins, tabs;

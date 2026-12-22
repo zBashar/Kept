@@ -121,6 +121,22 @@ wstring ResolveTyped(const wstring& typed, const wstring& current)
     if (const DWORD n = ExpandEnvironmentStringsW(text.c_str(), wide, ARRAYSIZE(wide)); n && n <= ARRAYSIZE(wide)) text = wide;
     std::replace(text.begin(), text.end(), L'/', L'\\');
     if (text.size() == 2 && text[1] == L':') text += L'\\';
+    // "c:\windows" becomes "C:\Windows", the way it is really written
+    auto written = [](wstring path)
+    {
+        if (path.size() > 1 && path[1] == L':') path[0] = towupper(path[0]);
+        for (size_t at = path.size() > 2 && path[1] == L':' ? 3 : wstring::npos; at < path.size();)
+        {
+            const size_t end = std::min(path.find(L'\\', at), path.size());
+            WIN32_FIND_DATAW found;
+            HANDLE h = FindFirstFileW(LongPath(path.substr(0, end)).c_str(), &found);
+            if (h == INVALID_HANDLE_VALUE) break;
+            FindClose(h);
+            path.replace(at, end - at, found.cFileName);
+            at += wcslen(found.cFileName) + 1;
+        }
+        return path;
+    };
     const bool whole = text.size() > 2 && (text[1] == L':' || text.rfind(L"\\\\", 0) == 0);
     auto there = [](const wstring& p) { return GetFileAttributesW(LongPath(p).c_str()) != INVALID_FILE_ATTRIBUTES; };
     if (!whole && !current.empty())
@@ -128,7 +144,7 @@ wstring ResolveTyped(const wstring& typed, const wstring& current)
         wchar_t full[2048];
         const wstring below = text[0] == L'\\' ? current.substr(0, 2) + text : Join(current, text);
         const DWORD n = GetFullPathNameW(below.c_str(), ARRAYSIZE(full), full, nullptr);
-        if (n && n < ARRAYSIZE(full) && there(full)) return full;
+        if (n && n < ARRAYSIZE(full) && there(full)) return written(full);
     }
     if (whole)
     {
@@ -136,7 +152,7 @@ wstring ResolveTyped(const wstring& typed, const wstring& current)
         const DWORD n = GetFullPathNameW(text.c_str(), ARRAYSIZE(full), full, nullptr);
         if (n && n < ARRAYSIZE(full)) text = full;
         while (text.size() > 3 && text.back() == L'\\') text.pop_back();
-        return there(text) ? text : L"";
+        return there(text) ? written(text) : L"";
     }
     // Names such as "shell:startup" or "Downloads"
     PIDLIST_ABSOLUTE id = nullptr;

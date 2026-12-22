@@ -24,6 +24,11 @@ function Shot($name) {
 }
 function Keys($k, $wait = 500) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
 function Click($x, $y, $wait = 500) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 80; [W]::mouse_event(2,0,0,0,0); [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
+function DragTo($x, $y, $tx, $ty) {
+  [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 200
+  foreach ($i in 1..20) { [W]::SetCursorPos($x + ($tx - $x) * $i / 20, $y + ($ty - $y) * $i / 20) | Out-Null; [W]::mouse_event(1,1,0,0,0); Start-Sleep -Milliseconds 40 }
+}
+function LetGo($wait = 2000) { [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
 function RightClick($x, $y, $wait = 1500) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 80; [W]::mouse_event(8,0,0,0,0); [W]::mouse_event(16,0,0,0,0); Start-Sleep -Milliseconds $wait }
 
 $work = "C:\Work"
@@ -40,6 +45,7 @@ Set-Content "$work\Clients\Logo\poster draft.txt" "draft"
 
 "Windows " + [Environment]::OSVersion.Version
 Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 1 -ErrorAction SilentlyContinue
+Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced IconsOnly 0 -ErrorAction SilentlyContinue
 $p = Start-Process $Exe "`"$work`"" -PassThru
 Start-Sleep 5
 $p.Refresh(); $h = $p.MainWindowHandle
@@ -47,6 +53,10 @@ Check ($h -ne 0) "the window opens"
 [W]::MoveWindow($h, 10, 10, 1000, 690, $true) | Out-Null; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2
 Check ($p.MainWindowTitle -eq "Work - Kept") "it shows the folder: $($p.MainWindowTitle)"
 Shot "details"
+DragTo 300 421 300 197; Shot "drag"; LetGo
+Check ((Test-Path "$work\Clients\notes.txt") -and -not (Test-Path "$work\notes.txt")) "dragging a file into a folder moves it"
+Keys "^z" 2000; Check (Test-Path "$work\notes.txt") "Ctrl+Z takes the move back"
+DragTo 560 620 300 440; Shot "marquee"; LetGo 300
 
 Keys "poster 1"; Keys "{F2}"; Shot "rename"
 Keys "Cover"; Keys "{ENTER}" 1500
@@ -65,7 +75,7 @@ Keys " " 2000; Shot "look"; Keys "{ESC}"
 Keys "%p"; Keys "^+6"
 Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
 Keys "^t" 2000; Shot "pc"
-Keys "^l"; Keys "c:\windows{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -match "^windows - Kept$") "an address can be typed: $($p.MainWindowTitle)"
+Keys "^l"; Keys "c:\windows{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Windows - Kept") "an address can be typed: $($p.MainWindowTitle)"
 Shot "windows"
 Keys "^w" 800
 RightClick 500 600; Shot "menu"; Keys "{ESC}" 500; Keys "{ESC}" 500

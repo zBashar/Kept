@@ -5,8 +5,8 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 
-enum { T_Changed = 1, T_Blink, T_Marquee, T_Hover, T_Notice };
-enum { M_OpenTab = 1, M_Pin, M_Unpin, M_CopyPath, M_NewFolder, M_Paste, M_Undo, M_SelectAll, M_Hidden, M_Extensions, M_Terminal, M_Details, M_Size, M_Sort = 40, M_Up = 50, M_Down, M_Preview };
+enum { T_Changed = 1, T_Blink, T_Marquee, T_Hover, T_Notice, T_Update };
+enum { M_OpenTab = 1, M_Pin, M_Unpin, M_CopyPath, M_NewFolder, M_Paste, M_Undo, M_SelectAll, M_Hidden, M_Extensions, M_Terminal, M_Details, M_Size, M_Sort = 40, M_Up = 50, M_Down, M_Preview, M_Update, M_Tests };
 
 static bool Down(int key) { return GetKeyState(key) < 0; }
 
@@ -66,6 +66,8 @@ bool Window::Create(const std::vector<wstring>& open)
     for (const wstring& p : first) AddTab(p, false);
     Show(std::clamp(show, 0, (int)tabs.size() - 1));
     DrivesInBackground(window);
+    SweepOldVersions();
+    SetTimer(window, T_Update, 5000, nullptr);
     ShowWindow(window, settings.maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     return true;
 }
@@ -259,6 +261,7 @@ LRESULT Window::Message(UINT message, WPARAM w, LPARAM l)
 
     case WM_TIMER:
         if (w == T_Blink) Redraw();
+        if (w == T_Update) { SetTimer(window, T_Update, 60 * 60 * 1000, nullptr); UpdateInBackground(window, settings.tests, false); }
         if (w == T_Marquee) { Drag(mouse); }
         if (w == T_Notice) { KillTimer(window, T_Notice); Redraw(); }
         if (w == T_Changed)
@@ -274,6 +277,21 @@ LRESULT Window::Message(UINT message, WPARAM w, LPARAM l)
         return 0;
 
     case WM_LISTED: { std::unique_ptr<Listing> a((Listing*)l); Listed(*a); return 0; }
+    case WM_UPDATED:
+    {
+        std::unique_ptr<UpdateResult> a((UpdateResult*)l);
+        if (a->what == Update::Ready) update = a->version;
+        if (a->asked) switch (a->what)
+        {
+        case Update::Ready: Notice(L"Version " + a->version + L" is ready", true); break;
+        case Update::Latest: Notice(L"This is the newest version", true); break;
+        case Update::Unreachable: Notice(L"Couldn't reach the updates. Try again later."); break;
+        case Update::Refused: Notice(L"The update was damaged on the way, so it was not used."); break;
+        case Update::Blocked: Notice(L"Windows did not let the update replace " APP_NAME_W L".exe in its folder."); break;
+        }
+        Redraw();
+        return 0;
+    }
     case WM_JOBDONE: { std::unique_ptr<JobResult> a((JobResult*)l); JobDone(*a); return 0; }
     case WM_PLACES:
     {
@@ -346,6 +364,14 @@ LRESULT Window::Message(UINT message, WPARAM w, LPARAM l)
         return 0;
     }
     return DefWindowProcW(window, message, w, l);
+}
+
+void Window::Restart()
+{
+    if (JobsRunning()) { Notice(L"Files are still being copied. Try again when that is done."); return; }
+    Remember();
+    ShellExecuteW(nullptr, nullptr, OwnPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    DestroyWindow(window);
 }
 
 void Window::Remember()
@@ -738,9 +764,10 @@ void Window::SearchChanged()
 
 // ---------------------------------------------------------------- changing files
 
-void Window::Notice(const wstring& text)
+void Window::Notice(const wstring& text, bool good)
 {
     notice = text;
+    noticeGood = good;
     noticeAt = GetTickCount64();
     SetTimer(window, T_Notice, 6100, nullptr);
     Redraw();
@@ -804,7 +831,7 @@ void Window::DeleteFiles(bool forever)
 
 void Window::Undo()
 {
-    if (undo.empty()) { Notice(L"Nothing to undo"); return; }
+    if (undo.empty()) { Notice(L"Nothing to undo", true); return; }
     Job job;
     job.kind = JobKind::Undo;
     job.window = window;
@@ -818,7 +845,7 @@ void Window::JobDone(JobResult& a)
     if (closing && !JobsRunning()) { DestroyWindow(window); return; }
     if (!a.undo.empty()) undo.push_back(a.undo);
     const bool cancelled = a.result == HRESULT_FROM_WIN32(ERROR_CANCELLED) || a.result == (HRESULT)0x80270000 /*COPYENGINE_E_USER_CANCELLED*/;
-    if (a.job.kind == JobKind::Undo) Notice(a.stopped || FAILED(a.result) ? L"Not everything could be undone" : L"Undone");
+    if (a.job.kind == JobKind::Undo) Notice(a.stopped || FAILED(a.result) ? L"Not everything could be undone" : L"Undone", !a.stopped && SUCCEEDED(a.result));
     else if (FAILED(a.result) && !cancelled)
     {
         wchar_t text[512] = {};
@@ -826,7 +853,7 @@ void Window::JobDone(JobResult& a)
         for (wchar_t* c = text; *c; c++) if (*c < 32) *c = L' ';
         Notice(text[0] ? text : L"Windows could not do that");
     }
-    else if (a.job.kind == JobKind::Recycle && !a.undo.empty()) Notice(std::to_wstring(a.undo.size()) + (a.undo.size() == 1 ? L" item" : L" items") + L" moved to the Recycle Bin. Ctrl+Z brings " + (a.undo.size() == 1 ? L"it" : L"them") + L" back.");
+    else if (a.job.kind == JobKind::Recycle && !a.undo.empty()) Notice(std::to_wstring(a.undo.size()) + (a.undo.size() == 1 ? L" item" : L" items") + L" moved to the Recycle Bin. Ctrl+Z brings " + (a.undo.size() == 1 ? L"it" : L"them") + L" back.", true);
     if (a.job.kind == JobKind::Move && pasted && SUCCEEDED(a.result) && !a.stopped && pasted == GetClipboardSequenceNumber()) OleSetClipboard(nullptr); // a cut is pasted once
     if (a.job.kind == JobKind::Move) pasted = 0;
 
@@ -918,10 +945,12 @@ void Window::ViewMenu()
 void Window::MoreMenu()
 {
     const bool here = !Now().path.empty(), some = here && Chosen();
-    const int id = Popup({ { M_Undo, L"Undo\tCtrl+Z", false, !undo.empty() }, { M_SelectAll, L"Select all\tCtrl+A", false, here }, {}, { M_CopyPath, some ? L"Copy as path\tCtrl+Shift+C" : L"Copy this folder's path\tCtrl+Shift+C", false, here }, { M_Terminal, L"Open in Terminal", false, here }, {}, { 99, APP_NAME_W L" " APP_VERSION_W, false, false } }, Under(Hot::More));
+    const int id = Popup({ { M_Undo, L"Undo\tCtrl+Z", false, !undo.empty() }, { M_SelectAll, L"Select all\tCtrl+A", false, here }, {}, { M_CopyPath, some ? L"Copy as path\tCtrl+Shift+C" : L"Copy this folder's path\tCtrl+Shift+C", false, here }, { M_Terminal, L"Open in Terminal", false, here }, {}, { M_Update, L"Look for updates" }, { M_Tests, L"Test versions", settings.tests }, { 99, APP_NAME_W L" " APP_VERSION_W, false, false } }, Under(Hot::More));
     if (id == M_Undo) Undo();
     if (id == M_SelectAll) { for (Item& i : Now().items) i.selected = true; Redraw(); }
     if (id == M_CopyPath) Key('C' | 0x10000);
+    if (id == M_Update) UpdateInBackground(window, settings.tests, true);
+    if (id == M_Tests) { settings.tests = !settings.tests; settings.Save(); }
     if (id == M_Terminal)
     {
         const wstring& path = Now().path;
@@ -1023,10 +1052,8 @@ bool Window::Key(WPARAM key)
     case 'N':
         if (shift) { NewFolder(); return true; }
         {
-            wchar_t self[2048];
-            GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
             const wstring where = L"\"" + (t.path.empty() ? L"::pc" : t.path.back() == L'\\' ? t.path + L"\\" : t.path) + L"\"";
-            ShellExecuteW(window, nullptr, self, where.c_str(), nullptr, SW_SHOWNORMAL);
+            ShellExecuteW(window, nullptr, OwnPath().c_str(), where.c_str(), nullptr, SW_SHOWNORMAL);
         }
         return true;
     }
@@ -1067,7 +1094,7 @@ bool Window::Key(WPARAM key)
     const int page = std::max(1, (int)(Height(g.area) / g.height) - 1) * g.columns, focus = t.focus, count = (int)t.items.size();
     if (control && shift) switch (key)
     {
-    case 'C': { const auto paths = Selected(); wstring text; for (const wstring& p : paths) text += (text.empty() ? L"\"" : L"\r\n\"") + p + L"\""; if (paths.empty()) text = t.path; if (!text.empty() && PutText(window, text)) Notice(L"Path copied"); return true; }
+    case 'C': { const auto paths = Selected(); wstring text; for (const wstring& p : paths) text += (text.empty() ? L"\"" : L"\r\n\"") + p + L"\""; if (paths.empty()) text = t.path; if (!text.empty() && PutText(window, text)) Notice(L"Path copied", true); return true; }
     case '1': SetView(256); return true;
     case '2': SetView(176); return true;
     case '3': SetView(96); return true;
@@ -1321,6 +1348,7 @@ void Window::Click(const Zone& z)
     case Hot::ViewList: SetView(0); break;
     case Hot::ViewGrid: SetView(176); break;
     case Hot::Look: looking = false; break;
+    case Hot::Restart: Restart(); break;
     case Hot::Place:
         if (!places[z.index].path.empty() && places[z.index].path[0] == L':') OpenFile(window, places[z.index].path);
         else Go(places[z.index].path);
