@@ -884,6 +884,13 @@ void Window::SetView(int icons)
     Redraw();
 }
 
+void Window::TogglePreview()
+{
+    settings.preview = !settings.preview;
+    if (Now().focus >= 0 && Chosen()) Reveal(Now().focus); // the files moved to make room
+    Redraw();
+}
+
 void Window::SetSort(Sort by, bool down)
 {
     Tab& t = Now();
@@ -936,7 +943,7 @@ void Window::ViewMenu()
         { M_Preview, L"Preview\tAlt+P", settings.preview }, { M_Hidden, L"Hidden files", settings.hidden }, { M_Extensions, L"File name extensions", settings.extensions } }, Under(Hot::View));
     if (id == M_Details) SetView(0);
     if (id > M_Size && id <= M_Size + 3) SetView(id == M_Size + 3 ? 256 : id == M_Size + 2 ? 176 : 96);
-    if (id == M_Preview) settings.preview = !settings.preview;
+    if (id == M_Preview) TogglePreview();
     if (id == M_Extensions) settings.extensions = !settings.extensions;
     if (id == M_Hidden) { settings.hidden = !settings.hidden; for (auto& t : tabs) Load(*t, true); }
     Redraw();
@@ -1037,7 +1044,7 @@ bool Window::Key(WPARAM key)
     case VK_RIGHT: Step(false); return true;
     case VK_UP: GoUp(); return true;
     case 'D': EditAddress(); return true;
-    case 'P': settings.preview = !settings.preview; Redraw(); return true;
+    case 'P': TogglePreview(); return true;
     case VK_RETURN: { auto paths = Selected(); if (paths.empty() && !t.path.empty()) paths = { t.path }; if (!paths.empty()) ShowProperties(window, paths); return true; }
     default: return false; // Alt+F4 and the window menu
     }
@@ -1344,7 +1351,7 @@ void Window::Click(const Zone& z)
     case Hot::Sort: SortMenu(); break;
     case Hot::View: ViewMenu(); break;
     case Hot::More: MoreMenu(); break;
-    case Hot::Preview: settings.preview = !settings.preview; break;
+    case Hot::Preview: TogglePreview(); break;
     case Hot::ViewList: SetView(0); break;
     case Hot::ViewGrid: SetView(176); break;
     case Hot::Look: looking = false; break;

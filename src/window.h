@@ -120,6 +120,7 @@ private:
     void Notice(const wstring& text, bool good = false);
     void Restart();
     void SetView(int icons);
+    void TogglePreview();
     void SetSort(Sort by, bool down);
     void Zoom(int steps);
 

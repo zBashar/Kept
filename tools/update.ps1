@@ -5,7 +5,7 @@ Copy-Item build\Kept.exe served\Kept.exe; [IO.File]::AppendAllText("$PWD\served\
 $hash = (Get-FileHash served\Kept.exe -Algorithm SHA256).Hash.ToLower()
 $server = Start-Process python "-m http.server 8123 --bind 127.0.0.1 --directory served" -PassThru -WindowStyle Hidden
 Start-Sleep 3
-function Offer($version, $sha) { Set-Content -NoNewline served\kept.json "{`"version`":`"$version`",`"sha256`":`"$sha`"}" }
+function Offer($version, $sha) { [IO.File]::WriteAllText("$PWD\served\kept.json", "{`"version`":`"$version`",`"sha256`":`"$sha`"}") }
 function Try-Update { Copy-Item build\Kept.exe installed\Kept.exe -Force; build\tests.exe update http://127.0.0.1:8123 "$PWD\installed\Kept.exe" 0.1.0-test.5 }
 $bad = 0
 function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:bad++ } }
