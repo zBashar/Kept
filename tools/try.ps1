@@ -1,0 +1,81 @@
+# Starts the app on a real Windows desktop, uses it as a person would, and prints pictures of it into the log as text.
+param([string]$Exe = ".\Kept.exe")
+$ErrorActionPreference = "Continue"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class W {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+}
+"@
+[W]::SetProcessDPIAware() | Out-Null
+$fails = 0
+function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
+function Shot($name) {
+  $b = New-Object Drawing.Bitmap 1024, 720
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size)
+  $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Png)
+  "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
+}
+function Keys($k, $wait = 500) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
+function Click($x, $y, $wait = 500) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 80; [W]::mouse_event(2,0,0,0,0); [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
+function RightClick($x, $y, $wait = 1500) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 80; [W]::mouse_event(8,0,0,0,0); [W]::mouse_event(16,0,0,0,0); Start-Sleep -Milliseconds $wait }
+
+$work = "C:\Work"
+New-Item -ItemType Directory -Force "$work\Clients\Logo", "$work\Exports", "$work\$([string][char]0x0635+[char]0x0648+[char]0x0631)" | Out-Null
+$i = 0
+foreach ($c in "217,119,87", "0,95,184", "80,160,90", "160,80,200") {
+  $i++; $rgb = $c.Split(","); $w = @(1600, 800, 1000, 1920)[$i - 1]; $h = @(900, 1200, 1000, 1080)[$i - 1]
+  $b = New-Object Drawing.Bitmap $w, $h; $g = [Drawing.Graphics]::FromImage($b)
+  $g.Clear([Drawing.Color]::FromArgb($rgb[0], $rgb[1], $rgb[2])); $g.FillEllipse([Drawing.Brushes]::White, $w / 4, $h / 4, $w / 2, $h / 2)
+  $b.Save("$work\Poster $i.png")
+}
+foreach ($n in "Brief.pdf", "notes.txt", "Invoice 2.docx", "Invoice 10.docx", "A very long file name that does not fit in a single line of the grid.psd", ([string][char]0x0634 + [char]0x0639 + [char]0x0627 + [char]0x0631 + ".ai")) { Set-Content "$work\$n" ("x" * (Get-Random -Maximum 90000)) }
+Set-Content "$work\Clients\Logo\poster draft.txt" "draft"
+
+"Windows " + [Environment]::OSVersion.Version
+Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 1 -ErrorAction SilentlyContinue
+$p = Start-Process $Exe "`"$work`"" -PassThru
+Start-Sleep 5
+$p.Refresh(); $h = $p.MainWindowHandle
+Check ($h -ne 0) "the window opens"
+[W]::MoveWindow($h, 10, 10, 1000, 690, $true) | Out-Null; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2
+Check ($p.MainWindowTitle -eq "Work - Kept") "it shows the folder: $($p.MainWindowTitle)"
+Shot "details"
+
+Keys "poster 1"; Keys "{F2}"; Shot "rename"
+Keys "Cover"; Keys "{ENTER}" 1500
+Check (Test-Path "$work\Cover.png") "F2 renames and keeps the extension"
+Keys "^z" 1500; Check (Test-Path "$work\Poster 1.png") "Ctrl+Z takes the rename back"
+Keys "{DELETE}" 2500; Check (-not (Test-Path "$work\Poster 1.png")) "Delete"
+Shot "deleted"
+Keys "^z" 2000; Check (Test-Path "$work\Poster 1.png") "Ctrl+Z brings it back"
+Keys "^+n" 2000; Keys "Fresh{ENTER}" 1500; Check (Test-Path "$work\Fresh") "a new folder gets the name typed"
+Keys "notes"; Keys "^c"; Keys "Fresh" 1200; Keys "{ENTER}" 1200
+$p.Refresh(); Check ($p.MainWindowTitle -eq "Fresh - Kept") "Enter opens the folder: $($p.MainWindowTitle)"
+Keys "^v" 2000; Check (Test-Path "$work\Fresh\notes.txt") "copy and paste"
+Keys "%{UP}" 1200; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "Alt+Up"
+Keys "^+2" 3000; Keys "poster 2" 1200; Keys "%p" 2500; Shot "icons"
+Keys " " 2000; Shot "look"; Keys "{ESC}"
+Keys "%p"; Keys "^+6"
+Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
+Keys "^t" 2000; Shot "pc"
+Keys "^l"; Keys "c:\windows{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -match "^windows - Kept$") "an address can be typed: $($p.MainWindowTitle)"
+Shot "windows"
+Keys "^w" 800
+RightClick 500 600; Shot "menu"; Keys "{ESC}" 500; Keys "{ESC}" 500
+Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0
+$p.CloseMainWindow() | Out-Null; Start-Sleep 2
+Check $p.HasExited "it closes"
+$p = Start-Process $Exe -PassThru; Start-Sleep 4; $p.Refresh(); [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+Check ($p.MainWindowTitle -eq "Work - Kept") "the tabs come back: $($p.MainWindowTitle)"
+Keys "%p" 800; Keys "poster 3" 2500; Shot "dark"
+"memory " + [int]((Get-Process -Id $p.Id).WorkingSet64 / 1MB) + " MB"
+$p.CloseMainWindow() | Out-Null; Start-Sleep 1
+"$fails failed"
+if ($fails) { exit 1 }

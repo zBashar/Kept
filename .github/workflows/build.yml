@@ -1,0 +1,42 @@
+# Builds every push, tests it on Windows, and tries the real window there.
+name: build
+on:
+  push:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - run: ./build.sh test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kept
+          path: |
+            build/Kept.exe
+            build/tests.exe
+            tools/try.ps1
+  test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - name: Tests on real files
+        shell: pwsh
+        run: |
+          $p = Start-Process build\tests.exe -PassThru -NoNewWindow -RedirectStandardOutput tests.txt
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); Get-Content tests.txt; throw "The tests did not finish" }
+          Get-Content tests.txt
+          if ($p.ExitCode -ne 0) { throw "Some tests failed" }
+      - name: The real window
+        if: always()
+        shell: pwsh
+        run: ./tools/try.ps1 build\Kept.exe
