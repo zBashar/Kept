@@ -80,7 +80,7 @@ void Window::Dress()
     const int mica = look.glass ? 2 : 1;
     const bool got = SUCCEEDED(DwmSetWindowAttribute(window, 38 /*SYSTEMBACKDROP_TYPE, Windows 11 22H2*/, &mica, sizeof mica));
     if (look.glass && !(got && canvas.Glass())) { look.glass = false; if (!look.contrast) look.panel = look.dark ? Rgb(0x272727) : Rgb(0xFBFBFB); }
-    const MARGINS all = { -1, -1, -1, -1 };
+    const MARGINS all = { 0, 0, 0, 32000 }; // up from the bottom: extended from the top, Windows would draw its own three buttons under ours
     if (look.glass) DwmExtendFrameIntoClientArea(window, &all);
     // The menus of Windows follow the light or dark theme only when asked to, through two functions without a name.
     if (HMODULE theme = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))
