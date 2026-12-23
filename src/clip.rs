@@ -268,7 +268,7 @@ pub fn preview(text: &str) -> String {
 /// What the clipboard holds as a picture, as a .bmp file. Empty: it makes no sense.
 pub fn bmp_file(dib: &[u8]) -> Vec<u8> {
     let number = |at: usize| dib.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) as usize;
-    let (head, bits, compression, used) = (number(0), number(14) >> 16, number(16), number(32));
+    let (head, bits, compression, used) = (number(0), number(14) & 0xFFFF, number(16), number(32));
     if dib.len() < 40 || head < 40 || head > dib.len() || bits > 32 {
         return Vec::new();
     }

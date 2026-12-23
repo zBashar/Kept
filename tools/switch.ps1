@@ -57,6 +57,8 @@ New-Item -ItemType Directory -Force "$work\One", "$work\Two", "$work\Three", "$w
 Set-Content "$work\Two\find me.txt" "x"; Set-Content "$work\Two\another.txt" "x"
 $Exe = (Resolve-Path $Exe).Path
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
+# Only the explorer is counted here, so the helper for the clipboard history stays off.
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Kept" | Out-Null; Add-Content "$env:LOCALAPPDATA\Kept\settings.txt" "clipboard=0"
 $p = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 3
 Flip on
 $verb = { (Get-ItemProperty "HKCU:\Software\Classes\Directory\shell" -ErrorAction SilentlyContinue)."(default)" }

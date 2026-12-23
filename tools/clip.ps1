@@ -10,7 +10,7 @@ public static class C {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, IntPtr t);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -27,7 +27,7 @@ function Shot($name) {
 }
 function Keys($k, $wait = 600) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
 function Tap($keys) { foreach ($k in $keys) { [C]::keybd_event($k, 0, 0, 0); Start-Sleep -Milliseconds 60 }; [array]::Reverse($keys); foreach ($k in $keys) { [C]::keybd_event($k, 0, 2, 0); Start-Sleep -Milliseconds 60 } }
-function Panel { [C]::FindWindow("KeptClip", $null) }
+function Panel { [C]::FindWindow("KeptClip", [IntPtr]::Zero) }
 function Open { Tap @(0x5B, 0x56); Start-Sleep 3 }
 function Seen { [C]::IsWindowVisible((Panel)) }
 # Runs on a thread of the kind the clipboard of Windows wants.
