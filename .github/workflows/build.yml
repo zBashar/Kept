@@ -28,7 +28,7 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/main ] && [[ $v != 0.* ]]; then publish=$new; fi
           if [ "$GITHUB_REF" = refs/heads/test ]; then
             [ $new = true ] || { echo "$v is already released. Raise the version in Cargo.toml first, or nobody will see this as newer."; exit 1; }
-            publish=true; v=$v-test.$GITHUB_RUN_NUMBER
+            publish=true; v=$v-test.$((GITHUB_RUN_NUMBER + 100))  # the page was made anew on 23 December 2026, and the numbers must stay above the old ones
             sed -i "0,/^version/s/^version = .*/version = \"$v\"/" Cargo.toml
           fi
           echo "version=$v" | tee -a "$GITHUB_OUTPUT"; echo "publish=$publish" >> "$GITHUB_OUTPUT"
