@@ -2,6 +2,7 @@
 //! files with the same name and its permission prompt are the familiar ones, and deleted files land in the Recycle Bin.
 //! While it works, this notes what happened to each file, so that Ctrl+Z can take it back.
 use crate::base::*;
+use crate::words::{tr, trf};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -342,7 +343,7 @@ fn convert(job: Job) -> Done {
     let mut bad = Vec::new();
     if kind == ".pdf" {
         let first = &job.paths[0];
-        let to = free_name(parent(first), if job.paths.len() == 1 { stem(leaf(first)) } else { "Pictures" }, ".pdf");
+        let to = free_name(parent(first), if job.paths.len() == 1 { stem(leaf(first)) } else { tr("Pictures") }, ".pdf");
         match convert::pdf(&job.paths, &to, || true) {
             Ok(unread) => {
                 bad = unread;
@@ -363,10 +364,10 @@ fn convert(job: Job) -> Done {
     done.undo = done.made.iter().map(|path| Step::Remove { path: path.clone() }).collect();
     done.stopped = !bad.is_empty();
     done.note = match (&bad[..], done.made.len()) {
-        ([], 1) => format!("Made {}", leaf(&done.made[0])),
-        ([], n) => format!("Made {n} pictures"),
-        ([one], _) => format!("{} could not be read as a picture", leaf(one)),
-        (many, _) => format!("{} files could not be read as pictures", many.len()),
+        ([], 1) => trf("Made {}", &[leaf(&done.made[0])]),
+        ([], n) => trf("Made {} pictures", &[&n.to_string()]),
+        ([one], _) => trf("{} could not be read as a picture", &[leaf(one)]),
+        (many, _) => trf("{} files could not be read as pictures", &[&many.len().to_string()]),
     };
     done.job = job;
     done
@@ -382,34 +383,34 @@ fn pack(job: Job) -> Done {
         let first = &job.paths[0];
         let name = if job.paths.len() == 1 { if is_folder(first) { leaf(first) } else { stem(leaf(first)) } } else { leaf(parent(first)) };
         let to = free_name(parent(first), if name.is_empty() || name.ends_with(':') { "Archive" } else { name }, &kind);
-        let work = crate::copy::begin(archive::count_files(&job.paths), "Packing");
+        let work = crate::copy::begin(archive::count_files(&job.paths), tr("Packing"));
         let result = if kind == ".7z" { archive::seven(&job.paths, &to, || work.step()) } else { archive::zip(&job.paths, &to, || work.step()) };
         match result {
             Ok(()) => {
-                done.note = format!("Made {}", leaf(&to));
+                done.note = trf("Made {}", &[leaf(&to)]);
                 done.made.push(to);
             }
             Err(e) => {
                 done.stopped = true;
-                said = if stopped(&e) { "Stopped, nothing was made".into() } else { format!("Could not pack: {e}") };
+                said = if stopped(&e) { tr("Stopped, nothing was made").into() } else { trf("Could not pack: {}", &[&e.to_string()]) };
             }
         }
     } else {
         for path in &job.paths {
             let to = free_name(parent(path), stem(leaf(path)), "");
-            let work = crate::copy::begin(archive::count_in(path), "Unpacking");
+            let work = crate::copy::begin(archive::count_in(path), tr("Unpacking"));
             let zip = matches!(extension(path).as_str(), ".zip" | ".7z");
             match archive::unpack(path, &to, || if zip { work.step() } else { work.going() }) {
                 Ok(()) => done.made.push(to),
                 Err(e) => {
                     done.stopped = true;
-                    said = if stopped(&e) { "Stopped, nothing was unpacked".into() } else { format!("{}: {e}", leaf(path)) };
+                    said = if stopped(&e) { tr("Stopped, nothing was unpacked").into() } else { format!("{}: {e}", leaf(path)) };
                     break;
                 }
             }
         }
         if said.is_empty() {
-            done.note = if done.made.len() == 1 { format!("Unpacked into {}", leaf(&done.made[0])) } else { format!("Unpacked {} files", done.made.len()) };
+            done.note = if done.made.len() == 1 { trf("Unpacked into {}", &[leaf(&done.made[0])]) } else { trf("Unpacked {} files", &[&done.made.len().to_string()]) };
         }
     }
     if !said.is_empty() {

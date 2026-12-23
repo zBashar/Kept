@@ -1,5 +1,6 @@
 //! What the menus say and what their lines do.
 use crate::app::*;
+use crate::words::tr;
 use crate::base::*;
 use crate::files::Sort;
 use crate::field::down;
@@ -50,6 +51,7 @@ const ROOM: u32 = 105; // three
 const COLOR: u32 = 110; // none, the nine, another one
 const CONVERT: u32 = 130; // four
 const PACK: u32 = 134; // two
+const LANGUAGE: u32 = 150; // three
 const TAG: u32 = 140; // the seven, then none
 const UNPACK: u32 = 136;
 const TOOL: u32 = 1000; // as many as there are, below 5000
@@ -67,8 +69,8 @@ fn choose(h: HWND, lines: Vec<Line>, at: POINT) {
 fn colors(first: u32, none: &str, now: Option<u32>) -> Vec<Line> {
     let mut lines = vec![check(first, none, now.is_none()), gap()];
     let known = FOLDER_COLORS.iter().any(|c| Some(c.1) == now);
-    lines.extend(FOLDER_COLORS.iter().enumerate().map(|(i, c)| check(first + 1 + i as u32, c.0, Some(c.1) == now)));
-    lines.extend([gap(), check(first + 10, "Another colour\u{2026}", now.is_some() && !known)]);
+    lines.extend(FOLDER_COLORS.iter().enumerate().map(|(i, c)| check(first + 1 + i as u32, tr(c.0), Some(c.1) == now)));
+    lines.extend([gap(), check(first + 10, tr("Another colour\u{2026}"), now.is_some() && !known)]);
     lines
 }
 
@@ -125,8 +127,8 @@ impl Window {
 
     pub fn sort_menu(&mut self) {
         let v = self.tab().view;
-        let mut lines: Vec<Line> = ["Name", "Date modified", "Type", "Size"].iter().enumerate().map(|(i, n)| check(SORT + i as u32, n, v.sort as usize == i)).collect();
-        lines.extend([gap(), check(UP, "Ascending", !v.down), check(DOWN, "Descending", v.down)]);
+        let mut lines: Vec<Line> = [tr("Name"), tr("Date modified"), tr("Type"), tr("Size")].iter().enumerate().map(|(i, n)| check(SORT + i as u32, n, v.sort as usize == i)).collect();
+        lines.extend([gap(), check(UP, tr("Ascending"), !v.down), check(DOWN, tr("Descending"), v.down)]);
         let at = self.below(Hot::Sort);
         self.later(move |h| choose(h, lines, at));
     }
@@ -135,14 +137,14 @@ impl Window {
         let now = self.tab().view.icons;
         let a = app();
         let lines = vec![
-            check(HUGE, "Extra large icons\tCtrl+Shift+1", now >= 256),
-            check(LARGE, "Large icons\tCtrl+Shift+2", (128..256).contains(&now)),
-            check(MEDIUM, "Medium icons\tCtrl+Shift+3", (1..128).contains(&now)),
-            check(DETAILS, "Details\tCtrl+Shift+6", now == 0),
+            check(HUGE, &format!("{}\tCtrl+Shift+1", tr("Extra large icons")), now >= 256),
+            check(LARGE, &format!("{}\tCtrl+Shift+2", tr("Large icons")), (128..256).contains(&now)),
+            check(MEDIUM, &format!("{}\tCtrl+Shift+3", tr("Medium icons")), (1..128).contains(&now)),
+            check(DETAILS, &format!("{}\tCtrl+Shift+6", tr("Details")), now == 0),
             gap(),
-            check(PREVIEW, "Preview\tAlt+P", self.preview),
-            check(HIDDEN, "Hidden files", a.settings.hidden),
-            check(EXTENSIONS, "File name extensions", a.settings.extensions),
+            check(PREVIEW, &format!("{}\tAlt+P", tr("Preview")), self.preview),
+            check(HIDDEN, tr("Hidden files"), a.settings.hidden),
+            check(EXTENSIONS, tr("File name extensions"), a.settings.extensions),
         ];
         drop(a);
         let at = self.below(Hot::View);
@@ -162,7 +164,7 @@ impl Window {
         lines.extend(more);
         actions.extend(others);
         if lines.is_empty() {
-            lines.push(line(0, "Select a picture to see what the tools can do with it").when(false));
+            lines.push(line(0, tr("Select a picture to see what the tools can do with it")).when(false));
         }
         let at = self.below(Hot::Tools);
         self.later(move |h| {
@@ -176,26 +178,30 @@ impl Window {
     fn look_lines(&self) -> Vec<Line> {
         let t = app().settings.theme.clone();
         let group = |text: &str, below: Vec<Line>| Line { text: text.into(), below, ..Default::default() };
-        let palettes = PALETTES.iter().enumerate().map(|(i, p)| check(PALETTE + i as u32, if i == 0 { "As Windows" } else { p.0 }, t.palette == i)).collect();
-        let sizes = SIZES.iter().enumerate().map(|(i, s)| check(SIZE + i as u32, s.1, (t.text - s.0).abs() < 0.02)).collect();
-        let mut fonts = vec![check(FONT, "As Windows", t.font.is_empty())];
+        let palettes = PALETTES.iter().enumerate().map(|(i, p)| check(PALETTE + i as u32, if i == 0 { tr("As Windows") } else { p.0 }, t.palette == i)).collect();
+        let sizes = SIZES.iter().enumerate().map(|(i, s)| check(SIZE + i as u32, tr(s.1), (t.text - s.0).abs() < 0.02)).collect();
+        let mut fonts = vec![check(FONT, tr("As Windows"), t.font.is_empty())];
         if !t.font.is_empty() {
             fonts.push(check(0, &t.font, true));
         }
-        fonts.push(line(OTHER_FONT, "Another font\u{2026}"));
+        fonts.push(line(OTHER_FONT, tr("Another font\u{2026}")));
         vec![
-            check(STYLE, "Windows style", t.style == Style::Windows),
-            check(STYLE + 1, "Mac style", t.style == Style::Mac),
+            check(STYLE, tr("Windows style"), t.style == Style::Windows),
+            check(STYLE + 1, tr("Mac style"), t.style == Style::Mac),
             gap(),
-            check(LIGHT, "Light or dark as Windows", t.dark.is_none()),
-            check(LIGHT + 1, "Always light", t.dark == Some(false)),
-            check(LIGHT + 2, "Always dark", t.dark == Some(true)),
+            check(LIGHT, tr("Light or dark as Windows"), t.dark.is_none()),
+            check(LIGHT + 1, tr("Always light"), t.dark == Some(false)),
+            check(LIGHT + 2, tr("Always dark"), t.dark == Some(true)),
             gap(),
-            group("Colours", palettes),
-            group("Accent colour", colors(ACCENT, "As the colours say", t.accent)),
-            group("Font", fonts),
-            group("Text size", sizes),
-            group("Spacing", ["Tight", "Normal", "Roomy"].iter().enumerate().map(|(i, n)| check(ROOM + i as u32, n, t.room == i)).collect()),
+            group(tr("Colours"), palettes),
+            group(tr("Accent colour"), colors(ACCENT, tr("As the colours say"), t.accent)),
+            group(tr("Font"), fonts),
+            group(tr("Text size"), sizes),
+            group(tr("Language"), {
+                let now = app().settings.language.clone();
+                vec![check(LANGUAGE, tr("As Windows"), !matches!(now.as_str(), "en" | "ar")), check(LANGUAGE + 1, "English", now == "en"), check(LANGUAGE + 2, "العربية", now == "ar")]
+            }),
+            group(tr("Spacing"), [tr("Tight"), tr("Normal"), tr("Roomy")].iter().enumerate().map(|(i, n)| check(ROOM + i as u32, n, t.room == i)).collect()),
         ]
     }
 
@@ -206,19 +212,19 @@ impl Window {
         let look = self.look_lines();
         let a = app();
         let lines = vec![
-            line(UNDO, "Undo\tCtrl+Z").when(!a.undo.is_empty()),
-            line(SELECT_ALL, "Select all\tCtrl+A").when(here),
+            line(UNDO, &format!("{}\tCtrl+Z", tr("Undo"))).when(!a.undo.is_empty()),
+            line(SELECT_ALL, &format!("{}\tCtrl+A", tr("Select all"))).when(here),
             gap(),
-            line(COPY_PATH, if some { "Copy as path\tCtrl+Shift+C" } else { "Copy this folder's path\tCtrl+Shift+C" }).when(folder || some),
-            line(TERMINAL, "Open in Terminal").when(folder),
-            line(WINDOWS_OWN, "Open in File Explorer"),
+            line(COPY_PATH, &format!("{}\tCtrl+Shift+C", if some { tr("Copy as path") } else { tr("Copy this folder's path") })).when(folder || some),
+            line(TERMINAL, tr("Open in Terminal")).when(folder),
+            line(WINDOWS_OWN, tr("Open in File Explorer")),
             gap(),
-            Line { text: "Look".into(), below: look, ..Default::default() },
-            check(REPLACE, "Use Kept in place of File Explorer", explorer::is_on()),
-            check(FIND, "Keep a list of this PC for instant search", a.settings.find),
+            Line { text: tr("Look").into(), below: look, ..Default::default() },
+            check(REPLACE, tr("Use Kept in place of File Explorer"), explorer::is_on()),
+            check(FIND, tr("Keep a list of this PC for instant search"), a.settings.find),
             gap(),
-            line(UPDATE, "Look for updates"),
-            check(TESTS, "Test versions", a.settings.tests),
+            line(UPDATE, tr("Look for updates")),
+            check(TESTS, tr("Test versions"), a.settings.tests),
             line(0, &format!("{} {}", crate::NAME, crate::VERSION)).when(false),
         ];
         drop(a);
@@ -276,9 +282,9 @@ impl Window {
                 let done = if on { explorer::turn_on() } else { explorer::turn_off() };
                 self.say(
                     match (done, on) {
-                        (true, true) => "Folders now open in Kept. The same line in this menu turns it off again.",
-                        (true, false) => "Folders open in File Explorer again.",
-                        _ => "Windows did not allow that change, so nothing is different.",
+                        (true, true) => tr("Folders now open in Kept. The same line in this menu turns it off again."),
+                        (true, false) => tr("Folders open in File Explorer again."),
+                        _ => tr("Windows did not allow that change, so nothing is different."),
                     },
                     done,
                 );
@@ -291,7 +297,7 @@ impl Window {
                     a.settings.find
                 };
                 index::switch(on);
-                self.say(if on { "Reading the names of all files. They stay on this PC." } else { "The list is gone. Searching the whole PC now takes longer." }, true);
+                self.say(if on { tr("Reading the names of all files. They stay on this PC.") } else { tr("The list is gone. Searching the whole PC now takes longer.") }, true);
             }
             UPDATE => {
                 let a = app();
@@ -313,6 +319,19 @@ impl Window {
                 if let Some(c) = ask_color(h, now) {
                     restyle(|t| t.accent = Some(c));
                 }
+            }),
+            LANGUAGE..=152 => self.later(move |_| {
+                {
+                    let mut a = app();
+                    a.settings.language = ["", "en", "ar"][(id - LANGUAGE) as usize].to_string();
+                    a.settings.save();
+                    crate::words::choose(&a.settings.language);
+                }
+                each(|w| {
+                    w.find_places();
+                    w.set_title();
+                    w.redraw();
+                });
             }),
             _ => self.later(move |_| {
                 restyle(|t| match id {
@@ -344,39 +363,39 @@ impl Window {
             let folders = !t.drives() && !paths.is_empty() && t.items.iter().filter(|i| i.selected).all(|i| i.folder());
             if let ([one], true) = (&paths[..], folders || t.drives()) {
                 let pinned = a.settings.pins.iter().any(|p| same_path(p, one));
-                extras.extend([line(OPEN_TAB, "Open in new tab"), line(OPEN_WINDOW, "Open in new window")]);
-                extras.push(if pinned { line(UNPIN, "Unpin from sidebar") } else { line(PIN, "Pin to sidebar") });
+                extras.extend([line(OPEN_TAB, tr("Open in new tab")), line(OPEN_WINDOW, tr("Open in new window"))]);
+                extras.push(if pinned { line(UNPIN, tr("Unpin from sidebar")) } else { line(PIN, tr("Pin to sidebar")) });
             }
             if folders {
                 let now = a.settings.colors.get(&key(&paths[0])).copied();
-                extras.push(Line { text: "Folder colour".into(), below: colors(COLOR, "As Windows", now), ..Default::default() });
+                extras.push(Line { text: tr("Folder colour").into(), below: colors(COLOR, tr("As Windows"), now), ..Default::default() });
             }
             if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::convert::KINDS.contains(&extension(p).as_str()) && !is_folder(p)) {
-                let kinds = ["PNG", "JPG", "WebP", "PDF, one page for each"].iter().enumerate().map(|(i, k)| line(CONVERT + i as u32, k)).collect();
-                extras.push(Line { text: "Convert to".into(), below: kinds, ..Default::default() });
+                let kinds = ["PNG", "JPG", "WebP", tr("PDF, one page for each")].iter().enumerate().map(|(i, k)| line(CONVERT + i as u32, k)).collect();
+                extras.push(Line { text: tr("Convert to").into(), below: kinds, ..Default::default() });
             }
             if !t.drives() && !paths.is_empty() {
                 if paths.iter().all(|p| crate::archive::KINDS.contains(&extension(p).as_str()) && !is_folder(p)) {
-                    extras.push(line(UNPACK, if paths.len() == 1 { "Unpack into a folder" } else { "Unpack each into a folder" }));
+                    extras.push(line(UNPACK, if paths.len() == 1 { tr("Unpack into a folder") } else { tr("Unpack each into a folder") }));
                 }
-                extras.push(Line { text: "Pack into".into(), below: vec![line(PACK, "ZIP"), line(PACK + 1, "7z")], ..Default::default() });
+                extras.push(Line { text: tr("Pack into").into(), below: vec![line(PACK, "ZIP"), line(PACK + 1, "7z")], ..Default::default() });
             }
             if !t.drives() && !paths.is_empty() {
                 let has = |bit: usize| paths.iter().all(|p| a.settings.tags.get(&key(p)).is_some_and(|t| t.0 & 1 << bit != 0));
-                let mut tags: Vec<Line> = crate::look::TAGS.iter().enumerate().map(|(i, t)| check(TAG + i as u32, t.0, has(i))).collect();
-                tags.extend([gap(), line(TAG + 7, "No tags")]);
-                extras.push(Line { text: "Tags".into(), below: tags, ..Default::default() });
+                let mut tags: Vec<Line> = crate::look::TAGS.iter().enumerate().map(|(i, t)| check(TAG + i as u32, tr(t.0), has(i))).collect();
+                tags.extend([gap(), line(TAG + 7, tr("No tags"))]);
+                extras.push(Line { text: tr("Tags").into(), below: tags, ..Default::default() });
             }
             if !paths.is_empty() && !t.query.is_empty() {
-                extras.push(line(SHOW_IN_FOLDER, "Show in its folder"));
+                extras.push(line(SHOW_IN_FOLDER, tr("Show in its folder")));
             }
             if paths.is_empty() {
-                extras.push(line(NEW_FOLDER, "New folder"));
+                extras.push(line(NEW_FOLDER, tr("New folder")));
                 if shell::clipboard_has_files() {
-                    extras.push(line(PASTE, "Paste"));
+                    extras.push(line(PASTE, tr("Paste")));
                 }
                 if !a.undo.is_empty() {
-                    extras.push(line(UNDO, "Undo"));
+                    extras.push(line(UNDO, tr("Undo")));
                 }
             }
         }
@@ -458,10 +477,10 @@ impl Window {
         let bin = place.path.starts_with(':');
         let mut extras = Vec::new();
         if !bin {
-            extras.extend([line(OPEN_TAB, "Open in new tab"), line(OPEN_WINDOW, "Open in new window")]);
+            extras.extend([line(OPEN_TAB, tr("Open in new tab")), line(OPEN_WINDOW, tr("Open in new window"))]);
         }
         if place.pinned {
-            extras.push(line(UNPIN, "Unpin from sidebar"));
+            extras.push(line(UNPIN, tr("Unpin from sidebar")));
         }
         self.later(move |h| {
             let paths = [place.path.clone()];

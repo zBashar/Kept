@@ -344,6 +344,9 @@ pub struct Canvas {
     brush: RefCell<Option<ID2D1SolidColorBrush>>,
     /// The screen driver restarted: every bitmap is worth nothing.
     pub lost: Cell<bool>,
+    /// Arabic: everything is drawn mirrored, in a window this wide.
+    rtl: Cell<bool>,
+    wide: Cell<f32>,
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
@@ -383,6 +386,8 @@ impl Canvas {
                 target: RefCell::default(),
                 brush: RefCell::default(),
                 lost: Cell::new(false),
+                rtl: Cell::new(false),
+                wide: Cell::new(0.),
             };
             canvas.set_fonts(theme)?;
             if canvas.compose().is_err() {
@@ -597,7 +602,24 @@ impl Canvas {
         }
     }
 
+    /// From now on everything is drawn the other way round, in a window of this width. Answers what it was.
+    pub fn mirror(&self, on: bool, width: f32) -> bool {
+        self.wide.set(width);
+        self.rtl.replace(on)
+    }
+    pub fn mirrored(&self) -> bool {
+        self.rtl.get()
+    }
+    /// Where this lands on the screen.
+    pub fn flip(&self, r: Rect) -> Rect {
+        if self.rtl.get() { rect(self.wide.get() - r.r, r.t, self.wide.get() - r.l, r.b) } else { r }
+    }
+    pub fn flip_x(&self, x: f32) -> f32 {
+        if self.rtl.get() { self.wide.get() - x } else { x }
+    }
+
     pub fn fill(&self, r: Rect, color: Color, radius: f32) {
+        let r = self.flip(r);
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe {
@@ -610,6 +632,7 @@ impl Canvas {
     }
 
     pub fn stroke(&self, r: Rect, color: Color, radius: f32, width: f32) {
+        let r = self.flip(r);
         let t = self.t();
         let b = self.brush(&t, color);
         let rect = r.inset(width / 2., width / 2.).d2d();
@@ -623,12 +646,14 @@ impl Canvas {
     }
 
     pub fn line(&self, from: Dot, to: Dot, color: Color, width: f32) {
+        let (from, to) = (dot(self.flip_x(from.x), from.y), dot(self.flip_x(to.x), to.y));
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe { t.DrawLine(from, to, &b, width, None) }
     }
 
     pub fn circle(&self, at: Dot, radius: f32, color: Color) {
+        let at = dot(self.flip_x(at.x), at.y);
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe { t.FillEllipse(&D2D1_ELLIPSE { point: at, radiusX: radius, radiusY: radius }, &b) }
@@ -650,7 +675,21 @@ impl Canvas {
         if text.is_empty() || r.w() <= 0. {
             return;
         }
+        let r = self.flip(r);
+        let rtl = self.rtl.get();
+        // In Arabic every text sits in a box of its own that takes its direction from its first letter,
+        // so an English file name is not turned around.
+        let boxed;
+        let text = if rtl {
+            boxed = format!("\u{2068}{text}\u{2069}");
+            &boxed
+        } else {
+            text
+        };
         let Some(layout) = self.layout(text, font, r.w(), r.h()) else { return };
+        if rtl {
+            unsafe { _ = layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT) }
+        }
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe {
@@ -683,14 +722,27 @@ impl Canvas {
         });
         let t = self.t();
         let b = self.brush(&t, color);
-        unsafe { t.DrawText(&[glyph], &*format, &r.d2d(), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL) }
+        let r = self.flip(r);
+        // Arrows that point along the reading direction point the other way in Arabic.
+        let turn = self.rtl.get() && matches!(glyph, glyph::BACK | glyph::FORWARD | glyph::CHEVRON_RIGHT);
+        unsafe {
+            if turn {
+                t.SetTransform(&Matrix3x2 { m11: -1., m12: 0., m21: 0., m22: 1., m31: r.l + r.r, m32: 0. });
+            }
+            t.DrawText(&[glyph], &*format, &r.d2d(), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            if turn {
+                t.SetTransform(&Matrix3x2::identity());
+            }
+        }
     }
 
     pub fn image(&self, bitmap: &ID2D1Bitmap, r: Rect, opacity: f32) {
+        let r = self.flip(r);
         unsafe { self.t().DrawBitmap(bitmap, Some(&r.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
     }
 
     pub fn push(&self, clip: Rect) {
+        let clip = self.flip(clip);
         unsafe { self.t().PushAxisAlignedClip(&clip.d2d(), D2D1_ANTIALIAS_MODE_ALIASED) }
     }
     pub fn pop(&self) {

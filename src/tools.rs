@@ -1,6 +1,7 @@
 //! Links with other tools. Each tool is one small text file in %LOCALAPPDATA%\Kept\tools, which it can put there itself when it
 //! is installed. docs/tools.md describes the lines. Snipt, Typt and Kashkool are known already, without a file.
 use crate::base::*;
+use crate::words::tr;
 use crate::settings::{folder, known_folder};
 use crate::shell::{self, Line, line};
 use crate::switch;
@@ -148,14 +149,14 @@ pub fn act(window: HWND, action: &Action, paths: &[String]) -> Option<(&'static 
             } else {
                 shell::open_with(None, None, &action.program, words, parent(&action.program))
             };
-            (!started).then_some(("The tool could not be started.", false))
+            (!started).then_some((tr("The tool could not be started."), false))
         }
         Does::Page(address) => {
             if !shell::put_files(paths, false) {
-                return Some(("The clipboard is in use by another program. Try again.", false));
+                return Some((tr("The clipboard is in use by another program. Try again."), false));
             }
             shell::open_with(Some(window), None, address, "", "");
-            Some(("Copied. Press Ctrl+V on the page to put it in.", true))
+            Some((tr("Copied. Press Ctrl+V on the page to put it in."), true))
         }
     }
 }

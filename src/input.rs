@@ -1,5 +1,6 @@
 //! Keys and mouse.
 use crate::app::*;
+use crate::words::{tr, trf};
 use crate::base::*;
 use crate::field::down;
 use crate::files::Sort;
@@ -85,7 +86,7 @@ impl Window {
         let paths = t.selected();
         let text = if paths.is_empty() { t.path.clone() } else { paths.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join("\r\n") };
         if !text.is_empty() && shell::put_text(&text) {
-            self.say("Path copied", true);
+            self.say(tr("Path copied"), true);
         }
     }
 
@@ -241,7 +242,7 @@ impl Window {
                         let typed = self.address.text();
                         match shell::resolve(&typed, &self.tab().path) {
                             None => {
-                                self.say(&format!("Can't find \"{typed}\""), false);
+                                self.say(&trf("Can't find \"{}\"", &[&typed]), false);
                                 self.address.select_all();
                             }
                             Some(path) => {
@@ -356,7 +357,7 @@ impl Window {
     pub fn char(&mut self, unit: u16) {
         if let Some(which) = self.field {
             if which == Which::Rename && unit >= 32 && "\\/:*?\"<>|".encode_utf16().any(|c| c == unit) {
-                self.say("A name can't contain  \\ / : * ? \" < > |", false);
+                self.say(tr("A name can't contain  \\ / : * ? \" < > |"), false);
                 return;
             }
             if self.field_mut().is_some_and(|f| f.char(unit)) && which == Which::Search {
@@ -679,7 +680,7 @@ impl Window {
             Hot::Swatch => {
                 let hex = format!("#{:06X}", z.index);
                 if shell::put_text(&hex) {
-                    self.say(&format!("{hex} copied"), true);
+                    self.say(&trf("{} copied", &[&hex]), true);
                 }
             }
             Hot::Place => {

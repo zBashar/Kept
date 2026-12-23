@@ -23,6 +23,7 @@ pub mod switch;
 pub mod tools;
 pub mod update;
 pub mod window;
+pub mod words;
 
 pub const NAME: &str = "Kept";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

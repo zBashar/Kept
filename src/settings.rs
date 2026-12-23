@@ -45,6 +45,8 @@ pub struct Settings {
     pub tests: bool,
     /// The list of all names on this PC.
     pub find: bool,
+    /// "en", "ar", or empty for the language of Windows.
+    pub language: String,
     pub sidebar: f32,
     pub pane: f32,
     /// Modified, type, size.
@@ -88,6 +90,7 @@ impl Settings {
             preview: false,
             tests: true,
             find: true,
+            language: String::new(),
             sidebar: 220.,
             pane: 300.,
             columns: [150., 140., 90.],
@@ -112,6 +115,7 @@ impl Settings {
                 "preview" => s.preview = n != 0,
                 "tests" => s.tests = n != 0,
                 "find" => s.find = n != 0,
+                "language" => s.language = value.to_string(),
                 "sidebar" => s.sidebar = n.clamp(140, 480) as f32,
                 "pane" => s.pane = n.clamp(200, 640) as f32,
                 "columns" => {
@@ -169,6 +173,7 @@ impl Settings {
         put("preview", on(self.preview));
         put("tests", on(self.tests));
         put("find", on(self.find));
+        put("language", &self.language);
         put("sidebar", &(self.sidebar as i32).to_string());
         put("pane", &(self.pane as i32).to_string());
         put("columns", &self.columns.map(|c| (c as i32).to_string()).join(" "));

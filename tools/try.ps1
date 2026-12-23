@@ -95,17 +95,20 @@ $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 function Look($name, $lines) {
   Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
   $f = "$env:LOCALAPPDATA\Kept\settings.txt"
-  $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|font|text|room|color|tag|preview|view|folder)=' }
+  $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|font|text|room|color|tag|preview|view|folder|language)=' }
   [IO.File]::WriteAllLines($f, @($keep) + $lines)
   $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh()
   [W]::SetForegroundWindow($q.MainWindowHandle) | Out-Null; Keys "poster 2" 2500; Shot $name
   Check ($q.MainWindowTitle -eq "Work - Kept") "the look '$name' opens"
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
+  if ($name -eq "arabic") { Click 370 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500 }
   $q.CloseMainWindow() | Out-Null; Start-Sleep 2
 }
 Look "mac-light" "style=1", "dark=0", "preview=1", "color=EE8B3A c:\work\clients", "color=57B26A c:\work\exports"
 Look "mac-dark" "style=1", "dark=1", "palette=7", "preview=1", "view=128`t0`t0", "color=E96AA8 c:\work\clients"
 Look "sand" "style=0", "dark=0", "palette=2", "font=Georgia", "text=110", "room=2", "accent=BE3A5F", "color=4C8DF0 c:\work\clients"
 Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
+Look "arabic" "style=0", "dark=0", "language=ar", "preview=1", "tag=5 C:\Work\Clients"
+Look "arabic-mac" "style=1", "dark=1", "language=ar", "view=128`t0`t0"
 "$fails failed"
 if ($fails) { exit 1 }

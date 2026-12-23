@@ -1,5 +1,6 @@
 //! What a window looks like. Everything drawn that can be clicked is also noted as a Zone.
 use crate::app::*;
+use crate::words::{arabic, tr, trf};
 use crate::base::*;
 use crate::field::down;
 use crate::files::*;
@@ -248,6 +249,7 @@ impl Window {
         self.painted = now;
         self.moving.set(false);
         self.frame += 1;
+        self.canvas.mirror(arabic(), self.width);
         if !self.canvas.begin(if self.look.glass { rgb(0, 0.) } else { self.look.base }) {
             return;
         }
@@ -330,7 +332,7 @@ impl Window {
                 c.line(dot(r.r, 18.), dot(r.r, 32.), look.line, 1.);
             }
             self.draw_place(&t.path, rect(x + 10., 17., x + 26., 33.));
-            let title = if t.query.is_empty() { self.title_of(&t.path) } else { format!("Search: {}", t.query) };
+            let title = if t.query.is_empty() { self.title_of(&t.path) } else { trf("Search: {}", &[&t.query]) };
             c.text(&title, rect(x + 34., 8., r.r - 34., TITLE), Font::Small, if on { look.text } else { look.dim });
             self.add(Hot::Tab, r, i, "");
             let close = rect(r.r - 30., 13., r.r - 6., 37.);
@@ -339,11 +341,11 @@ impl Window {
             }
             if on || over {
                 c.icon(glyph::CLOSE, close, 10., look.dim);
-                self.add(Hot::TabClose, close, i, "Close tab (Ctrl+W)");
+                self.add(Hot::TabClose, close, i, tr("Close tab (Ctrl+W)"));
             }
             x = r.r;
         }
-        self.button(Hot::TabAdd, glyph::ADD, rect(x + 6., 10., x + 36., 40.), "New tab (Ctrl+T)", true, false);
+        self.button(Hot::TabAdd, glyph::ADD, rect(x + 6., 10., x + 36., 40.), tr("New tab (Ctrl+T)"), true, false);
 
         // The three window buttons are drawn here, but answer as the ones of Windows do, snap layouts included.
         if look.mac {
@@ -399,10 +401,10 @@ impl Window {
             x += 38.;
             rect(x - 38., y, x - 2., y + BUTTON)
         };
-        self.button(Hot::Back, glyph::BACK, next(), "Back (Alt+Left)", !t.back.is_empty(), false);
-        self.button(Hot::Forward, glyph::FORWARD, next(), "Forward (Alt+Right)", !t.next.is_empty(), false);
-        self.button(Hot::Up, glyph::UP, next(), "Up one level (Alt+Up)", !t.path.is_empty(), false);
-        self.button(Hot::Refresh, glyph::REFRESH, next(), "Refresh (F5)", true, false);
+        self.button(Hot::Back, glyph::BACK, next(), tr("Back (Alt+Left)"), !t.back.is_empty(), false);
+        self.button(Hot::Forward, glyph::FORWARD, next(), tr("Forward (Alt+Right)"), !t.next.is_empty(), false);
+        self.button(Hot::Up, glyph::UP, next(), tr("Up one level (Alt+Up)"), !t.path.is_empty(), false);
+        self.button(Hot::Refresh, glyph::REFRESH, next(), tr("Refresh (F5)"), true, false);
 
         let search = (self.width * 0.24).clamp(150., 320.);
         let bar = rect(x + 6., y, self.width - search - 20., y + BUTTON);
@@ -459,13 +461,13 @@ impl Window {
         let searching = self.field == Some(Which::Search);
         self.text_box(find, searching, self.hot.hot == Hot::Search);
         self.add(Hot::Search, find, 0, "");
-        let hint = if t.path.is_empty() || t.whole { "Search this PC".into() } else { format!("Search {}", self.title_of(&t.path)) };
+        let hint = if t.path.is_empty() || t.whole { tr("Search this PC").into() } else { trf("Search {}", &[&self.title_of(&t.path)]) };
         self.search.draw(c, look, rect(find.l + 12., find.t + 1., find.r - 34., find.b - 1.), searching && self.active, &hint);
         let right = rect(find.r - 32., find.t + 3., find.r - 4., find.b - 3.);
         if self.search.is_empty() {
             c.icon(glyph::SEARCH, right, 14., look.dim);
         } else {
-            self.button(Hot::SearchClear, glyph::CLOSE, right, "Clear (Esc)", true, false);
+            self.button(Hot::SearchClear, glyph::CLOSE, right, tr("Clear (Esc)"), true, false);
         }
     }
 
@@ -481,31 +483,31 @@ impl Window {
         };
         if !t.drives() {
             if here && t.query.is_empty() {
-                self.label_button(Hot::New, glyph::ADD, "New folder", &mut x, y, "New folder (Ctrl+Shift+N)", false);
+                self.label_button(Hot::New, glyph::ADD, tr("New folder"), &mut x, y, tr("New folder (Ctrl+Shift+N)"), false);
                 split(&mut x);
             }
             for (what, sign, tip, on) in [
-                (Hot::Cut, glyph::CUT, "Cut (Ctrl+X)", some),
-                (Hot::Copy, glyph::COPY, "Copy (Ctrl+C)", some),
-                (Hot::Paste, glyph::PASTE, "Paste (Ctrl+V)", here && t.query.is_empty() && shell::clipboard_has_files()),
-                (Hot::Rename, glyph::RENAME, "Rename (F2)", some),
-                (Hot::Delete, glyph::DELETE, "Move to the Recycle Bin (Delete)", some),
+                (Hot::Cut, glyph::CUT, tr("Cut (Ctrl+X)"), some),
+                (Hot::Copy, glyph::COPY, tr("Copy (Ctrl+C)"), some),
+                (Hot::Paste, glyph::PASTE, tr("Paste (Ctrl+V)"), here && t.query.is_empty() && shell::clipboard_has_files()),
+                (Hot::Rename, glyph::RENAME, tr("Rename (F2)"), some),
+                (Hot::Delete, glyph::DELETE, tr("Move to the Recycle Bin (Delete)"), some),
             ] {
                 self.button(what, sign, rect(x, y, x + 36., y + BUTTON), tip, on, false);
                 x += 40.;
             }
             split(&mut x);
-            self.label_button(Hot::Sort, glyph::SORT, "Sort", &mut x, y, "", true);
-            self.label_button(Hot::View, glyph::GRID, "View", &mut x, y, "", true);
+            self.label_button(Hot::Sort, glyph::SORT, tr("Sort"), &mut x, y, "", true);
+            self.label_button(Hot::View, glyph::GRID, tr("View"), &mut x, y, "", true);
         }
-        self.label_button(Hot::Tools, glyph::TOOLS, "Tools", &mut x, y, "Snipt, Typt, Kashkool and others", true);
-        self.button(Hot::More, glyph::MORE, rect(x, y, x + 36., y + BUTTON), "More", true, false);
+        self.label_button(Hot::Tools, glyph::TOOLS, tr("Tools"), &mut x, y, tr("Snipt, Typt, Kashkool and others"), true);
+        self.button(Hot::More, glyph::MORE, rect(x, y, x + 36., y + BUTTON), tr("More"), true, false);
         x += 46.;
         if !t.query.is_empty() && !t.path.is_empty() {
-            x = self.pill(Hot::Scope, 0, "This folder", x, y + 3., !t.whole, "Search only below this folder") + 6.;
-            self.pill(Hot::Scope, 1, "Whole PC", x, y + 3., t.whole, "Search every disk (Ctrl+Shift+F)");
+            x = self.pill(Hot::Scope, 0, tr("This folder"), x, y + 3., !t.whole, tr("Search only below this folder")) + 6.;
+            self.pill(Hot::Scope, 1, tr("Whole PC"), x, y + 3., t.whole, tr("Search every disk (Ctrl+Shift+F)"));
         }
-        self.button(Hot::Preview, glyph::PANE, rect(self.width - 46., y, self.width - 10., y + BUTTON), "Preview (Alt+P)", true, self.preview);
+        self.button(Hot::Preview, glyph::PANE, rect(self.width - 46., y, self.width - 10., y + BUTTON), tr("Preview (Alt+P)"), true, self.preview);
     }
 
     fn is_drop(&self, path: &str) -> bool {
@@ -569,7 +571,7 @@ impl Window {
         if g.details {
             let (y, ends) = (panel.t, panel.t + HEADER);
             c.push(rect(panel.l, y, panel.r, ends));
-            for (i, name) in ["Name", "Date modified", "Type", "Size"].into_iter().enumerate() {
+            for (i, name) in [tr("Name"), tr("Date modified"), tr("Type"), tr("Size")].into_iter().enumerate() {
                 let r = rect(x[i], y + 3., x[i + 1], ends - 3.);
                 if r.w() < 10. {
                     continue;
@@ -616,11 +618,11 @@ impl Window {
         } else if count > 0 || t.drives() {
             String::new()
         } else if t.loading {
-            if ticks() - t.asked > 250 { if t.query.is_empty() { "Opening\u{2026}" } else { "Searching\u{2026}" }.into() } else { String::new() }
+            if ticks() - t.asked > 250 { if t.query.is_empty() { tr("Opening\u{2026}") } else { tr("Searching\u{2026}") }.into() } else { String::new() }
         } else if t.query.is_empty() {
-            "This folder is empty".into()
+            tr("This folder is empty").into()
         } else {
-            "Nothing found".into()
+            tr("Nothing found").into()
         };
         if !message.is_empty() {
             c.text_in(&message, rect(g.area.l + 20., g.area.t + 40., g.area.r - 20., g.area.t + 70.), Font::Body, look.dim, Align::Center, false);
@@ -739,7 +741,7 @@ impl Window {
         let used = 1. - (item.free as f64 / item.total as f64) as f32;
         c.fill(rect(x, r.t + 33., right, r.t + 37.), look.line, 2.);
         c.fill(rect(x, r.t + 33., x + ((right - x) * used).max(4.), r.t + 37.), if used > 0.92 { look.danger } else { look.accent }, 2.);
-        c.text(&format!("{} free of {}", size_text(item.free), size_text(item.total)), rect(x, r.t + 42., right, r.t + 60.), Font::Small, look.dim);
+        c.text(&trf("{} free of {}", &[&size_text(item.free), &size_text(item.total)]), rect(x, r.t + 42., right, r.t + 60.), Font::Small, look.dim);
     }
 
     // ------------------------------------------------------------ preview, status, quick look
@@ -756,7 +758,7 @@ impl Window {
         c.push(panel);
         let Some(item) = one else {
             let size: u64 = t.items.iter().filter(|i| i.selected).map(|i| i.size).sum();
-            let text = if count > 1 { format!("{} selected{}", count_text(count), if size > 0 { format!(", {}", size_text(size)) } else { String::new() }) } else { "Select a file to see it here".into() };
+            let text = if count > 1 { format!("{}{}", trf("{} selected", &[&count_text(count)]), if size > 0 { format!(", {}", size_text(size)) } else { String::new() }) } else { tr("Select a file to see it here").into() };
             c.text_in(&text, rect(r.l, r.t + 20., r.r, r.t + 50.), Font::Body, look.dim, Align::Center, false);
             c.pop();
             return;
@@ -767,7 +769,7 @@ impl Window {
         let mut y = r.t + side + 14.;
         c.text_in(shown(item, app().settings.extensions), rect(r.l, y, r.r, y + 40.), Font::Strong, look.text, Align::Left, true);
         y += 46.;
-        for (name, value) in [("Type", item.kind.to_string()), ("Size", if item.folder() { String::new() } else { size_text(item.size) }), ("Dimensions", dimensions), ("Modified", date_text(item.modified))] {
+        for (name, value) in [(tr("Type"), item.kind.to_string()), (tr("Size"), if item.folder() { String::new() } else { size_text(item.size) }), (tr("Dimensions"), dimensions), (tr("Modified"), date_text(item.modified))] {
             if value.is_empty() {
                 continue;
             }
@@ -776,13 +778,13 @@ impl Window {
             y += 24.;
         }
         if !colors.is_empty() {
-            c.text("Colours", rect(r.l, y + 6., r.l + 84., y + 30.), Font::Small, look.dim);
+            c.text(tr("Colours"), rect(r.l, y + 6., r.l + 84., y + 30.), Font::Small, look.dim);
             for (i, &color) in colors.iter().enumerate() {
                 let at = dot(r.l + 99. + i as f32 * 28., y + 18.);
                 let over = self.is(Hot::Swatch, color as usize);
                 c.circle(at, if over { 12. } else { 10.5 }, look.faint);
                 c.circle(at, if over { 11. } else { 9.5 }, rgb(color, 1.));
-                self.add(Hot::Swatch, rect(at.x - 13., at.y - 13., at.x + 13., at.y + 13.), color as usize, "Click to copy this colour");
+                self.add(Hot::Swatch, rect(at.x - 13., at.y - 13., at.x + 13., at.y + 13.), color as usize, tr("Click to copy this colour"));
             }
         }
         c.pop();
@@ -807,26 +809,26 @@ impl Window {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
         let y = self.height - STATUS;
         let count = t.chosen();
-        let mut text = format!("{} item{}", count_text(t.items.len()), if t.items.len() == 1 { "" } else { "s" });
+        let mut text = if t.items.len() == 1 { tr("1 item").to_string() } else { trf("{} items", &[&count_text(t.items.len())]) };
         if count > 0 {
-            text += &format!("     {} selected", count_text(count));
+            text += &format!("     {}", trf("{} selected", &[&count_text(count)]));
             if !t.drives() && !t.items.iter().any(|i| i.selected && i.folder()) {
                 text += &format!(", {}", size_text(t.items.iter().filter(|i| i.selected).map(|i| i.size).sum()));
             }
         }
         if t.loading && !t.query.is_empty() {
-            text += "     Searching\u{2026}";
+            text += &format!("     {}", tr("Searching\u{2026}"));
         }
         if t.everywhere() {
             let (names, ready) = index::state();
             if !app().settings.find {
-                text += "     The list of this PC is off, see More";
+                text += &format!("     {}", tr("The list of this PC is off, see More"));
             } else if !ready {
-                text += &format!("     Still reading your disks, {} names so far", count_text(names));
+                text += &format!("     {}", trf("Still reading your disks, {} names so far", &[&count_text(names)]));
             }
         }
         if jobs::running() > 0 {
-            text += "     Working\u{2026}";
+            text += &format!("     {}", tr("Working\u{2026}"));
         }
         let note = !self.notice.is_empty() && ticks() - self.notice_at < 6000;
         let color = if !note { look.dim } else if self.notice_good { look.text } else { look.warn };
@@ -835,26 +837,26 @@ impl Window {
             let (x, middle) = (self.sidebar + 14., y + STATUS / 2.);
             c.fill(rect(x, middle - 2., x + 180., middle + 2.), look.line, 2.);
             c.fill(rect(x, middle - 2., x + (180. * done as f32 / all as f32).max(4.), middle + 2.), look.accent, 2.);
-            let words = format!("{}, {} of {}", copy::word(), count_text(done), count_text(all));
+            let words = trf("{}, {} of {}", &[tr(copy::word()), &count_text(done), &count_text(all)]);
             let end = x + 194. + c.measure(&words, Font::Small);
             c.text(&words, rect(x + 192., y, end + 10., self.height), Font::Small, look.text);
-            self.button(Hot::StopWork, glyph::CLOSE, rect(end + 12., y + 3., end + 36., self.height - 3.), "Stop copying", true, false);
+            self.button(Hot::StopWork, glyph::CLOSE, rect(end + 12., y + 3., end + 36., self.height - 3.), tr("Stop copying"), true, false);
             return;
         }
         c.text(if note { &self.notice } else { &text }, rect(self.sidebar + 14., y, self.width - 100., self.height), Font::Small, color);
         if app().update.is_some() {
-            let words = "Restart to update";
+            let words = tr("Restart to update");
             let w = c.measure(words, Font::Small) + 20.;
             let r = rect(self.width - 90. - w, y + 3., self.width - 90., self.height - 3.);
             c.fill(r, look.accent, look.radius);
             c.text_in(words, r, Font::Small, look.on_accent, Align::Center, false);
-            self.add(Hot::Restart, r, 0, "A new version is ready. Your tabs come back.");
+            self.add(Hot::Restart, r, 0, tr("A new version is ready. Your tabs come back."));
         }
         if t.path.is_empty() || !t.query.is_empty() {
             return;
         }
-        self.button(Hot::ViewList, glyph::LIST, rect(self.width - 72., y + 3., self.width - 44., self.height - 3.), "Details (Ctrl+Shift+6)", true, t.view.icons == 0);
-        self.button(Hot::ViewGrid, glyph::GRID, rect(self.width - 40., y + 3., self.width - 12., self.height - 3.), "Large icons (Ctrl+Shift+2)", true, t.view.icons != 0);
+        self.button(Hot::ViewList, glyph::LIST, rect(self.width - 72., y + 3., self.width - 44., self.height - 3.), tr("Details (Ctrl+Shift+6)"), true, t.view.icons == 0);
+        self.button(Hot::ViewGrid, glyph::GRID, rect(self.width - 40., y + 3., self.width - 12., self.height - 3.), tr("Large icons (Ctrl+Shift+2)"), true, t.view.icons != 0);
     }
 
     /// The space bar: the selected file, large.
@@ -895,10 +897,10 @@ fn shown(i: &Item, extensions: bool) -> &str {
 
 fn folder_error(code: u32) -> String {
     match WIN32_ERROR(code) {
-        ERROR_ACCESS_DENIED => "You don't have permission to open this folder.".into(),
-        ERROR_PATH_NOT_FOUND | ERROR_FILE_NOT_FOUND | ERROR_INVALID_NAME | ERROR_DIRECTORY => "This folder is no longer here.".into(),
-        ERROR_NOT_READY => "There is no disk in this drive.".into(),
-        ERROR_BAD_NETPATH | ERROR_BAD_NET_NAME => "The network folder can't be reached.".into(),
+        ERROR_ACCESS_DENIED => tr("You don't have permission to open this folder.").into(),
+        ERROR_PATH_NOT_FOUND | ERROR_FILE_NOT_FOUND | ERROR_INVALID_NAME | ERROR_DIRECTORY => tr("This folder is no longer here.").into(),
+        ERROR_NOT_READY => tr("There is no disk in this drive.").into(),
+        ERROR_BAD_NETPATH | ERROR_BAD_NET_NAME => tr("The network folder can't be reached.").into(),
         _ => error_text(code),
     }
 }

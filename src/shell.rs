@@ -374,7 +374,7 @@ pub fn build(lines: &[Line]) -> HMENU {
 pub fn popup(window: HWND, lines: &[Line], at: POINT) -> u32 {
     unsafe {
         let menu = build(lines);
-        let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, at.x, at.y, window, None);
+        let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0 | if crate::words::arabic() { (TPM_LAYOUTRTL | TPM_RIGHTALIGN).0 } else { 0 }, at.x, at.y, window, None);
         _ = DestroyMenu(menu);
         id.0 as u32
     }
@@ -403,7 +403,7 @@ pub fn context_menu(window: HWND, at: POINT, folder: &str, paths: &[String], ext
         }
         OPEN.with_borrow_mut(|o| *o = theirs.clone());
         _ = SetForegroundWindow(window);
-        let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, at.x, at.y, window, None).0 as u32;
+        let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0 | if crate::words::arabic() { (TPM_LAYOUTRTL | TPM_RIGHTALIGN).0 } else { 0 }, at.x, at.y, window, None).0 as u32;
         let mut choice = if id > 0 && id < FIRST { Choice::Ours(id) } else { Choice::Nothing };
         if id >= FIRST
             && let Some(theirs) = theirs

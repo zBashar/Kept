@@ -2,6 +2,7 @@
 //! what makes the difference with thousands of them. It only does the plain case: nothing with the same name is there, and
 //! there are no links or files in the cloud. Everything else, and every file that could not be copied, goes to Windows.
 use crate::base::*;
+use crate::words::tr;
 use crate::files::{FOLDER, LINK, each_entry};
 use crate::jobs::{Done, Job, Kind, Step};
 use std::collections::HashSet;
@@ -173,7 +174,7 @@ impl Work {
 
 impl Drop for Work {
     fn drop(&mut self) {
-        *WORD.lock().unwrap() = "Copying";
+        *WORD.lock().unwrap() = tr("Copying");
         ALL.store(0, Ordering::Relaxed);
     }
 }

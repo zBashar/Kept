@@ -183,7 +183,7 @@ impl Field {
         let shown = self.shown.get();
         let Some(layout) = canvas.layout(&self.text(), self.font.unwrap_or(Font::Body), 100000., shown.h()) else { return 0 };
         let (mut after, mut inside, mut m) = (false.into(), false.into(), DWRITE_HIT_TEST_METRICS::default());
-        unsafe { _ = layout.HitTestPoint(x - shown.l + self.scroll.get(), shown.h() / 2., &mut after, &mut inside, &mut m) }
+        unsafe { _ = layout.HitTestPoint(canvas.flip_x(x) - shown.l + self.scroll.get(), shown.h() / 2., &mut after, &mut inside, &mut m) }
         (m.textPosition as usize + if after.as_bool() { m.length as usize } else { 0 }).min(self.len())
     }
     pub fn press(&mut self, canvas: &Canvas, at: Dot, extend: bool) {
@@ -212,11 +212,15 @@ impl Field {
 
     pub fn draw(&self, canvas: &Canvas, look: &Look, r: Rect, focused: bool, hint: &str) {
         let font = self.font.unwrap_or(Font::Body);
-        self.shown.set(r);
-        canvas.push(r);
         if self.is_empty() && !hint.is_empty() {
             canvas.text(hint, r, font, look.dim);
         }
+        // The rest is drawn where the box really is, and not mirrored.
+        let r = canvas.flip(r);
+        let (rtl, width) = (canvas.mirrored(), canvas.flip_x(0.));
+        canvas.mirror(false, width);
+        self.shown.set(r);
+        canvas.push(r);
         // Laid out from the left also in Arabic, so the letters stay where they are while typing.
         if let Some(layout) = canvas.layout(&self.text(), font, 100000., r.h()) {
             let (mut x, mut y, mut m) = (0., 0., DWRITE_HIT_TEST_METRICS::default());
@@ -248,5 +252,6 @@ impl Field {
             }
         }
         canvas.pop();
+        canvas.mirror(rtl, width);
     }
 }

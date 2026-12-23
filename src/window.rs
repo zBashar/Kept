@@ -3,6 +3,7 @@
 //! Windows can call a window again while it is still busy, for example when a menu opens. So nothing that shows something of
 //! its own runs while the window is in use: it is put aside with `later` and runs right after.
 use crate::app::*;
+use crate::words::{arabic, tr, trf};
 use crate::base::*;
 use crate::field::Field;
 use crate::files::*;
@@ -582,9 +583,14 @@ impl Window {
     }
     pub fn to_window(&self, mut p: POINT) -> Dot {
         unsafe { _ = ScreenToClient(self.hwnd, &mut p) }
-        dot(p.x as f32 / self.canvas.scale(), p.y as f32 / self.canvas.scale())
+        self.turned(dot(p.x as f32 / self.canvas.scale(), p.y as f32 / self.canvas.scale()))
+    }
+    /// In Arabic the window is a mirror image, so a place on the screen is the other way round inside. Works both ways.
+    fn turned(&self, at: Dot) -> Dot {
+        if arabic() { dot(self.width - at.x, at.y) } else { at }
     }
     pub fn to_screen(&self, at: Dot) -> POINT {
+        let at = self.turned(at);
         let mut p = POINT { x: (at.x * self.canvas.scale()) as i32, y: (at.y * self.canvas.scale()) as i32 };
         unsafe { _ = ClientToScreen(self.hwnd, &mut p) }
         p
@@ -605,7 +611,7 @@ impl Window {
 
     /// None: Windows should do what it always does.
     fn message(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Option<isize> {
-        let at = dot(low(l) as f32 / self.canvas.scale(), high(l) as f32 / self.canvas.scale());
+        let at = self.turned(dot(low(l) as f32 / self.canvas.scale(), high(l) as f32 / self.canvas.scale()));
         let caption = |w: WPARAM| matches!(w.0 as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE);
         unsafe {
             match message {
@@ -893,7 +899,7 @@ impl Window {
 
     pub fn restart(&mut self) {
         if jobs::running() > 0 {
-            self.say("Files are still being copied. Try again when that is done.", false);
+            self.say(tr("Files are still being copied. Try again when that is done."), false);
             return;
         }
         self.later(|_| restart(false));
@@ -920,11 +926,11 @@ impl Window {
     pub fn updated(&mut self, a: &update::Answer) {
         if a.asked {
             match a.what {
-                update::What::Ready => self.say(&format!("Version {} is ready", a.version), true),
-                update::What::Latest => self.say("This is the newest version", true),
-                update::What::Unreachable => self.say("Couldn't reach the updates. Try again later.", false),
-                update::What::Refused => self.say("The update was damaged on the way, so it was not used.", false),
-                update::What::Blocked => self.say("Windows did not let the update replace Kept.exe in its folder.", false),
+                update::What::Ready => self.say(&trf("Version {} is ready", &[&a.version]), true),
+                update::What::Latest => self.say(tr("This is the newest version"), true),
+                update::What::Unreachable => self.say(tr("Couldn't reach the updates. Try again later."), false),
+                update::What::Refused => self.say(tr("The update was damaged on the way, so it was not used."), false),
+                update::What::Blocked => self.say(tr("Windows did not let the update replace Kept.exe in its folder."), false),
             }
         }
         self.redraw();
@@ -941,7 +947,7 @@ impl Window {
 
     pub fn title_of(&self, path: &str) -> String {
         if path.is_empty() {
-            return "This PC".into();
+            return tr("This PC").into();
         }
         if path.len() <= 3
             && let Some(d) = app().drives.iter().find(|d| same_path(&d.place, path))
@@ -951,7 +957,7 @@ impl Window {
         leaf(path).into()
     }
 
-    fn set_title(&self) {
+    pub fn set_title(&self) {
         unsafe { _ = SetWindowTextW(self.hwnd, &h(&format!("{} - Kept", self.title_of(&self.tab().path)))) }
     }
 
@@ -1052,7 +1058,7 @@ impl Window {
         } else {
             list_in_background(window, WM_LISTED, t.id, t.serial, t.path.clone(), hidden, t.view.sort, t.view.down);
         }
-        self.timer(T_NOTICE, 300); // "Opening" shows only when it takes that long
+        self.timer(T_NOTICE, 300); // tr("Opening") shows only when it takes that long
         self.redraw();
     }
 
@@ -1224,7 +1230,7 @@ impl Window {
             return;
         }
         self.later(move |handle| {
-            let question = format!("Open all {} items?", which.len());
+            let question = trf("Open all {} items?", &[&which.len().to_string()]);
             if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONQUESTION) } == IDOK {
                 with(handle, |w| which.into_iter().for_each(|i| w.open(i, true)));
             }
@@ -1248,9 +1254,9 @@ impl Window {
         let a = app();
         let place = |name: &str, path: &str| Place { name: name.into(), path: path.into(), ..Default::default() };
         let line = || Place { line: true, ..Default::default() };
-        let mut places = vec![place("This PC", ""), line()];
+        let mut places = vec![place(tr("This PC"), ""), line()];
         places.extend(a.settings.pins.iter().map(|p| Place { pinned: true, ..place(leaf(p), p) }));
-        let known = [(&FOLDERID_Desktop, "Desktop"), (&FOLDERID_Downloads, "Downloads"), (&FOLDERID_Documents, "Documents"), (&FOLDERID_Pictures, "Pictures"), (&FOLDERID_Music, "Music"), (&FOLDERID_Videos, "Videos")];
+        let known = [(&FOLDERID_Desktop, tr("Desktop")), (&FOLDERID_Downloads, tr("Downloads")), (&FOLDERID_Documents, tr("Documents")), (&FOLDERID_Pictures, tr("Pictures")), (&FOLDERID_Music, tr("Music")), (&FOLDERID_Videos, tr("Videos"))];
         for (id, name) in known {
             let path = known_folder(id);
             if !path.is_empty() {
@@ -1267,10 +1273,10 @@ impl Window {
         let used = a.settings.tags.values().fold(0u8, |all, t| all | t.0);
         if used != 0 {
             places.push(line());
-            places.extend(crate::look::TAGS.iter().enumerate().filter(|(i, _)| used & 1 << i != 0).map(|(i, t)| Place { tag: Some(i), ..place(t.0, &format!("tag:{}", t.0.to_lowercase())) }));
+            places.extend(crate::look::TAGS.iter().enumerate().filter(|(i, _)| used & 1 << i != 0).map(|(i, t)| Place { tag: Some(i), ..place(tr(t.0), &format!("tag:{}", t.0.to_lowercase())) }));
         }
         places.push(line());
-        places.push(place("Recycle Bin", "::{645FF040-5081-101B-9F08-00AA002F954E}"));
+        places.push(place(tr("Recycle Bin"), "::{645FF040-5081-101B-9F08-00AA002F954E}"));
         self.places = places;
     }
 
@@ -1314,7 +1320,7 @@ impl Window {
             return;
         }
         let folder = t.path.clone();
-        self.start(Job { kind: Kind::NewFolder, folder, names: vec!["New folder".into()], ..Default::default() });
+        self.start(Job { kind: Kind::NewFolder, folder, names: vec![tr("New folder").into()], ..Default::default() });
     }
 
     pub fn copy_files(&mut self, cut: bool) {
@@ -1325,7 +1331,7 @@ impl Window {
         }
         self.cut.clear();
         if !shell::put_files(&paths, cut) {
-            self.say("The clipboard is in use by another program. Try again.", false);
+            self.say(tr("The clipboard is in use by another program. Try again."), false);
             return;
         }
         if cut {
@@ -1363,7 +1369,7 @@ impl Window {
         let last = app().undo.pop();
         match last {
             Some(undo) => self.start(Job { kind: Kind::Undo, undo, ..Default::default() }),
-            None => self.say("Nothing to undo", true),
+            None => self.say(tr("Nothing to undo"), true),
         }
     }
 
@@ -1385,13 +1391,18 @@ impl Window {
         let cancelled = matches!(a.result.0 as u32, 0x800704C7 | 0x80270000);
         if a.job.kind == Kind::Undo {
             let good = !a.stopped && !failed;
-            self.say(if good { "Undone" } else { "Not everything could be undone" }, good);
+            self.say(if good { tr("Undone") } else { tr("Not everything could be undone") }, good);
         } else if failed && !cancelled {
             let text = error_text(a.result.0 as u32);
-            self.say(if text.is_empty() { "Windows could not do that" } else { &text }, false);
+            self.say(if text.is_empty() { tr("Windows could not do that") } else { &text }, false);
         } else if a.job.kind == Kind::Recycle && count > 0 {
-            let (items, them) = if count == 1 { ("item", "it") } else { ("items", "them") };
-            self.say(&format!("{count} {items} moved to the Recycle Bin. Ctrl+Z brings {them} back."), true);
+            let text = if arabic() {
+                trf("Moved to the Recycle Bin: {}. Ctrl+Z brings it back.", &[&count.to_string()])
+            } else {
+                let (items, them) = if count == 1 { ("item", "it") } else { ("items", "them") };
+                format!("{count} {items} moved to the Recycle Bin. Ctrl+Z brings {them} back.")
+            };
+            self.say(&text, true);
         }
         if a.job.kind == Kind::Move {
             // A cut is pasted once.
@@ -1488,7 +1499,7 @@ impl Window {
             return;
         }
         if !good_name(&name) {
-            self.say("A name can't contain  \\ / : * ? \" < > |", false);
+            self.say(tr("A name can't contain  \\ / : * ? \" < > |"), false);
             return;
         }
         let (mut paths, mut names) = (vec![path.clone()], vec![name.clone()]);

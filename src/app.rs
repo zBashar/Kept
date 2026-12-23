@@ -215,6 +215,7 @@ pub fn run() {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(home), hInstance: instance, lpszClassName: HOME, ..Default::default() });
         let Ok(hidden) = CreateWindowExW(WS_EX_TOOLWINDOW, HOME, w!("Kept"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None) else { return };
         let settings = Settings::load();
+        crate::words::choose(&settings.language);
         let find = settings.find;
         let state = App { settings, drives: Vec::new(), undo: Vec::new(), update: None, home: Win::of(hidden), windows: Vec::new() };
         APP.set(Some(Box::leak(Box::new(RefCell::new(state)))));
