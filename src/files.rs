@@ -454,6 +454,21 @@ pub fn search_in_background(window: Win, message: u32, tab: usize, serial: u32, 
     });
 }
 
+/// The given files and folders as one answer, the way search results look.
+pub fn paths_in_background(window: Win, message: u32, tab: usize, serial: u32, root: String, paths: Vec<String>, hidden: bool) {
+    std::thread::spawn(move || {
+        let _com = Com::start();
+        let mut items = Vec::new();
+        for path in paths {
+            let Some(mut item) = read_item(&path).filter(|i| seen(i.attributes, hidden)) else { continue };
+            let above = parent(&path);
+            item.place = if root.is_empty() { above.into() } else { above.get(root.len()..).unwrap_or("").trim_start_matches('\\').into() };
+            items.push(item);
+        }
+        window.send(message, 0, Listing { tab, serial, search: true, done: true, items, ..Default::default() });
+    });
+}
+
 pub fn drives_in_background(window: Win, message: u32) {
     std::thread::spawn(move || {
         let _com = Com::start();

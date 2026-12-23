@@ -152,6 +152,8 @@ pub struct Place {
     pub path: String,
     pub line: bool,
     pub pinned: bool,
+    /// One of `look::TAGS`: pressing it shows everything that carries the tag.
+    pub tag: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -1043,7 +1045,10 @@ impl Window {
             self.ask_drives();
         } else if !t.query.is_empty() {
             let root = if t.everywhere() { String::new() } else { t.path.clone() };
-            search_in_background(window, WM_LISTED, t.id, t.serial, root, t.query.clone(), hidden, t.cancel.clone());
+            match tagged(&t.query, &root) {
+                Some(paths) => paths_in_background(window, WM_LISTED, t.id, t.serial, root, paths, hidden),
+                None => search_in_background(window, WM_LISTED, t.id, t.serial, root, t.query.clone(), hidden, t.cancel.clone()),
+            }
         } else {
             list_in_background(window, WM_LISTED, t.id, t.serial, t.path.clone(), hidden, t.view.sort, t.view.down);
         }
@@ -1259,6 +1264,11 @@ impl Window {
         places.extend(crate::tools::all().iter().flat_map(|t| t.places.iter()).map(|(name, path)| place(name, path)));
         places.push(line());
         places.extend(a.drives.iter().map(|d| place(&d.name, &d.place)));
+        let used = a.settings.tags.values().fold(0u8, |all, t| all | t.0);
+        if used != 0 {
+            places.push(line());
+            places.extend(crate::look::TAGS.iter().enumerate().filter(|(i, _)| used & 1 << i != 0).map(|(i, t)| Place { tag: Some(i), ..place(t.0, &format!("tag:{}", t.0.to_lowercase())) }));
+        }
         places.push(line());
         places.push(place("Recycle Bin", "::{645FF040-5081-101B-9F08-00AA002F954E}"));
         self.places = places;
@@ -1591,4 +1601,12 @@ impl Window {
     pub fn replacing(&self) -> bool {
         explorer::is_on()
     }
+}
+
+/// "tag:red" in the search field: everything below `root` that carries the tag. "tag:" alone: everything tagged.
+fn tagged(query: &str, root: &str) -> Option<Vec<String>> {
+    let lower = query.trim().to_lowercase();
+    let name = lower.strip_prefix("tag:")?.trim();
+    let bits = if name.is_empty() { 0xFF } else { crate::look::TAGS.iter().enumerate().filter(|(_, t)| t.0.to_lowercase().starts_with(name)).fold(0u8, |all, (i, _)| all | 1 << i) };
+    Some(app().settings.tags.values().filter(|(b, p)| b & bits != 0 && (root.is_empty() || inside(p, root))).map(|(_, p)| p.clone()).collect())
 }

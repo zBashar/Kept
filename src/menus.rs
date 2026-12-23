@@ -50,6 +50,7 @@ const ROOM: u32 = 105; // three
 const COLOR: u32 = 110; // none, the nine, another one
 const CONVERT: u32 = 130; // four
 const PACK: u32 = 134; // two
+const TAG: u32 = 140; // the seven, then none
 const UNPACK: u32 = 136;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
@@ -360,6 +361,12 @@ impl Window {
                 }
                 extras.push(Line { text: "Pack into".into(), below: vec![line(PACK, "ZIP"), line(PACK + 1, "7z")], ..Default::default() });
             }
+            if !t.drives() && !paths.is_empty() {
+                let has = |bit: usize| paths.iter().all(|p| a.settings.tags.get(&key(p)).is_some_and(|t| t.0 & 1 << bit != 0));
+                let mut tags: Vec<Line> = crate::look::TAGS.iter().enumerate().map(|(i, t)| check(TAG + i as u32, t.0, has(i))).collect();
+                tags.extend([gap(), line(TAG + 7, "No tags")]);
+                extras.push(Line { text: "Tags".into(), below: tags, ..Default::default() });
+            }
             if !paths.is_empty() && !t.query.is_empty() {
                 extras.push(line(SHOW_IN_FOLDER, "Show in its folder"));
             }
@@ -381,6 +388,7 @@ impl Window {
             match choice {
                 Choice::Nothing => {}
                 Choice::Ours(id) if id >= TOOL => use_tool(h, &actions[(id - TOOL) as usize], &paths),
+                Choice::Ours(id) if (TAG..=TAG + 7).contains(&id) => tag(&paths, (id - TAG) as usize),
                 Choice::Ours(id) if (PACK..=UNPACK).contains(&id) => {
                     let kind = if id == UNPACK { crate::jobs::Kind::Unpack } else { crate::jobs::Kind::Pack };
                     let names = vec![if id == PACK { ".zip" } else { ".7z" }.to_string()];
@@ -444,7 +452,7 @@ impl Window {
 
     pub fn place_menu(&mut self, index: usize, at: POINT) {
         let place = self.places[index].clone();
-        if place.path.is_empty() {
+        if place.path.is_empty() || place.tag.is_some() {
             return;
         }
         let bin = place.path.starts_with(':');
@@ -476,6 +484,29 @@ fn use_tool(h: HWND, action: &tools::Action, paths: &[String]) {
     if let Some((text, good)) = tools::act(h, action, paths) {
         with(h, |w| w.say(text, good));
     }
+}
+
+/// Puts the tag on all of them, or takes it off when all of them have it. 7 takes every tag off.
+fn tag(paths: &[String], which: usize) {
+    {
+        let mut a = app();
+        let bit = 1u8 << (which % 8);
+        let all = which < 7 && paths.iter().all(|p| a.settings.tags.get(&key(p)).is_some_and(|t| t.0 & bit != 0));
+        for p in paths {
+            let now = a.settings.tags.get(&key(p)).map_or(0, |t| t.0);
+            let then = if which == 7 { 0 } else if all { now & !bit } else { now | bit };
+            if then == 0 {
+                a.settings.tags.remove(&key(p));
+            } else {
+                a.settings.tags.insert(key(p), (then, p.clone()));
+            }
+        }
+        a.settings.save();
+    }
+    each(|w| {
+        w.find_places();
+        w.redraw();
+    });
 }
 
 fn color_folders(h: HWND, paths: &[String], which: u32) {

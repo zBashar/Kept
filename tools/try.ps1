@@ -95,7 +95,7 @@ $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 function Look($name, $lines) {
   Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
   $f = "$env:LOCALAPPDATA\Kept\settings.txt"
-  $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|font|text|room|color|preview|view|folder)=' }
+  $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|font|text|room|color|tag|preview|view|folder)=' }
   [IO.File]::WriteAllLines($f, @($keep) + $lines)
   $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh()
   [W]::SetForegroundWindow($q.MainWindowHandle) | Out-Null; Keys "poster 2" 2500; Shot $name
@@ -105,5 +105,6 @@ function Look($name, $lines) {
 Look "mac-light" "style=1", "dark=0", "preview=1", "color=EE8B3A c:\work\clients", "color=57B26A c:\work\exports"
 Look "mac-dark" "style=1", "dark=1", "palette=7", "preview=1", "view=128`t0`t0", "color=E96AA8 c:\work\clients"
 Look "sand" "style=0", "dark=0", "palette=2", "font=Georgia", "text=110", "room=2", "accent=BE3A5F", "color=4C8DF0 c:\work\clients"
+Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
 "$fails failed"
 if ($fails) { exit 1 }

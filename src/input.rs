@@ -684,6 +684,11 @@ impl Window {
             }
             Hot::Place => {
                 let path = self.places[z.index].path.clone();
+                if self.places[z.index].tag.is_some() {
+                    self.go("");
+                    self.search.set(&path, false);
+                    return self.search_changed();
+                }
                 if path.starts_with(':') { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }
             }
             Hot::Column => {

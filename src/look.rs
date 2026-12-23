@@ -723,3 +723,6 @@ impl Canvas {
         unsafe { t.CreateBitmap(D2D_SIZE_U { width: p.width as u32, height: p.height as u32 }, Some(p.pixels.as_ptr() as *const _), p.width as u32 * 4, &about).ok() }
     }
 }
+
+/// The tags a file or folder can carry. They are kept by Kept and show only in Kept.
+pub const TAGS: [(&str, u32); 7] = [("Red", 0xE5484D), ("Orange", 0xF08C2E), ("Yellow", 0xE9B824), ("Green", 0x46A758), ("Blue", 0x3E8BF0), ("Purple", 0x9A63D9), ("Grey", 0x8B8D98)];

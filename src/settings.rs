@@ -58,6 +58,8 @@ pub struct Settings {
     pub folders: BTreeMap<String, View>,
     /// Folders with a colour of their own.
     pub colors: BTreeMap<String, u32>,
+    /// Which tags a path carries, one bit for each of `look::TAGS`, and the path as it is spelled.
+    pub tags: BTreeMap<String, (u8, String)>,
 }
 
 /// What the person chose in Windows' own explorer.
@@ -96,6 +98,7 @@ impl Settings {
             tab: 0,
             folders: BTreeMap::new(),
             colors: BTreeMap::new(),
+            tags: BTreeMap::new(),
         };
         let text = std::fs::read(join(&folder(), "settings.txt")).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned());
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
@@ -130,6 +133,11 @@ impl Settings {
                 "folder" => {
                     if let Some((path, view)) = value.split_once('\t') {
                         s.folders.insert(path.into(), read_view(view));
+                    }
+                }
+                "tag" => {
+                    if let Some((bits, path)) = value.split_once(' ') {
+                        s.tags.extend(bits.parse::<u8>().ok().filter(|b| *b != 0).map(|b| (crate::base::key(path), (b, path.to_string()))));
                     }
                 }
                 "color" => {
@@ -184,6 +192,7 @@ impl Settings {
         put("current", &self.tab.to_string());
         self.folders.iter().for_each(|(p, v)| put("folder", &format!("{p}\t{}", view_text(v))));
         self.colors.iter().for_each(|(p, c)| put("color", &format!("{c:06X} {p}")));
+        self.tags.values().for_each(|(bits, p)| put("tag", &format!("{bits} {p}")));
         // Written beside the old file first, so a power cut can not leave half a file.
         let file = join(&folder(), "settings.txt");
         let fresh = format!("{file}.new");

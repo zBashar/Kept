@@ -158,6 +158,25 @@ impl Window {
     }
 
     /// For the sidebar, the tabs and the drives.
+    /// The tags of a path as small dots that end at `right`. Answers how much room they took.
+    fn tag_dots(&self, path: &str, right: f32, middle: f32) -> f32 {
+        let bits = {
+            let a = app();
+            if a.settings.tags.is_empty() {
+                return 0.;
+            }
+            a.settings.tags.get(&key(path)).map_or(0, |t| t.0)
+        };
+        let mut x = right;
+        for (i, tag) in crate::look::TAGS.iter().enumerate().rev() {
+            if bits & 1 << i != 0 {
+                self.canvas.fill(rect(x - 8., middle - 4., x, middle + 4.), rgb(tag.1, 1.), 4.);
+                x -= 11.;
+            }
+        }
+        right - x
+    }
+
     fn draw_place(&self, path: &str, r: Rect) {
         if let Some(c) = self.folder_color(path) {
             return self.draw_folder(r, c, 1.);
@@ -520,7 +539,10 @@ impl Window {
             if on && !look.mac {
                 c.fill(rect(8., middle - 8., 11., middle + 8.), look.accent, 1.5);
             }
-            self.draw_place(&p.path, rect(left + 12., middle - 8., left + 28., middle + 8.));
+            match p.tag {
+                Some(tag) => c.fill(rect(left + 15., middle - 5., left + 25., middle + 5.), rgb(crate::look::TAGS[tag].1, 1.), 5.),
+                None => self.draw_place(&p.path, rect(left + 12., middle - 8., left + 28., middle + 8.)),
+            }
             c.text(&p.name, rect(left + 38., y, r.r - if p.pinned { 26. } else { 8. }, r.b), Font::Body, look.text);
             if p.pinned {
                 c.icon(glyph::PIN, rect(r.r - 24., y, r.r - 6., r.b), 10., look.faint);
@@ -671,6 +693,7 @@ impl Window {
         }
         let shown = shown(item, extensions);
         let mut line = rect(name.l, name.t, name.r - 8., name.b);
+        line.r -= self.tag_dots(&path, line.r, middle);
         if !t.query.is_empty() && !item.place.is_empty() {
             let w = (c.measure(shown, Font::Body) + 14.).min(line.w() * 0.7);
             c.text(&item.place, rect(line.l + w, line.t, line.r, line.b), Font::Small, look.faint);
@@ -693,6 +716,7 @@ impl Window {
             return self.paint_rename(rect(r.l + 4., name.t, r.r - 4., name.t + 26.));
         }
         let (shown, color) = (shown(item, extensions), fade(look.text, faded));
+        self.tag_dots(&path, r.r - 8., r.t + 12.);
         if c.measure(shown, Font::Small) <= name.w() {
             c.text_in(shown, rect(name.l, name.t, name.r, name.t + 18.), Font::Small, color, Align::Center, false);
         } else {
