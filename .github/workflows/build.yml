@@ -69,6 +69,8 @@ jobs:
             run: ./tools/try.ps1 build\Kept.exe
           - what: switch # Kept in place of File Explorer
             run: ./tools/switch.ps1 build\Kept.exe
+          - what: clipboard # Windows + V
+            run: ./tools/clip.ps1 build\Kept.exe
     name: ${{ matrix.what }}
     runs-on: windows-latest
     timeout-minutes: 10

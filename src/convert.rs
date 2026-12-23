@@ -175,7 +175,7 @@ impl Pixels {
     }
 
     /// The picture as the bytes of a JPG or a PNG file.
-    fn bytes(&self, jpeg: bool) -> Result<Vec<u8>> {
+    pub fn bytes(&self, jpeg: bool) -> Result<Vec<u8>> {
         unsafe {
             let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
             self.encode(&stream, jpeg)?;

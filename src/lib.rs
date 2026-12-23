@@ -4,6 +4,7 @@
 pub mod app;
 pub mod archive;
 pub mod base;
+pub mod clip;
 pub mod convert;
 pub mod copy;
 pub mod download;

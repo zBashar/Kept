@@ -1,0 +1,1304 @@
+//! Kept's clipboard history. It is a small run of the same program (`Kept.exe --clip`) that remembers what is copied and
+//! shows it in a window of its own when Windows + V is pressed, instead of the one of Windows. Choosing an entry pastes it
+//! where the person was typing. When this program is not running, Windows + V is Windows' own again.
+//!
+//! What it keeps stays on this PC, in files only this Windows account can read. It leaves out what programs mark as
+//! private, what a password manager copies, and text that looks like a password, a key or a card number.
+use crate::base::*;
+use crate::convert::Pixels;
+use crate::field::{Field, down};
+use crate::files::Com;
+use crate::look::*;
+use crate::pictures::Picture;
+use crate::settings::{Settings, folder};
+use crate::words::{arabic, tr, trf};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ValidateRect};
+use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Memory::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+const CLASS: PCWSTR = w!("KeptClip");
+const WM_TOGGLE: u32 = WM_APP + 1;
+/// A picture was read and saved: its entry.
+const WM_ADDED: u32 = WM_APP + 2;
+/// The settings changed: read them again.
+const WM_READ: u32 = WM_APP + 4;
+const T_SAVE: usize = 1;
+const T_PASTE: usize = 2;
+const T_AGAIN: usize = 3;
+/// Marks the keys this program presses itself, so that it does not answer to them.
+const MINE: usize = 0x4B43_6C70;
+const WIDTH: f32 = 400.;
+const HEIGHT: f32 = 560.;
+const GAP: f32 = 6.;
+const THUMB: f32 = 96.;
+
+const CF_TEXT16: u32 = 13; // CF_UNICODETEXT
+const CF_PICTURE: u32 = 8; // CF_DIB
+const CF_FILES: u32 = 15; // CF_HDROP
+
+// ---------------------------------------------------------------- what is kept, without Windows
+
+pub const MOST: usize = 300;
+pub const MOST_PICTURES: usize = 60;
+/// The longest text that is kept, in the units Windows counts in.
+pub const LONGEST: usize = 50_000;
+const MOST_LETTERS: usize = 4_000_000;
+const DAYS: u64 = 30 * 86_400_000;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Kind {
+    #[default]
+    Text,
+    Files,
+    Picture,
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Clip {
+    pub kind: Kind,
+    /// The text. For files: one path a line. For a picture: its size, such as "1920 × 1080".
+    pub text: String,
+    /// When it was copied last, in milliseconds since 1970.
+    pub time: u64,
+    /// For a picture: the name of its files.
+    pub mark: String,
+    /// Stays until the person removes it.
+    pub pinned: bool,
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A guess, on purpose a wide one: one word that mixes kinds of characters the way passwords and keys do, a private key,
+/// or a payment card number. The same rule as in Typt.
+pub fn looks_secret(text: &str) -> bool {
+    let s = text.trim();
+    if s.contains("PRIVATE KEY-----") {
+        return true;
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let n = chars.len();
+    if (13..=23).contains(&n) && chars.iter().all(|c| c.is_ascii_digit() || *c == ' ' || *c == '-') {
+        let digits: Vec<u32> = chars.iter().rev().filter_map(|c| c.to_digit(10)).collect();
+        let sum: u32 = digits.iter().enumerate().map(|(i, &d)| if i % 2 == 1 { if d * 2 > 9 { d * 2 - 9 } else { d * 2 } } else { d }).sum();
+        if (13..=19).contains(&digits.len()) && sum.is_multiple_of(10) {
+            return true;
+        }
+    }
+    if !(8..=200).contains(&n) {
+        return false;
+    }
+    let (mut up, mut low, mut digit, mut sign, mut turns, mut last) = (0, 0, 0, 0, 0, 9);
+    for &c in &chars {
+        if c.is_whitespace() || c as u32 > 126 {
+            return false;
+        }
+        let kind = if c.is_ascii_uppercase() {
+            up += 1;
+            0
+        } else if c.is_ascii_lowercase() {
+            low += 1;
+            1
+        } else if c.is_ascii_digit() {
+            digit += 1;
+            2
+        } else {
+            sign += 1;
+            3
+        };
+        turns += (kind != last) as i32;
+        last = kind;
+    }
+    // Links, paths and colours.
+    if s.contains("://") || s.starts_with("www.") || s.starts_with("\\\\") || (chars[1] == ':' && chars[2] == '\\') || chars[0] == '/' || chars[0] == '#' {
+        return false;
+    }
+    let (at, dot) = (s.find('@'), s.rfind('.'));
+    // An address.
+    if let (Some(at), Some(dot)) = (at, dot)
+        && at > 0
+        && dot > at + 1
+        && (3..=7).contains(&(n - dot))
+        && !s[at + 1..].contains('@')
+    {
+        return false;
+    }
+    // A file name.
+    if let Some(dot) = dot
+        && dot > 0
+        && (3..=6).contains(&(n - dot))
+        && s[dot + 1..].chars().all(|c| c.is_ascii_alphanumeric())
+        && sign <= 4
+    {
+        return false;
+    }
+    if digit == 0 && sign == 0 {
+        return false;
+    }
+    let kinds = (up > 0) as i32 + (low > 0) as i32 + (digit > 0) as i32 + (sign > 0) as i32;
+    if kinds >= 3 { turns >= 3 } else { n >= 20 && digit > 0 && (low > 0 || up > 0) && turns >= 6 } // the second: long keys and tokens
+}
+
+/// The list as it is written to disk, before it is locked.
+pub fn write_list(list: &[Clip]) -> Vec<u8> {
+    let mut out = b"1\n".to_vec();
+    for c in list {
+        let kind = match c.kind {
+            Kind::Text => 't',
+            Kind::Files => 'f',
+            Kind::Picture => 'i',
+        };
+        out.extend(format!("{kind} {} {} {} {}\n", c.time, c.pinned as u8, if c.mark.is_empty() { "-" } else { &c.mark }, c.text.len()).bytes());
+        out.extend(c.text.bytes());
+        out.push(b'\n');
+    }
+    out
+}
+
+/// Reads as far as the file makes sense.
+pub fn read_list(data: &[u8]) -> Vec<Clip> {
+    let mut list = Vec::new();
+    let Some(mut at) = data.iter().position(|&b| b == b'\n').map(|p| p + 1) else { return list };
+    while at < data.len() && list.len() < MOST * 2 {
+        let Some(end) = data[at..].iter().position(|&b| b == b'\n').map(|p| p + at) else { break };
+        let head = String::from_utf8_lossy(&data[at..end]).into_owned();
+        let parts: Vec<&str> = head.split(' ').collect();
+        let [kind, time, pinned, mark, length] = parts[..] else { break };
+        let (Ok(time), Ok(length)) = (time.parse::<u64>(), length.parse::<usize>()) else { break };
+        let kind = match kind {
+            "t" => Kind::Text,
+            "f" => Kind::Files,
+            "i" => Kind::Picture,
+            _ => break,
+        };
+        let Some(text) = data.get(end + 1..end + 1 + length).and_then(|t| std::str::from_utf8(t).ok()) else { break };
+        list.push(Clip { kind, text: text.into(), time, mark: if mark == "-" { String::new() } else { mark.into() }, pinned: pinned == "1" });
+        at = end + 1 + length + 1;
+    }
+    list
+}
+
+/// Lets go of what is too old or too much. Pinned entries always stay. Answers the pictures whose files can go.
+pub fn trim(list: &mut Vec<Clip>, now: u64) -> Vec<String> {
+    let (mut count, mut pictures, mut letters) = (0, 0, 0);
+    let mut gone = Vec::new();
+    list.retain(|c| {
+        if c.pinned {
+            return true;
+        }
+        count += 1;
+        letters += c.text.len();
+        let picture = c.kind == Kind::Picture;
+        pictures += picture as usize;
+        let stays = count <= MOST && letters <= MOST_LETTERS && c.time + DAYS >= now && (!picture || pictures <= MOST_PICTURES);
+        if !stays && picture {
+            gone.push(c.mark.clone());
+        }
+        stays
+    });
+    gone
+}
+
+/// Puts it first. The same thing copied again moves up and keeps its pin.
+pub fn add(list: &mut Vec<Clip>, mut clip: Clip, now: u64) -> Vec<String> {
+    if let Some(i) = list.iter().position(|c| c.kind == clip.kind && c.text == clip.text && c.mark == clip.mark) {
+        clip.pinned |= list.remove(i).pinned;
+    }
+    clip.time = now;
+    list.insert(0, clip);
+    trim(list, now)
+}
+
+pub const TABS: [&str; 5] = ["All", "Pinned", "Text", "Pictures", "Files"];
+
+/// Which entries are shown: those of the tab that hold every word that was typed.
+pub fn fitting(list: &[Clip], typed: &str, tab: usize) -> Vec<usize> {
+    let wanted = words(typed);
+    let mut folded = String::new();
+    (0..list.len())
+        .filter(|&i| {
+            let c = &list[i];
+            let in_tab = match tab {
+                1 => c.pinned,
+                2 => c.kind == Kind::Text,
+                3 => c.kind == Kind::Picture,
+                4 => c.kind == Kind::Files,
+                _ => true,
+            };
+            in_tab
+                && (wanted.is_empty() || {
+                    fold_into(&c.text, &mut folded);
+                    matches(&folded, &wanted)
+                })
+        })
+        .collect()
+}
+
+/// What a row shows of a text: the start of it, on one line.
+pub fn preview(text: &str) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.extend(word.chars().take(400 - out.chars().count().min(400)));
+        if out.len() >= 400 {
+            break;
+        }
+    }
+    out
+}
+
+/// What the clipboard holds as a picture, as a .bmp file. Empty: it makes no sense.
+pub fn bmp_file(dib: &[u8]) -> Vec<u8> {
+    let number = |at: usize| dib.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) as usize;
+    let (head, bits, compression, used) = (number(0), number(14) & 0xFFFF, number(16), number(32));
+    if dib.len() < 40 || head < 40 || head > dib.len() || bits > 32 {
+        return Vec::new();
+    }
+    let mut palette = if used != 0 { used } else if bits <= 8 { 1 << bits } else { 0 };
+    if palette > 256 {
+        palette = 0;
+    }
+    let offset = head + palette * 4 + if compression == 3 && head == 40 { 12 } else { 0 };
+    if offset >= dib.len() {
+        return Vec::new();
+    }
+    let mut out = b"BM".to_vec();
+    out.extend(((14 + dib.len()) as u32).to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend(((14 + offset) as u32).to_le_bytes());
+    out.extend(dib);
+    out
+}
+
+/// A picture for programs that cannot read PNG: on white, the last line first.
+pub fn dib(p: &Pixels) -> Vec<u8> {
+    let (w, h) = (p.width as usize, p.height as usize);
+    let mut out = Vec::with_capacity(40 + w * h * 4);
+    for (number, size) in [(40u32, 4), (p.width, 4), (p.height, 4), (1, 2), (32, 2), (0, 4), ((w * h * 4) as u32, 4), (0, 4), (0, 4), (0, 4), (0, 4)] {
+        out.extend(&number.to_le_bytes()[..size]);
+    }
+    let on = |c: u8, a: u8| ((c as u32 * a as u32 + 255 * (255 - a as u32) + 127) / 255) as u8;
+    for line in p.data.chunks_exact(w * 4).rev() {
+        for px in line.chunks_exact(4) {
+            out.extend([on(px[0], px[3]), on(px[1], px[3]), on(px[2], px[3]), 255]);
+        }
+    }
+    out
+}
+
+/// "now", "5 min", "3 h", "2 d".
+pub fn ago(now: u64, then: u64) -> String {
+    let minutes = now.saturating_sub(then) / 60_000;
+    match minutes {
+        0 => tr("now").to_string(),
+        1..60 => trf("{} min", &[&minutes.to_string()]),
+        60..1440 => trf("{} h", &[&(minutes / 60).to_string()]),
+        _ => trf("{} d", &[&(minutes / 1440).to_string()]),
+    }
+}
+
+/// A name for the files of a picture, from what is in it.
+pub fn mark_of(data: &[u8]) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for chunk in data.chunks(8) {
+        let mut eight = [0u8; 8];
+        eight[..chunk.len()].copy_from_slice(chunk);
+        hash = (hash ^ u64::from_le_bytes(eight)).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23);
+    }
+    format!("{hash:016x}{:08x}", data.len() as u32)
+}
+
+/// "1920 × 1080" back into numbers.
+fn dimensions(text: &str) -> (f32, f32) {
+    let mut numbers = text.split(" × ").filter_map(|n| n.parse::<f32>().ok());
+    (numbers.next().unwrap_or(1.).max(1.), numbers.next().unwrap_or(1.).max(1.))
+}
+
+// ---------------------------------------------------------------- on disk, locked
+
+fn place() -> String {
+    let path = join(&folder(), "clipboard");
+    _ = std::fs::create_dir_all(&path);
+    path
+}
+
+/// Locks or unlocks with the Windows account of the person: nobody else, and no other PC, can read it back.
+pub fn locked(data: &[u8], lock: bool) -> Option<Vec<u8>> {
+    unsafe {
+        let from = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+        let mut to = CRYPT_INTEGER_BLOB::default();
+        if lock {
+            CryptProtectData(&from, w!("Kept"), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to).ok()?;
+        } else {
+            CryptUnprotectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to).ok()?;
+        }
+        let out = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        std::ptr::write_bytes(to.pbData, 0, to.cbData as usize);
+        _ = LocalFree(Some(HLOCAL(to.pbData as *mut _)));
+        Some(out)
+    }
+}
+
+/// All of it or none: a power cut leaves the old file.
+fn write_whole(path: &str, data: &[u8]) -> bool {
+    let fresh = format!("{path}.new");
+    if std::fs::write(&fresh, data).is_ok() && std::fs::rename(&fresh, path).is_ok() {
+        return true;
+    }
+    _ = std::fs::remove_file(&fresh);
+    false
+}
+
+fn read_locked(name: &str) -> Option<Vec<u8>> {
+    locked(&std::fs::read(join(&place(), name)).ok()?, false)
+}
+
+fn forget_picture(mark: &str) {
+    for end in ["bin", "thumb"] {
+        _ = std::fs::remove_file(join(&place(), &format!("{mark}.{end}")));
+    }
+}
+
+// ---------------------------------------------------------------- pictures
+
+/// Opens the bytes of a picture file. `most`: made smaller until it fits.
+fn decode(bytes: &[u8], most: Option<(u32, u32)>) -> Result<Pixels> {
+    unsafe {
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let stream = f.CreateStream()?;
+        stream.InitializeFromMemory(bytes)?;
+        let frame = f.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnLoad)?.GetFrame(0)?;
+        let plain = f.CreateFormatConverter()?;
+        plain.Initialize(&frame, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0., WICBitmapPaletteTypeCustom)?;
+        let mut source: IWICBitmapSource = plain.cast()?;
+        let (mut width, mut height) = (0, 0);
+        source.GetSize(&mut width, &mut height)?;
+        if let Some((w, h)) = most {
+            let k = (w as f64 / width.max(1) as f64).min(h as f64 / height.max(1) as f64);
+            if k < 1. {
+                let smaller = f.CreateBitmapScaler()?;
+                smaller.Initialize(&source, ((width as f64 * k) as u32).max(1), ((height as f64 * k) as u32).max(1), WICBitmapInterpolationModeFant)?;
+                source = smaller.cast()?;
+                source.GetSize(&mut width, &mut height)?;
+            }
+        }
+        let bytes = width as u64 * height as u64 * 4;
+        if bytes == 0 || bytes > 1 << 30 {
+            return Err(Error::from_hresult(E_OUTOFMEMORY));
+        }
+        let mut data = vec![0u8; bytes as usize];
+        source.CopyPixels(std::ptr::null(), width * 4, &mut data)?;
+        Ok(Pixels { width, height, data, dpi: 96. })
+    }
+}
+
+/// On a thread of its own: saves the picture and a small one for the list, then tells the window.
+fn keep_picture(window: Win, data: Vec<u8>, png: bool) {
+    let _com = Com::start();
+    let file = if png { data } else { bmp_file(&data) };
+    if file.is_empty() {
+        return;
+    }
+    let Ok(full) = decode(&file, None) else { return };
+    let mark = mark_of(&full.data);
+    let (bin, thumb) = (join(&place(), &format!("{mark}.bin")), join(&place(), &format!("{mark}.thumb")));
+    if !exists(&bin) || !exists(&thumb) {
+        let Ok(png) = (if png { Ok(file) } else { full.bytes(false) }) else { return };
+        let Ok(small) = decode(&png, Some((560, THUMB as u32 * 2))) else { return };
+        let mut pixels = Vec::with_capacity(8 + small.data.len());
+        pixels.extend(small.width.to_le_bytes());
+        pixels.extend(small.height.to_le_bytes());
+        // Ready for drawing: the colours already multiplied by how solid they are.
+        pixels.extend(small.data.chunks_exact(4).flat_map(|p| [(p[0] as u32 * p[3] as u32 / 255) as u8, (p[1] as u32 * p[3] as u32 / 255) as u8, (p[2] as u32 * p[3] as u32 / 255) as u8, p[3]]));
+        let (Some(png), Some(pixels)) = (locked(&png, true), locked(&pixels, true)) else { return };
+        if !write_whole(&bin, &png) || !write_whole(&thumb, &pixels) {
+            return;
+        }
+    }
+    window.send(WM_ADDED, 0, Clip { kind: Kind::Picture, text: format!("{} × {}", full.width, full.height), mark, ..Default::default() });
+}
+
+// ---------------------------------------------------------------- the clipboard of Windows
+
+unsafe fn grab(format: u32, most: usize) -> Vec<u8> {
+    unsafe {
+        let Ok(handle) = GetClipboardData(format) else { return Vec::new() };
+        let memory = HGLOBAL(handle.0);
+        let size = GlobalSize(memory);
+        if size == 0 || size > most {
+            return Vec::new();
+        }
+        let p = GlobalLock(memory) as *const u8;
+        if p.is_null() {
+            return Vec::new();
+        }
+        let out = std::slice::from_raw_parts(p, size).to_vec();
+        _ = GlobalUnlock(memory);
+        out
+    }
+}
+
+fn format(name: PCWSTR) -> u32 {
+    unsafe { RegisterClipboardFormatW(name) }
+}
+
+/// The program that put something on the clipboard, such as "photoshop.exe".
+fn owner() -> String {
+    unsafe {
+        let Ok(window) = GetClipboardOwner() else { return String::new() };
+        let mut process = 0;
+        GetWindowThreadProcessId(window, Some(&mut process));
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) else { return String::new() };
+        let mut name = [0u16; 1024];
+        let mut size = name.len() as u32;
+        let got = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut size).is_ok();
+        _ = CloseHandle(handle);
+        if got { leaf(&text(&name)).to_lowercase() } else { String::new() }
+    }
+}
+
+/// Their copies are never kept.
+const KEEPERS: [&str; 12] = ["1password", "bitwarden", "keepass", "dashlane", "lastpass", "nordpass", "protonpass", "proton pass", "enpass", "roboform", "keeper", "authenticator"];
+/// Design programs only draw their picture when somebody asks, which can hang them on a big artwork. Theirs are left alone.
+const DESIGN: [&str; 10] = ["illustrator", "photoshop", "indesign", "afterfx", "premiere", "coreldrw", "affinity", "designer.exe", "acrobat", "blender"];
+
+fn put(window: HWND, parts: Vec<(u32, Vec<u8>)>) -> bool {
+    unsafe {
+        let mut tries = 0;
+        while OpenClipboard(Some(window)).is_err() {
+            tries += 1;
+            if tries > 8 {
+                return false;
+            }
+            Sleep(20);
+        }
+        _ = EmptyClipboard();
+        let mut ok = false;
+        for (format, data) in parts {
+            let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, data.len().max(1)) else { continue };
+            let p = GlobalLock(memory) as *mut u8;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
+                _ = GlobalUnlock(memory);
+            }
+            if SetClipboardData(format, Some(HANDLE(memory.0))).is_ok() {
+                ok = true;
+            } else {
+                _ = GlobalFree(Some(memory));
+            }
+        }
+        _ = CloseClipboard();
+        ok
+    }
+}
+
+fn wide_bytes(text: &str) -> Vec<u8> {
+    text.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect()
+}
+
+/// The clipboard as a list of files, the way File Explorer writes it.
+pub fn files_block(paths: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for n in [20u32, 0, 0, 0, 1] {
+        out.extend(n.to_le_bytes());
+    }
+    for p in paths {
+        out.extend(wide_bytes(p));
+    }
+    out.extend([0, 0]);
+    out
+}
+
+// ---------------------------------------------------------------- on and off, used by Kept
+
+fn title() -> String {
+    format!("Kept Clipboard {}", crate::VERSION)
+}
+
+pub fn is_on() -> bool {
+    unsafe { FindWindowW(CLASS, None).is_ok() }
+}
+
+/// Makes the helper run when the settings ask for it, now and with every sign-in, and end when they do not. A helper of
+/// an older version makes room for this one. Answers whether it now is as the settings say.
+pub fn sync(settings: &Settings) -> bool {
+    let wanted = settings.clipboard;
+    crate::switch::start_with_windows("KeptClip", wanted.then(|| format!("\"{}\" --clip", own_path())).as_deref());
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            let mut name = [0u16; 128];
+            let length = GetWindowTextW(window, &mut name) as usize;
+            if !wanted || String::from_utf16_lossy(&name[..length]) != title() {
+                _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+                for _ in 0..40 {
+                    if !is_on() {
+                        break;
+                    }
+                    Sleep(50);
+                }
+            } else {
+                _ = PostMessageW(Some(window), WM_READ, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+    if wanted && !is_on() {
+        crate::shell::open_with(None, None, own_path(), "--clip", "");
+        for _ in 0..40 {
+            if is_on() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    is_on() == wanted
+}
+
+// ---------------------------------------------------------------- Windows + V
+
+static PANEL: AtomicIsize = AtomicIsize::new(0);
+static V_HELD: AtomicBool = AtomicBool::new(false);
+
+fn press(key: u16, up: bool) -> INPUT {
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: MINE, ..Default::default() } } }
+}
+
+/// Windows shows this every key before any program gets it. It must be quick, and it only ever holds back one thing:
+/// the V that is pressed while a Windows key is down, and nothing else is.
+unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if code == HC_ACTION as i32 {
+            let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+            if k.dwExtraInfo != MINE && k.vkCode == 0x56 {
+                let held = |key: VIRTUAL_KEY| GetAsyncKeyState(key.0 as i32) < 0;
+                if matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+                    if (held(VK_LWIN) || held(VK_RWIN)) && ![VK_CONTROL, VK_SHIFT, VK_MENU].into_iter().any(held) {
+                        if !V_HELD.swap(true, Ordering::Relaxed) {
+                            // Windows opens its Start when the Windows key goes up with nothing in between, and it never
+                            // sees this V. So a key that means nothing goes in between.
+                            let keys = [press(0xE8, false), press(0xE8, true)];
+                            SendInput(&keys, size_of::<INPUT>() as i32);
+                            _ = PostMessageW(Some(HWND(PANEL.load(Ordering::Relaxed) as *mut _)), WM_TOGGLE, WPARAM(0), LPARAM(0));
+                        }
+                        return LRESULT(1);
+                    }
+                } else if V_HELD.swap(false, Ordering::Relaxed) {
+                    return LRESULT(1);
+                }
+            }
+        }
+        CallNextHookEx(None, code, w, l)
+    }
+}
+
+// ---------------------------------------------------------------- the window
+
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    Use(usize),
+    Pin(usize),
+    Drop(usize),
+    Tab(usize),
+    Clear,
+}
+
+struct Panel {
+    hwnd: HWND,
+    canvas: Canvas,
+    look: Look,
+    /// How much bigger than usual the person wants text.
+    text: f32,
+    field: Field,
+    list: Vec<Clip>,
+    shown: Vec<usize>,
+    /// Where each shown row starts, and where the last one ends.
+    tops: Vec<f32>,
+    chosen: usize,
+    scroll: f32,
+    tab: usize,
+    thumbs: HashMap<String, Option<ID2D1Bitmap>>,
+    zones: Vec<(Rect, Act)>,
+    hot: Option<Act>,
+    /// "Clear all", after the first of two presses.
+    armed: bool,
+    /// The window the person was in, which gets the paste.
+    before: HWND,
+    /// What this program put on the clipboard itself.
+    own: u32,
+    tries: u32,
+    unsaved: bool,
+}
+
+thread_local! {
+    static THE: RefCell<Option<Panel>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Panel) -> R) -> Option<R> {
+    THE.with(|p| p.try_borrow_mut().ok().and_then(|mut p| p.as_mut().map(f)))
+}
+
+impl Panel {
+    fn redraw(&self) {
+        unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
+    }
+
+    fn visible(&self) -> bool {
+        unsafe { IsWindowVisible(self.hwnd).as_bool() }
+    }
+
+    fn changed(&mut self) {
+        self.unsaved = true;
+        unsafe { _ = SetTimer(Some(self.hwnd), T_SAVE, 2000, None) }
+        if self.visible() {
+            self.filter(false);
+        }
+    }
+
+    fn save(&mut self) {
+        if std::mem::take(&mut self.unsaved)
+            && let Some(data) = locked(&write_list(&self.list), true)
+        {
+            write_whole(&join(&place(), "list.bin"), &data);
+        }
+    }
+
+    fn take(&mut self, clip: Clip) {
+        for mark in add(&mut self.list, clip, now()) {
+            forget_picture(&mark);
+            self.thumbs.remove(&mark);
+        }
+        self.changed();
+    }
+
+    /// Something new is on the clipboard of Windows.
+    fn seen(&mut self) {
+        unsafe {
+            if GetClipboardSequenceNumber() == self.own {
+                return;
+            }
+            // What a program marks as not for a history, as password managers do.
+            if [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")].into_iter().any(|name| IsClipboardFormatAvailable(format(name)).is_ok()) {
+                return;
+            }
+            let who = owner();
+            if KEEPERS.iter().any(|k| who.contains(k)) {
+                return;
+            }
+            if OpenClipboard(Some(self.hwnd)).is_err() {
+                // Another program is still writing. A moment later it is done.
+                if self.tries < 6 {
+                    self.tries += 1;
+                    SetTimer(Some(self.hwnd), T_AGAIN, 80, None);
+                }
+                return;
+            }
+            self.tries = 0;
+            let (may, png) = (format(w!("CanIncludeInClipboardHistory")), format(w!("PNG")));
+            if IsClipboardFormatAvailable(may).is_ok() && grab(may, 64).get(..4).is_some_and(|v| v == [0; 4]) {
+                _ = CloseClipboard();
+                return;
+            }
+            let mut clip = Clip::default();
+            let mut picture = None;
+            if IsClipboardFormatAvailable(CF_FILES).is_ok() {
+                clip.kind = Kind::Files;
+                if let Ok(handle) = GetClipboardData(CF_FILES) {
+                    let files = HDROP(handle.0);
+                    let mut paths = Vec::new();
+                    for i in 0..DragQueryFileW(files, u32::MAX, None).min(200) {
+                        let mut path = [0u16; 2048];
+                        let length = DragQueryFileW(files, i, Some(&mut path)) as usize;
+                        paths.push(String::from_utf16_lossy(&path[..length]));
+                    }
+                    clip.text = paths.join("\n");
+                }
+            } else if IsClipboardFormatAvailable(CF_TEXT16).is_ok() {
+                let bytes = grab(CF_TEXT16, LONGEST * 2 + 2);
+                let units: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+                clip.text = text(&units);
+            } else if !DESIGN.iter().any(|d| who.contains(d)) {
+                if IsClipboardFormatAvailable(png).is_ok() {
+                    picture = Some((grab(png, 64 << 20), true)).filter(|p| !p.0.is_empty());
+                }
+                if picture.is_none() && IsClipboardFormatAvailable(CF_PICTURE).is_ok() {
+                    picture = Some((grab(CF_PICTURE, 140 << 20), false)).filter(|p| !p.0.is_empty());
+                }
+            }
+            _ = CloseClipboard();
+            if let Some((data, png)) = picture {
+                let window = Win::of(self.hwnd);
+                std::thread::spawn(move || keep_picture(window, data, png));
+                return;
+            }
+            if clip.text.trim().is_empty() || (clip.kind == Kind::Text && looks_secret(&clip.text)) {
+                return;
+            }
+            self.take(clip);
+        }
+    }
+
+    fn filter(&mut self, fresh: bool) {
+        let chosen = self.shown.get(self.chosen).and_then(|&i| self.list.get(i)).cloned();
+        self.shown = fitting(&self.list, &self.field.text(), self.tab);
+        // The choice stays on the same entry while the list changes under it.
+        self.chosen = if fresh { 0 } else { chosen.and_then(|c| self.shown.iter().position(|&i| self.list[i] == c)).unwrap_or(self.chosen.min(self.shown.len().saturating_sub(1))) };
+        if fresh {
+            self.scroll = 0.;
+        }
+        self.armed = false;
+        self.arrange();
+        self.redraw();
+    }
+
+    /// Reads again what may have changed since the last time: the look, the font, the language.
+    fn refresh(&mut self) {
+        let settings = Settings::load();
+        crate::words::choose(&settings.language);
+        self.look = Look::read(&settings.theme);
+        self.look.solid();
+        self.text = settings.theme.text;
+        _ = self.canvas.set_fonts(&settings.theme);
+    }
+
+    fn line(&self) -> f32 {
+        (20. * self.text).round()
+    }
+
+    fn size(&self) -> (f32, f32) {
+        let mut r = RECT::default();
+        unsafe { _ = GetClientRect(self.hwnd, &mut r) }
+        (r.right as f32 / self.canvas.scale(), r.bottom as f32 / self.canvas.scale())
+    }
+
+    /// Where the entries are listed.
+    fn area(&self) -> Rect {
+        let (w, h) = self.size();
+        rect(12., 104., w - 12., h - 50.)
+    }
+
+    /// How wide the text of a row may be: the card without its edges and without the two buttons.
+    fn room(&self) -> f32 {
+        (self.area().w() - 24. - 60.).max(40.)
+    }
+
+    fn words_of(&self, clip: &Clip) -> String {
+        match clip.kind {
+            Kind::Files => clip.text.lines().map(leaf).collect::<Vec<_>>().join(", "),
+            _ => preview(&clip.text),
+        }
+    }
+
+    /// How tall the part of a row is that shows the entry itself.
+    fn body(&self, clip: &Clip) -> f32 {
+        if clip.kind == Kind::Picture {
+            let (w, h) = dimensions(&clip.text);
+            return (h * (self.room() / w).min(1.)).clamp(24., THUMB);
+        }
+        let lines = (self.canvas.measure(&self.words_of(clip), Font::Body) / self.room()).ceil().clamp(1., 3.);
+        lines * self.line()
+    }
+
+    fn arrange(&mut self) {
+        let mut tops = Vec::with_capacity(self.shown.len() + 1);
+        let mut y = 0.;
+        for &i in &self.shown {
+            tops.push(y);
+            y += 10. + self.body(&self.list[i]) + 6. + 18. + 10. + GAP;
+        }
+        tops.push(y);
+        self.tops = tops;
+    }
+
+    fn show(&mut self) {
+        unsafe {
+            self.before = GetForegroundWindow();
+            self.refresh();
+            self.field.set("", false);
+            self.tab = 0;
+            let s = self.canvas.scale();
+            // Beside the place where the person types, when Windows knows it, else beside the mouse.
+            let mut at = POINT::default();
+            _ = GetCursorPos(&mut at);
+            let mut below = 12;
+            let mut about = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            if GetGUIThreadInfo(0, &mut about).is_ok() && !about.hwndCaret.is_invalid() && about.rcCaret.bottom > about.rcCaret.top {
+                let mut caret = POINT { x: about.rcCaret.left, y: about.rcCaret.top };
+                if ClientToScreen(about.hwndCaret, &mut caret).as_bool() {
+                    (at, below) = (caret, about.rcCaret.bottom - about.rcCaret.top + 6);
+                }
+            }
+            let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            _ = GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut screen);
+            let area = screen.rcWork;
+            let (w, h) = (((WIDTH * s) as i32).min(area.right - area.left - 16), ((HEIGHT * s) as i32).min(area.bottom - area.top - 16));
+            let mut x = if arabic() { at.x - w } else { at.x };
+            let mut y = at.y + below;
+            if y + h > area.bottom - 8 {
+                y = at.y - h - 8; // no room below: above the line
+            }
+            x = x.clamp(area.left + 8, (area.right - w - 8).max(area.left + 8));
+            y = y.clamp(area.top + 8, (area.bottom - h - 8).max(area.top + 8));
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW);
+            self.canvas.resize();
+            self.filter(true);
+            // Windows gives the keyboard only to the program in front. Being asked for by a key is not always enough for it,
+            // so this joins the program that is in front for a moment.
+            if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
+                let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+                let own = GetCurrentThreadId();
+                _ = AttachThreadInput(own, front, true);
+                _ = BringWindowToTop(self.hwnd);
+                _ = SetForegroundWindow(self.hwnd);
+                _ = AttachThreadInput(own, front, false);
+            }
+            _ = SetFocus(Some(self.hwnd));
+        }
+        self.redraw();
+    }
+
+    fn hide(&mut self) {
+        unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
+        self.armed = false;
+        self.thumbs.clear();
+    }
+
+    /// Steps aside, and the window the person was in is in front again.
+    fn leave(&mut self) {
+        unsafe {
+            if !self.before.is_invalid() && IsWindow(Some(self.before)).as_bool() {
+                _ = SetForegroundWindow(self.before);
+            }
+        }
+        self.hide();
+    }
+
+    /// Puts the entry on the clipboard, and with `paste` also into the window the person was in.
+    fn use_clip(&mut self, n: usize, paste: bool) {
+        let Some(clip) = self.shown.get(n).and_then(|&i| self.list.get(i)).cloned() else { return };
+        let done = match clip.kind {
+            Kind::Text => put(self.hwnd, vec![(CF_TEXT16, wide_bytes(&clip.text))]),
+            Kind::Files => {
+                let paths: Vec<&str> = clip.text.lines().filter(|p| !p.is_empty()).collect();
+                put(self.hwnd, vec![(CF_FILES, files_block(&paths)), (format(w!("Preferred DropEffect")), 1u32.to_le_bytes().to_vec())])
+            }
+            Kind::Picture => read_locked(&format!("{}.bin", clip.mark)).is_some_and(|png| match decode(&png, None) {
+                Ok(pixels) => put(self.hwnd, vec![(format(w!("PNG")), png), (CF_PICTURE, dib(&pixels))]),
+                Err(_) => false,
+            }),
+        };
+        if !done {
+            return;
+        }
+        self.own = unsafe { GetClipboardSequenceNumber() };
+        self.take(clip);
+        self.leave();
+        if paste {
+            // A moment for the other window to be ready.
+            unsafe { _ = SetTimer(Some(self.hwnd), T_PASTE, 90, None) }
+        }
+    }
+
+    fn paste(&self) {
+        unsafe {
+            let front = GetForegroundWindow();
+            if front.is_invalid() || front == self.hwnd {
+                return;
+            }
+            let mut keys = Vec::new();
+            for key in [VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN] {
+                if GetAsyncKeyState(key.0 as i32) < 0 {
+                    keys.push(press(key.0, true));
+                }
+            }
+            keys.extend([press(VK_CONTROL.0, false), press(0x56, false), press(0x56, true), press(VK_CONTROL.0, true)]);
+            SendInput(&keys, size_of::<INPUT>() as i32);
+        }
+    }
+
+    fn pin(&mut self, n: usize) {
+        if let Some(&i) = self.shown.get(n) {
+            self.list[i].pinned = !self.list[i].pinned;
+            self.changed();
+        }
+    }
+
+    fn drop(&mut self, n: usize) {
+        let Some(&i) = self.shown.get(n) else { return };
+        let clip = self.list.remove(i);
+        if clip.kind == Kind::Picture {
+            forget_picture(&clip.mark);
+        }
+        self.shown.clear(); // the places no longer fit
+        self.chosen = n;
+        self.changed();
+    }
+
+    /// Everything that is not pinned.
+    fn clear(&mut self) {
+        if !std::mem::replace(&mut self.armed, true) {
+            return self.redraw();
+        }
+        for clip in self.list.iter().filter(|c| !c.pinned && c.kind == Kind::Picture) {
+            forget_picture(&clip.mark);
+        }
+        self.list.retain(|c| c.pinned);
+        // Also what is on the clipboard now, the way Windows does it.
+        unsafe {
+            if OpenClipboard(Some(self.hwnd)).is_ok() {
+                _ = EmptyClipboard();
+                _ = CloseClipboard();
+                self.own = GetClipboardSequenceNumber();
+            }
+        }
+        self.changed();
+    }
+
+    fn act(&mut self, act: Act) {
+        match act {
+            Act::Use(n) => self.use_clip(n, true),
+            Act::Pin(n) => self.pin(n),
+            Act::Drop(n) => self.drop(n),
+            Act::Tab(t) => {
+                self.tab = t;
+                self.filter(true);
+            }
+            Act::Clear => self.clear(),
+        }
+    }
+
+    fn key(&mut self, key: VIRTUAL_KEY) {
+        let count = self.shown.len();
+        let last = count.saturating_sub(1);
+        let (control, shift) = (down(VK_CONTROL), down(VK_SHIFT));
+        match key {
+            VK_ESCAPE if !self.field.is_empty() => {
+                self.field.set("", false);
+                return self.filter(true);
+            }
+            VK_ESCAPE => return self.leave(),
+            // With Ctrl it is only put on the clipboard, to be pasted later.
+            VK_RETURN => return self.use_clip(self.chosen, !control),
+            VK_DOWN => self.chosen = (self.chosen + 1).min(last),
+            VK_UP => self.chosen = self.chosen.saturating_sub(1),
+            VK_NEXT => self.chosen = (self.chosen + 5).min(last),
+            VK_PRIOR => self.chosen = self.chosen.saturating_sub(5),
+            VK_TAB => {
+                self.tab = (self.tab + if shift { TABS.len() - 1 } else { 1 }) % TABS.len();
+                return self.filter(true);
+            }
+            VK_DELETE => return self.drop(self.chosen),
+            VK_P if control => return self.pin(self.chosen),
+            _ => {
+                if self.field.key(key) {
+                    self.filter(true);
+                }
+                return;
+            }
+        }
+        self.armed = false;
+        if let (Some(&top), Some(&bottom)) = (self.tops.get(self.chosen), self.tops.get(self.chosen + 1)) {
+            self.scroll = self.scroll.min(top).max(bottom - GAP - self.area().h());
+        }
+        self.redraw();
+    }
+
+    fn at(&self, l: LPARAM) -> Dot {
+        let s = self.canvas.scale();
+        let (x, y) = ((l.0 & 0xFFFF) as i16 as f32 / s, (l.0 >> 16 & 0xFFFF) as i16 as f32 / s);
+        dot(if arabic() { self.size().0 - x } else { x }, y)
+    }
+
+    fn zone(&self, at: Dot) -> Option<Act> {
+        self.zones.iter().rev().find(|z| z.0.has(at)).map(|z| z.1)
+    }
+
+    /// The small picture of an entry, read when it is first drawn.
+    fn thumb(&mut self, mark: &str) -> Option<ID2D1Bitmap> {
+        if !self.thumbs.contains_key(mark) {
+            let bitmap = read_locked(&format!("{mark}.thumb")).filter(|d| d.len() > 8).and_then(|d| {
+                let number = |at: usize| i32::from_le_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]);
+                let (width, height) = (number(0), number(4));
+                if width <= 0 || height <= 0 || d.len() != 8 + width as usize * height as usize * 4 {
+                    return None;
+                }
+                self.canvas.bitmap(&Picture { width, height, pixels: d[8..].to_vec(), ..Default::default() })
+            });
+            self.thumbs.insert(mark.to_string(), bitmap);
+        }
+        self.thumbs.get(mark).cloned().flatten()
+    }
+
+    fn paint(&mut self) {
+        let (w, h) = self.size();
+        if w < 1. || h < 1. {
+            return;
+        }
+        self.canvas.mirror(arabic(), w);
+        if !self.canvas.begin(self.look.base) {
+            return;
+        }
+        if self.canvas.lost.take() {
+            self.thumbs.clear();
+        }
+        self.zones.clear();
+        let look = self.look;
+        let c = &self.canvas;
+        c.stroke(rect(0.5, 0.5, w - 0.5, h - 0.5), look.line, 8., 1.);
+
+        // The search, which has the keyboard all the time.
+        let search = rect(12., 12., w - 12., 50.);
+        c.fill(search, look.field, look.radius + 2.);
+        c.stroke(search, look.field_line, look.radius + 2., 1.);
+        c.fill(rect(search.l + 8., search.b - 2., search.r - 8., search.b), look.accent, 1.);
+        c.icon(glyph::SEARCH, rect(search.l + 8., search.t, search.l + 36., search.b), 12., look.dim);
+        self.field.draw(c, &look, rect(search.l + 40., search.t + 8., search.r - 12., search.b - 8.), true, tr("Search what you copied"));
+
+        // What kind of entries are shown.
+        let mut x = 12.;
+        for (i, name) in TABS.iter().enumerate() {
+            let wide = c.measure(tr(name), Font::Small) + 22.;
+            let r = rect(x, 60., x + wide, 90.);
+            let (on, over) = (self.tab == i, self.hot == Some(Act::Tab(i)));
+            c.fill(r, if on { look.accent } else if over { look.hover } else { look.panel }, 15.);
+            if !on {
+                c.stroke(r, look.panel_line, 15., 1.);
+            }
+            c.text_in(tr(name), r, Font::Small, if on { look.on_accent } else { look.text }, Align::Center, false);
+            self.zones.push((r, Act::Tab(i)));
+            x += wide + 6.;
+        }
+
+        // The entries.
+        let area = self.area();
+        let all = self.tops.last().copied().unwrap_or(0.) - GAP;
+        self.scroll = self.scroll.clamp(0., (all - area.h()).max(0.));
+        let (room, time) = (self.room(), now());
+        let mut pictures = Vec::new();
+        c.push(area);
+        for n in 0..self.shown.len() {
+            let (top, bottom) = (area.t + self.tops[n] - self.scroll, area.t + self.tops[n + 1] - GAP - self.scroll);
+            if bottom < area.t || top > area.b {
+                continue;
+            }
+            let clip = &self.list[self.shown[n]];
+            let r = rect(area.l, top, area.r, bottom);
+            let (chosen, over) = (n == self.chosen, matches!(self.hot, Some(Act::Use(m) | Act::Pin(m) | Act::Drop(m)) if m == n));
+            c.fill(r, look.panel, look.panel_radius);
+            if chosen {
+                c.fill(r, look.selected, look.panel_radius);
+            } else if over {
+                c.fill(r, look.hover, look.panel_radius);
+            }
+            c.stroke(r.inset(0.5, 0.5), if chosen { look.accent } else { look.panel_line }, look.panel_radius, 1.);
+            let body = self.body(clip);
+            let inside = rect(r.l + 12., r.t + 10., r.l + 12. + room, r.t + 10. + body);
+            if clip.kind == Kind::Picture {
+                let (pw, ph) = dimensions(&clip.text);
+                pictures.push((clip.mark.clone(), rect(inside.l, inside.t, inside.l + (pw * body / ph).min(room), inside.b)));
+            } else {
+                c.text_in(&self.words_of(clip), inside, Font::Body, look.text, Align::Left, true);
+            }
+            // Below it: what it is and when it was copied.
+            let about = match clip.kind {
+                Kind::Text => tr("Text").to_string(),
+                Kind::Picture => clip.text.clone(),
+                Kind::Files => match clip.text.lines().count() {
+                    1 => tr("File").to_string(),
+                    many => trf("{} files", &[&many.to_string()]),
+                },
+            };
+            c.text(&format!("{about}  \u{00B7}  {}", ago(time, clip.time)), rect(inside.l, inside.b + 6., r.r - 12., inside.b + 24.), Font::Small, look.faint);
+            // At the far end: keep it, and remove it.
+            for (which, act, glyph) in [(0., Act::Drop(n), glyph::CLOSE), (1., Act::Pin(n), glyph::PIN)] {
+                let button = rect(r.r - 8. - 26. * (which + 1.), r.t + 7., r.r - 8. - 26. * which, r.t + 33.);
+                let pinned = act == Act::Pin(n) && clip.pinned;
+                if !(chosen || over || pinned) {
+                    continue;
+                }
+                if self.hot == Some(act) {
+                    c.fill(button, look.hover, look.radius);
+                }
+                c.icon(glyph, button, 12., if pinned { look.accent } else { look.dim });
+            }
+            let seen = rect(r.l, r.t.max(area.t), r.r, r.b.min(area.b));
+            self.zones.push((seen, Act::Use(n)));
+            if seen.h() > 33. {
+                self.zones.push((rect(r.r - 34., r.t + 7., r.r - 8., r.t + 33.), Act::Drop(n)));
+                self.zones.push((rect(r.r - 60., r.t + 7., r.r - 34., r.t + 33.), Act::Pin(n)));
+            }
+        }
+        for (mark, r) in pictures {
+            if let Some(bitmap) = self.thumb(&mark) {
+                self.canvas.image(&bitmap, r, 1.);
+            }
+        }
+        let c = &self.canvas;
+        c.pop();
+        if self.shown.is_empty() {
+            let words = if self.list.is_empty() { tr("Nothing copied yet. What you copy from now on shows here.") } else { tr("Nothing here fits") };
+            c.text_in(words, rect(area.l + 24., area.t + 40., area.r - 24., area.t + 120.), Font::Body, look.dim, Align::Center, true);
+        }
+
+        // At the far end: everything away. To its side: what the keys do.
+        c.line(dot(12., h - 43.5), dot(w - 12., h - 43.5), look.line, 1.);
+        let words = if self.armed { tr("Press again") } else { tr("Clear all") };
+        let wide = c.measure(words, Font::Small) + 24.;
+        let r = rect(w - 12. - wide, h - 37., w - 12., h - 9.);
+        c.fill(r, if self.armed { look.danger } else if self.hot == Some(Act::Clear) { look.hover } else { look.panel }, 14.);
+        c.stroke(r, look.panel_line, 14., 1.);
+        c.text_in(words, r, Font::Small, if self.armed { look.base } else { look.text }, Align::Center, false);
+        self.zones.push((r, Act::Clear));
+        c.text(tr("Enter pastes  \u{00B7}  Ctrl+P pins  \u{00B7}  Del removes"), rect(14., h - 37., r.l - 8., h - 9.), Font::Small, look.faint);
+        if !self.canvas.end() {
+            self.redraw();
+        }
+    }
+}
+
+unsafe extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_CLIPBOARDUPDATE => _ = with(|p| p.seen()),
+            WM_ADDED => {
+                let clip = take::<Clip>(l);
+                with(|p| p.take(*clip));
+            }
+            WM_READ => {
+                if !Settings::load().clipboard {
+                    _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+            WM_TOGGLE => _ = with(|p| if p.visible() { p.leave() } else { p.show() }),
+            WM_TIMER => {
+                _ = KillTimer(Some(h), w.0);
+                with(|p| match w.0 {
+                    T_SAVE => p.save(),
+                    T_PASTE => p.paste(),
+                    T_AGAIN => p.seen(),
+                    _ => {}
+                });
+            }
+            WM_PAINT => {
+                with(|p| p.paint());
+                _ = ValidateRect(Some(h), None);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_SIZE => _ = with(|p| p.canvas.resize()),
+            // Anything else in front: the window steps aside.
+            WM_ACTIVATE if w.0 & 0xFFFF == 0 => _ = with(|p| p.hide()),
+            WM_KEYDOWN | WM_SYSKEYDOWN => _ = with(|p| p.key(VIRTUAL_KEY(w.0 as u16))),
+            WM_CHAR => {
+                with(|p| {
+                    if p.field.char(w.0 as u16) {
+                        p.filter(true);
+                    }
+                });
+            }
+            WM_MOUSEMOVE => {
+                with(|p| {
+                    let hot = p.zone(p.at(l));
+                    if hot != p.hot {
+                        p.hot = hot;
+                        if hot != Some(Act::Clear) {
+                            p.armed = false;
+                        }
+                        p.redraw();
+                    }
+                });
+            }
+            WM_LBUTTONUP => {
+                with(|p| {
+                    if let Some(act) = p.zone(p.at(l)) {
+                        p.act(act);
+                    }
+                });
+            }
+            WM_MOUSEWHEEL => {
+                with(|p| {
+                    p.scroll -= (w.0 >> 16 & 0xFFFF) as i16 as f32 / 120. * 60.;
+                    p.redraw();
+                });
+            }
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DPICHANGED => _ = with(|p| p.redraw()),
+            WM_ENDSESSION if w.0 != 0 => _ = with(|p| p.save()),
+            WM_CLOSE => _ = DestroyWindow(h),
+            WM_DESTROY => {
+                with(|p| p.save());
+                _ = RemoveClipboardFormatListener(h);
+                PostQuitMessage(0);
+            }
+            _ => return DefWindowProcW(h, message, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+/// The whole life of `Kept.exe --clip`.
+pub fn run() {
+    unsafe {
+        let _one = CreateMutexW(None, true, w!("Kept.Clip"));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return;
+        }
+        if windows::Win32::System::Ole::OleInitialize(None).is_err() {
+            return;
+        }
+        let instance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        let about = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(proc), hInstance: instance, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: CLASS, ..Default::default() };
+        RegisterClassExW(&about);
+        let settings = Settings::load();
+        crate::words::choose(&settings.language);
+        let mut made = None;
+        // Like Kept's own window: with a surface of its own where Windows can, an ordinary one where it cannot.
+        for style in [WS_EX_NOREDIRECTIONBITMAP, WINDOW_EX_STYLE(0)] {
+            let Ok(hwnd) = CreateWindowExW(style | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, CLASS, &h(&title()), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance), None) else { continue };
+            match Canvas::new(hwnd, &settings.theme) {
+                Ok(canvas) => {
+                    made = Some((hwnd, canvas));
+                    break;
+                }
+                Err(_) => _ = DestroyWindow(hwnd),
+            }
+        }
+        let Some((hwnd, canvas)) = made else { return };
+        let round = 2u32; // rounded corners, on a Windows that has them
+        _ = DwmSetWindowAttribute(hwnd, windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33), &round as *const _ as *const _, 4);
+        let mut list = read_locked("list.bin").map_or(Vec::new(), |d| read_list(&d));
+        for mark in trim(&mut list, now()) {
+            forget_picture(&mark);
+        }
+        let mut panel = Panel { hwnd, canvas, look: Look::default(), text: 1., field: Field::default(), list, shown: Vec::new(), tops: Vec::new(), chosen: 0, scroll: 0., tab: 0, thumbs: HashMap::new(), zones: Vec::new(), hot: None, armed: false, before: HWND::default(), own: 0, tries: 0, unsaved: false };
+        panel.refresh();
+        THE.with(|p| *p.borrow_mut() = Some(panel));
+        PANEL.store(hwnd.0 as isize, Ordering::Relaxed);
+        _ = AddClipboardFormatListener(hwnd);
+        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance), 0);
+
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+            _ = TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        if let Ok(hook) = hook {
+            _ = UnhookWindowsHookEx(hook);
+        }
+        std::process::exit(0); // a thread that reads a picture must not keep it alive
+    }
+}
