@@ -743,6 +743,7 @@ impl Window {
             Hot::Sort => self.sort_menu(),
             Hot::View => self.view_menu(),
             Hot::Tools => self.tools_menu(),
+            Hot::Tool => self.tool_menu(z.index),
             Hot::More => self.more_menu(),
             Hot::Preview => self.toggle_preview(),
             Hot::ViewList => self.set_view(0),

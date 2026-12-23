@@ -163,6 +163,40 @@ impl Window {
         self.later(move |h| choose(h, lines, at));
     }
 
+    /// What one tool can do: first with the selected files, then by itself. One level, nothing to dig for.
+    pub fn tool_menu(&mut self, index: usize) {
+        let Some(tool) = self.tools.get(index).cloned() else { return };
+        let t = self.tab();
+        let paths = if t.drives() { Vec::new() } else { t.selected() };
+        let kinds: Vec<String> = paths.iter().map(|p| extension(p)).collect();
+        let fits = |a: &tools::Action| !paths.is_empty() && !a.kinds.is_empty() && kinds.iter().all(|k| a.kinds.iter().any(|w| w == k || w == "*"));
+        let mut actions: Vec<tools::Action> = tool.actions.iter().filter(|a| fits(a)).cloned().collect();
+        let with_files = actions.len();
+        actions.extend(tool.actions.iter().filter(|a| a.kinds.is_empty()).cloned());
+        let mut lines = Vec::new();
+        if with_files > 0 {
+            let about = if paths.len() == 1 { leaf(&paths[0]).to_string() } else { crate::words::trf("{} selected files", &[&paths.len().to_string()]) };
+            lines.push(line(0, &about).when(false));
+        }
+        for (i, a) in actions.iter().enumerate() {
+            if i == with_files && with_files > 0 {
+                lines.push(gap());
+            }
+            lines.push(line(TOOL + i as u32, &a.label));
+        }
+        if with_files == 0 && tool.actions.iter().any(|a| !a.kinds.is_empty()) {
+            lines.extend([gap(), line(0, tr("Select a picture to see what the tools can do with it")).when(false)]);
+        }
+        let at = self.zones.borrow().iter().find(|z| z.hot == Hot::Tool && z.index == index).map_or(self.mouse, |z| dot(z.area.l, z.area.b + 2.));
+        let at = self.to_screen(at);
+        self.later(move |h| {
+            let id = shell::popup(h, &lines, at);
+            if id >= TOOL {
+                use_tool(h, &actions[(id - TOOL) as usize], &paths);
+            }
+        });
+    }
+
     pub fn tools_menu(&mut self) {
         let tools = tools::all();
         let t = self.tab();

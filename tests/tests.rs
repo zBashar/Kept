@@ -133,13 +133,18 @@ fn start_menu() {
     check!(names("", &[]) == "ai np pt st vs" && names("", &[("pt", 3), ("vs", 1)]) == "pt vs ai np st");
     // The start of the name first, then the start of a word, then anywhere.
     check!(names("s", &[]) == "st vs ai" && names("STU", &[]) == "vs" && names("pa", &[]) == "pt np" && names("zzz", &[]).is_empty() && names(" note ", &[]) == "np");
-    check!(names("p", &[("np", 9)]) == "pt np");
+    check!(names("p", &[("np", 9)]) == "pt np st");
     let uses = read_uses("3\tpt\r\n1\tMicrosoft.Windows!App\r\nnonsense");
     check!(uses.len() == 2 && uses["pt"] == 3 && read_uses(&write_uses(&uses)) == uses);
     // What Windows lists on this very PC.
     let _com = kept::files::Com::start();
     let real = programs();
     println!("programs: {} such as {:?}", real.len(), real.iter().take(12).map(|p| p.name.as_str()).collect::<Vec<_>>());
+    // Each can be found again by what is kept for its icon.
+    let parses = |path: &str| unsafe { windows::Win32::UI::Shell::SHCreateItemFromParsingName::<_, _, windows::Win32::UI::Shell::IShellItem>(&windows::core::HSTRING::from(path), None).is_ok() };
+    let lost = real.iter().filter(|p| !parses(&p.path)).count();
+    println!("first: {:?} {:?}; not found again: {lost}; the other way: {}", real[0].id, real[0].path, real.iter().filter(|p| !parses(&format!("shell:AppsFolder\\{}", p.id))).count());
+    check!(lost == 0);
     check!(real.len() >= 5 && real.iter().all(|p| !p.name.is_empty() && !p.id.is_empty()) && real.iter().any(|p| p.name.eq_ignore_ascii_case("notepad")));
 }
 

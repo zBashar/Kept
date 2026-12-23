@@ -124,6 +124,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Stopped", "أُوقف"),
     ("Open", "فتح"),
     ("Columns", "أعمدة"),
+    ("{} selected files", "{} ملفات محددة"),
     ("Kept's own Start menu, on the Windows key", "قائمة ابدأ الخاصة بـ Kept، على مفتاح Windows"),
     ("The Windows key now opens Kept's Start menu. The same line in this menu turns it off again.", "مفتاح Windows يفتح الآن قائمة ابدأ الخاصة بـ Kept. السطر نفسه في هذه القائمة يوقفها."),
     ("The Windows key opens the Start menu of Windows again.", "مفتاح Windows يفتح قائمة ابدأ الخاصة بـ Windows من جديد."),

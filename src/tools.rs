@@ -88,14 +88,43 @@ fn snipt() -> Option<String> {
     ))
 }
 
+/// Where the Typt that is running now was started from.
+fn running_typt() -> Option<String> {
+    use windows::Win32::System::Threading::*;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
+    unsafe {
+        let bar = FindWindowW(windows::core::w!("KashkoolBar"), None).ok()?; // its window kept the first name of the tool
+        let mut id = 0;
+        GetWindowThreadProcessId(bar, Some(&mut id));
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+        let mut path = [0u16; 1024];
+        let mut size = path.len() as u32;
+        let got = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(path.as_mut_ptr()), &mut size);
+        _ = windows::Win32::Foundation::CloseHandle(process);
+        got.ok().map(|_| String::from_utf16_lossy(&path[..size as usize]))
+    }
+}
+
 fn typt() -> Option<String> {
     // Typt starts with Windows, and says there where it is.
-    let start = switch::read("Software\\Microsoft\\Windows\\CurrentVersion\\Run", "Typt")?;
-    let program = start.trim_start_matches('"').split('"').next()?.to_string();
+    let run = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    let from_start = switch::read(run, "Typt").or_else(|| switch::read(run, "Kashkool")).and_then(|s| s.trim_start_matches('"').split('"').next().map(str::to_string)).filter(|p| exists(p));
+    // Not everyone lets it start with Windows. Then it is found while it runs, and remembered for the times it does not.
+    let note = join(&folder(), "typt.txt");
+    let program = match from_start.or_else(running_typt) {
+        Some(found) => {
+            if std::fs::read_to_string(&note).ok().as_deref() != Some(found.as_str()) {
+                _ = std::fs::write(&note, &found);
+            }
+            found
+        }
+        None => std::fs::read_to_string(&note).ok().filter(|p| exists(p))?,
+    };
     Some(format!("name=Typt\nprogram={program}\nbutton=Open the bar|\nbutton=Settings|settings"))
 }
 
 const KASHKOOL: &str = "name=Kashkool
+page=Open Kashkool||https://astonishing-rugelach-2c60c1.netlify.app/
 page=Compress|.png .jpg .jpeg .webp|https://astonishing-rugelach-2c60c1.netlify.app/compress-image
 page=Remove the background|.png .jpg .jpeg .webp|https://astonishing-rugelach-2c60c1.netlify.app/remove-background
 page=Upscale with AI|.png .jpg .jpeg .webp|https://astonishing-rugelach-2c60c1.netlify.app/ai-image-upscaler
@@ -152,6 +181,10 @@ pub fn act(window: HWND, action: &Action, paths: &[String]) -> Option<(&'static 
             (!started).then_some((tr("The tool could not be started."), false))
         }
         Does::Page(address) => {
+            if paths.is_empty() {
+                shell::open_with(Some(window), None, address, "", "");
+                return None;
+            }
             if !shell::put_files(paths, false) {
                 return Some((tr("The clipboard is in use by another program. Try again."), false));
             }

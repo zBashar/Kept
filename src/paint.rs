@@ -518,7 +518,32 @@ impl Window {
             self.label_button(Hot::Sort, glyph::SORT, tr("Sort"), &mut x, y, "", true);
             self.label_button(Hot::View, glyph::GRID, tr("View"), &mut x, y, "", true);
         }
-        self.label_button(Hot::Tools, glyph::TOOLS, tr("Tools"), &mut x, y, tr("Snipt, Typt, Kashkool and others"), true);
+        // Each linked tool has its own button, with its own icon where it has a program.
+        if !t.drives() {
+            split(&mut x);
+        }
+        for (i, tool) in self.tools.iter().enumerate() {
+            let text = c.measure(&tool.name, Font::Body);
+            let r = rect(x, y, x + 34. + text + 24., y + BUTTON);
+            if r.r > self.width - 110. {
+                break;
+            }
+            if self.is(Hot::Tool, i) {
+                c.fill(r, if self.pressed_zone.hot == Hot::Tool && self.pressed_zone.index == i { look.press } else { look.hover }, look.radius);
+            }
+            if tool.program.is_empty() {
+                c.icon(glyph::TOOLS, rect(x + 4., y, x + 32., y + BUTTON), 16., look.accent);
+            } else {
+                self.draw_place(&tool.program, rect(x + 10., y + 8., x + 26., y + 24.));
+            }
+            c.text(&tool.name, rect(x + 34., y, x + 36. + text, y + BUTTON), Font::Body, look.text);
+            c.icon(glyph::CHEVRON_DOWN, rect(r.r - 24., y, r.r - 4., y + BUTTON), 9., look.dim);
+            self.add(Hot::Tool, r, i, "");
+            x = r.r + 4.;
+        }
+        if self.tools.is_empty() {
+            self.label_button(Hot::Tools, glyph::TOOLS, tr("Tools"), &mut x, y, tr("Snipt, Typt, Kashkool and others"), true);
+        }
         self.button(Hot::More, glyph::MORE, rect(x, y, x + 36., y + BUTTON), tr("More"), true, false);
         x += 46.;
         if !t.query.is_empty() && !t.path.is_empty() {

@@ -136,6 +136,8 @@ pub enum Hot {
     /// The card with the code for a phone: a press beside it closes it.
     Share,
     ShareCard,
+    /// One of the linked tools in the toolbar.
+    Tool,
     List,
     /// Column view: a line in one of the folders above. The column is in the high part of the index.
     Above,
@@ -238,6 +240,8 @@ pub struct Window {
     pub mouse: Dot,
     pub pressed: Dot,
     pub places: Vec<Place>,
+    /// Snipt, Typt, Kashkool and whatever else is linked: each has a button of its own.
+    pub tools: Vec<crate::tools::Tool>,
 
     pub address: Field,
     pub search: Field,
@@ -486,6 +490,7 @@ impl Window {
                 preview,
                 zones: RefCell::default(),
                 crumbs: RefCell::default(),
+                tools: Vec::new(),
                 above: RefCell::default(),
                 wanted: RefCell::default(),
                 moving: Cell::new(false),
@@ -1352,7 +1357,8 @@ impl Window {
         if !cloud.is_empty() && is_folder(&cloud) {
             places.push(place("OneDrive", &cloud));
         }
-        places.extend(crate::tools::all().iter().flat_map(|t| t.places.iter()).map(|(name, path)| place(name, path)));
+        self.tools = crate::tools::all();
+        places.extend(self.tools.iter().flat_map(|t| t.places.iter()).map(|(name, path)| place(name, path)));
         places.push(line());
         places.extend(a.drives.iter().map(|d| place(&d.name, &d.place)));
         let used = a.settings.tags.values().fold(0u8, |all, t| all | t.0);

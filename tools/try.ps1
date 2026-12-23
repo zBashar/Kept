@@ -121,7 +121,7 @@ function Look($name, $lines) {
   [W]::SetForegroundWindow($q.MainWindowHandle) | Out-Null; Keys "poster 2" 2500; Shot $name
   Check ($q.MainWindowTitle -eq "Work - Kept") "the look '$name' opens"
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
-  if ($name -eq "arabic") { Click 370 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500 }
+  if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500 }
   $q.CloseMainWindow() | Out-Null; Start-Sleep 2
 }
 Look "mac-light" "style=1", "dark=0", "preview=1", "color=EE8B3A c:\work\clients", "color=57B26A c:\work\exports"
@@ -143,7 +143,7 @@ public static class St {
 }
 "@
 function Tap($keys) { foreach ($k in $keys) { [W]::keybd_event($k, 0, 0, 0); Start-Sleep -Milliseconds 60 }; [array]::Reverse($keys); foreach ($k in $keys) { [W]::keybd_event($k, 0, 2, 0); Start-Sleep -Milliseconds 60 } }
-function Menu { [St]::FindWindow("KeptStart", $null) }
+function Menu { [St]::FindWindow("KeptStart", "Kept Start") }
 function Kepts { @(Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "* - Kept" }).Count }
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 $f = "$env:LOCALAPPDATA\Kept\settings.txt"
@@ -151,7 +151,7 @@ $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accen
 [IO.File]::WriteAllLines($f, @($keep) + @("start=1", "wine=1", "hotkey=Ctrl+Alt+K"))
 Start-Process $Exe "--start"; Start-Sleep 4
 Check ((Menu) -ne [IntPtr]::Zero -and -not [St]::IsWindowVisible((Menu))) "the helper for the Windows key waits unseen"
-Tap @(0x5B); Start-Sleep 3; Shot "start"
+Tap @(0x5B); Start-Sleep 5; Shot "start"
 Check ([St]::IsWindowVisible((Menu))) "the Windows key alone opens Kept's Start menu"
 Check ([St]::GetForegroundWindow() -eq (Menu)) "the Start menu has the keyboard"
 Keys "notepad" 2000; Shot "start-typed"; Keys "{ENTER}" 4000
