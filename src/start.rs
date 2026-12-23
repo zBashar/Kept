@@ -127,7 +127,7 @@ pub struct Program {
     pub id: String,
     /// For its icon.
     pub path: String,
-    lower: String,
+    pub lower: String,
 }
 
 impl Program {
