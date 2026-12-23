@@ -144,6 +144,15 @@ pub fn give(dialog: HWND, path: &str) -> bool {
         if sent.0 == 0 || answer == 0 {
             return false;
         }
+        // In a Save window the field lies in a box that keeps its own copy of the name, and only takes the new one
+        // when it is told that somebody typed.
+        if let Ok(the_box) = GetParent(field)
+            && class_of(the_box).starts_with("ComboBox")
+            && let Ok(above) = GetParent(the_box)
+        {
+            let told = WPARAM((GetDlgCtrlID(the_box) as usize & 0xFFFF) | (5 << 16)); // CBN_EDITCHANGE
+            _ = SendMessageTimeoutW(above, WM_COMMAND, told, LPARAM(the_box.0 as isize), SMTO_ABORTIFHUNG, 2000, None);
+        }
         _ = SetForegroundWindow(dialog);
         let button = GetDlgItem(Some(dialog), 1).unwrap_or_default();
         PostMessageW(Some(dialog), WM_COMMAND, WPARAM(1), LPARAM(button.0 as isize)).is_ok()
