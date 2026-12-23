@@ -109,6 +109,9 @@ fn read_windows(path: &str) -> Result<Pixels> {
         let (mut width, mut height, mut dpi, mut other) = (0, 0, 0., 0.);
         source.GetSize(&mut width, &mut height)?;
         _ = frame.GetResolution(&mut dpi, &mut other);
+        if (dpi - dpi.round()).abs() < 0.02 {
+            dpi = dpi.round(); // a PNG counts in dots per metre, so 96 comes back as 96.012
+        }
         let bytes = width as u64 * height as u64 * 4;
         if bytes == 0 || bytes > 3 << 30 {
             return Err(Error::from_hresult(E_OUTOFMEMORY));

@@ -88,7 +88,7 @@ Check ($p.MainWindowTitle -eq "Work - Kept") "the tabs come back: $($p.MainWindo
 Keys "%p" 800; Keys "poster 3" 2500; Shot "dark"
 "memory " + [int]((Get-Process -Id $p.Id).WorkingSet64 / 1MB) + " MB, private " + [int]((Get-Process -Id $p.Id).PrivateMemorySize64 / 1MB) + " MB"
 Keys "{ESC}"; Keys "poster 3" 800; Click 575 122 1200; Shot "tools"; Keys "{ESC}" 500
-RightClick 420 549; Shot "filemenu"; Keys "{ESC}" 500; Keys "{ESC}" 500
+RightClick 420 549 4000; Shot "filemenu"; Keys "{ESC}" 500; Keys "{ESC}" 500
 $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 
 # Looks of one's own, set the way the Look menu saves them.
