@@ -59,16 +59,22 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
     if object != 0 || h.is_invalid() || !ON.load(Ordering::Relaxed) || class_of(h) != "#32770" {
         return;
     }
-    unsafe {
-        // Its parts are put in just after it shows.
-        for _ in 0..10 {
+    // Its parts are put in after it shows, and the first such window of a program takes seconds for that. A thread
+    // of its own waits, so that the next window is not kept waiting.
+    let h = h.0 as isize;
+    std::thread::spawn(move || unsafe {
+        let h = HWND(h as *mut _);
+        for _ in 0..60 {
             if is_file_window(h) {
                 _ = PostMessageW(Some(HWND(HOME.load(Ordering::Relaxed) as *mut _)), WM_PICK, WPARAM(h.0 as usize), LPARAM(0));
                 return;
             }
-            windows::Win32::System::Threading::Sleep(60);
+            if !IsWindow(Some(h)).as_bool() {
+                return;
+            }
+            windows::Win32::System::Threading::Sleep(80);
         }
-    }
+    });
 }
 
 /// Follows the setting. The first time it is on, a thread begins to listen for windows that show.

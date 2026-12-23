@@ -174,6 +174,22 @@ pub struct Player {
     pub seen: std::cell::Cell<u64>,
 }
 
+/// What the player of Windows says while it works: that a file cannot be played is only told this way.
+#[windows::core::implement(IMFPMediaPlayerCallback)]
+struct Heard;
+
+static REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl IMFPMediaPlayerCallback_Impl for Heard_Impl {
+    fn OnMediaPlayerEvent(&self, header: *const MFP_EVENT_HEADER) {
+        let Some(h) = (unsafe { header.as_ref() }) else { return };
+        note(&format!("event {} answer {:#x} state {}", h.eEventType.0, h.hrEvent.0, h.eState.0));
+        if h.hrEvent.is_err() {
+            REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 impl Player {
     fn start(owner: HWND, path: &str, video: bool) -> Option<Player> {
         type Create = unsafe extern "system" fn(PCWSTR, i32, u32, *mut std::ffi::c_void, HWND, *mut *mut std::ffi::c_void) -> windows::core::HRESULT;
@@ -182,7 +198,9 @@ impl Player {
             let screen = if video { CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("Static"), None, WS_POPUP | WS_DISABLED, 0, 0, 16, 16, Some(owner), None, None, None).ok() } else { None };
             let mut out = std::ptr::null_mut();
             let address = wide(path);
-            let made = create(PCWSTR(address.as_ptr()), 1, 0, std::ptr::null_mut(), screen.unwrap_or_default(), &mut out);
+            REFUSED.store(false, std::sync::atomic::Ordering::Relaxed);
+            let heard: IMFPMediaPlayerCallback = Heard.into();
+            let made = create(PCWSTR(address.as_ptr()), 1, 0, heard.as_raw(), screen.unwrap_or_default(), &mut out);
             note(&format!("{path}: {:#x}, video {video}", made.0));
             if made.is_err() || out.is_null() {
                 if let Some(s) = screen {
@@ -196,7 +214,7 @@ impl Player {
 
     /// Nothing plays and nothing is known about the file, long after it was started.
     pub fn dead(&self) -> bool {
-        ticks() - self.started > 5000 && !self.playing() && self.length() <= 0.
+        REFUSED.load(std::sync::atomic::Ordering::Relaxed) || (ticks() - self.started > 5000 && !self.playing() && self.length() <= 0.)
     }
 
     pub fn playing(&self) -> bool {
