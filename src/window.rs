@@ -133,6 +133,9 @@ pub enum Hot {
     Preview,
     Place,
     PlaceEdge,
+    /// The card with the code for a phone: a press beside it closes it.
+    Share,
+    ShareCard,
     List,
     /// Column view: a line in one of the folders above. The column is in the high part of the index.
     Above,
@@ -202,6 +205,7 @@ pub const T_MARQUEE: usize = 3;
 pub const T_HOVER: usize = 4;
 pub const T_NOTICE: usize = 5;
 pub const T_WORK: usize = 6;
+pub const T_SHARE: usize = 7;
 
 type Later = Box<dyn FnOnce(HWND)>;
 
@@ -272,6 +276,10 @@ pub struct Window {
     pub typed_at: u64,
     /// The space bar: the selected file, large.
     pub looking: bool,
+    /// The card with the code for a phone, while files are offered to one.
+    pub sharing: Option<crate::share::Share>,
+    /// How many arrived files were already told about.
+    pub share_told: usize,
     pub active: bool,
     pub closing: bool,
 
@@ -513,6 +521,8 @@ impl Window {
                 typed: String::new(),
                 typed_at: 0,
                 looking: false,
+                sharing: None,
+                share_told: 0,
                 active: true,
                 closing: false,
                 after: Vec::new(),
@@ -635,7 +645,7 @@ impl Window {
                     if !matches!(edge as u32, HTCLIENT | HTCAPTION | HTSYSMENU | HTMINBUTTON | HTMAXBUTTON | HTCLOSE) {
                         return Some(edge);
                     }
-                    if self.looking {
+                    if self.looking || self.sharing.is_some() {
                         return Some(HTCLIENT as isize);
                     }
                     let p = self.from_screen(l);
@@ -894,6 +904,19 @@ impl Window {
                 if copy::progress().is_some() || jobs::running() == 0 {
                     self.redraw();
                 }
+            }
+            T_SHARE => {
+                let news = self.sharing.as_ref().map(|s| s.told.arrived.lock().unwrap().clone());
+                match news {
+                    None => self.stop_timer(T_SHARE),
+                    Some(arrived) if arrived.len() > self.share_told => {
+                        self.share_told = arrived.len();
+                        self.tab_mut().pick = arrived;
+                        self.load(self.current, true);
+                    }
+                    Some(_) => {}
+                }
+                self.redraw();
             }
             T_MARQUEE => self.drag(self.mouse),
             T_NOTICE => {
@@ -1698,6 +1721,29 @@ impl Window {
             self.go(&folder);
             self.tab_mut().pick = vec![path];
         }
+    }
+
+    /// Shows the code a phone scans to take `paths` and to send files into the open folder.
+    pub fn share(&mut self, paths: Vec<String>) {
+        let t = self.tab();
+        if t.path.is_empty() || t.packed || !t.query.is_empty() {
+            self.say(tr("Open a folder first: what the phone sends lands in it."), false);
+            return;
+        }
+        match crate::share::start(paths, t.path.clone(), arabic()) {
+            Ok(share) => {
+                (self.sharing, self.share_told, self.looking) = (Some(share), 0, false);
+                self.timer(T_SHARE, 600);
+            }
+            Err(e) => self.say(&e.to_string(), false),
+        }
+        self.redraw();
+    }
+
+    pub fn end_share(&mut self) {
+        self.sharing = None;
+        self.stop_timer(T_SHARE);
+        self.redraw();
     }
 
     pub fn toggle_preview(&mut self) {

@@ -90,9 +90,10 @@ Keys "^l"; Keys "c:\packed{ENTER}" 2000; Keys "logos.zip" 800; Keys "{ENTER}" 20
 Keys "logos" 800; Keys "{ENTER}" 2000; Shot "zip"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Logos - Kept") "a folder in the ZIP opens: $($p.MainWindowTitle)"
 Keys "brief" 800; Keys "^c" 3000; Check (@(Get-ChildItem "$env:TEMP\Kept\*\brief.txt" -ErrorAction SilentlyContinue).Count -eq 1) "a file is copied out of the ZIP"; Shot "zip-copied"
 Keys "{DELETE}" 1000; Check ((Get-Process Kept).Count -ge 1 -and (Test-Path C:\Packed\Logos.zip)) "nothing in a ZIP can be deleted"
-"F9 = Open: C:\Work\Exports", "Alt+1 = Go up" | Set-Content "$env:LOCALAPPDATA\Kept\keys.txt"; Start-Sleep 2
+"F9 = Open: C:\Work\Exports", "Alt+1 = Go up", "F8 = Send to phone" | Set-Content "$env:LOCALAPPDATA\Kept\keys.txt"; Start-Sleep 2
 Keys "{F9}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Exports - Kept") "a shortcut of one's own opens a folder: $($p.MainWindowTitle)"
 Keys "%1" 2000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Work - Kept") "a shortcut of one's own goes up: $($p.MainWindowTitle)"
+Keys "poster 1" 800; Keys "{F8}" 2500; Shot "phone"; Keys "{ESC}" 800; Keys "{F9}" 1500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Exports - Kept") "the card for a phone closes with Esc: $($p.MainWindowTitle)"; Keys "%1" 1500
 Remove-Item "$env:LOCALAPPDATA\Kept\keys.txt"; Start-Sleep 2
 Keys "^w" 800
 RightClick 500 600; Shot "menu"; Keys "{ESC}" 500; Keys "{ESC}" 500

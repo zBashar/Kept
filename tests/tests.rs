@@ -54,6 +54,57 @@ fn back(d: &Done) -> Done {
     jobs::run(Job { kind: Kind::Undo, undo: d.undo.clone(), quiet: true, ..Default::default() })
 }
 
+/// A phone, played by this test: it opens the page, takes a file and a folder, and sends a file.
+fn phone(root: &str) {
+    use std::io::{Read, Write};
+    let f = join(root, "phone");
+    make(&f);
+    make(&join(&f, "in"));
+    make(&join(&f, "مجلد"));
+    write(&join(&f, "شعار final.txt"), &"logo ".repeat(5000));
+    write(&join(&f, "مجلد\\inside.txt"), "inside");
+    let offered = vec![join(&f, "شعار final.txt"), join(&f, "مجلد")];
+    let share = kept::share::start(offered.clone(), join(&f, "in"), false).unwrap();
+    println!("share: {}", share.address);
+    let rest = share.address.strip_prefix("http://").unwrap();
+    let (host, word) = rest.split_once('/').unwrap();
+    let port: u16 = host.rsplit(':').next().unwrap().parse().unwrap();
+    let ask = |head: String, body: &[u8]| -> (String, Vec<u8>) {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(head.as_bytes()).unwrap();
+        s.write_all(body).unwrap();
+        let mut all = Vec::new();
+        _ = s.read_to_end(&mut all);
+        let at = all.windows(4).position(|w| w == b"\r\n\r\n").map_or(all.len(), |i| i + 4);
+        (String::from_utf8_lossy(&all[..at]).into_owned(), all[at..].to_vec())
+    };
+    let get = |path: &str| ask(format!("GET /{path} HTTP/1.1\r\nHost: x\r\n\r\n"), b"");
+    let (head, body) = get(word);
+    let text = String::from_utf8_lossy(&body).into_owned();
+    check!(head.starts_with("HTTP/1.1 200") && text.contains("شعار final.txt") && text.contains("مجلد") && text.contains("href=\"f/1\""));
+    // Without the word from the code there is nothing, not even the page.
+    check!(get("").0.starts_with("HTTP/1.1 404") && get("wrong/f/0").0.starts_with("HTTP/1.1 404") && get(&format!("{word}f/9")).0.starts_with("HTTP/1.1 404"));
+    let (head, body) = get(&format!("{word}f/0"));
+    check!(head.starts_with("HTTP/1.1 200") && head.contains("filename*=UTF-8''%D8%B4") && body == read(&offered[0]).as_bytes());
+    // A folder comes as a ZIP that unpacks to the same.
+    let (head, body) = get(&format!("{word}f/1"));
+    let zip = join(&f, "got.zip");
+    std::fs::write(&zip, &body).unwrap();
+    check!(head.contains(".zip") && kept::archive::unzip(&zip, &join(&f, "got"), || true).is_ok() && read(&join(&f, "got\\مجلد\\inside.txt")) == "inside");
+    check!(share.told.taken.load(std::sync::atomic::Ordering::Relaxed) == 2);
+    // The phone sends a photo, twice, and one with a name that tries to leave the folder.
+    let put = |name: &str, body: &[u8]| ask(format!("PUT /{word}up/{name} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n", body.len()), body).0;
+    check!(put("%D8%B5%D9%88%D8%B1%D8%A9%201.jpg", b"photo").starts_with("HTTP/1.1 200") && put("%D8%B5%D9%88%D8%B1%D8%A9%201.jpg", b"again").starts_with("HTTP/1.1 200"));
+    check!(read(&join(&f, "in\\صورة 1.jpg")) == "photo" && read(&join(&f, "in\\صورة 1 (2).jpg")) == "again");
+    check!(put("..%2F..%2Fescape.txt", b"x").starts_with("HTTP/1.1 200") && exists(&join(&f, "in\\escape.txt")) && !exists(&join(&f, "escape.txt")) && !exists(&join(root, "escape.txt")));
+    check!(share.told.arrived.lock().unwrap().len() == 3);
+    check!(kept::share::clean_name("a/b\\c:d?.txt. ") == "c_d_.txt" && kept::share::clean_name("..") == "file");
+    // Closing the card ends it.
+    drop(share);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    check!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+}
+
 fn own_keys() {
     use kept::keys::*;
     check!(combination("Ctrl+Shift+N") == Some(CONTROL | SHIFT | 0x4E) && combination(" alt + 1 ") == Some(ALT | 0x31) && combination("F9") == Some(0x78) && combination("Delete") == Some(0x2E));
@@ -664,6 +715,7 @@ fn main() {
     println!("names");
     names();
     own_keys();
+    phone(&root);
     println!("listing");
     listing(&root);
     println!("settings");

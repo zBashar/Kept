@@ -31,6 +31,7 @@ windows-numerics = "0.101"
 webp = { version = "0.3", default-features = false }
 flate2 = "1"
 sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["compress"] }
+qrcodegen = "1.8"
 
 [dependencies.windows]
 version = "0.101"

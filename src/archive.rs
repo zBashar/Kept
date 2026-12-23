@@ -22,7 +22,7 @@ unsafe extern "system" {
     fn MultiByteToWideChar(page: u32, flags: u32, from: *const u8, len: i32, to: *mut u16, room: i32) -> i32;
 }
 
-fn open_path(path: &str) -> String {
+pub fn open_path(path: &str) -> String {
     long(path).to_string_lossy()
 }
 

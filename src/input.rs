@@ -118,6 +118,10 @@ impl Window {
             "Large icons" => self.set_view(176),
             "Side by side" => self.beside(),
             "Copy path" => self.copy_path(),
+            "Send to phone" => {
+                let paths = if self.tab().drives() { Vec::new() } else { self.tab().selected() };
+                self.share(paths);
+            }
             "Terminal" | "Folder sizes" | "Hidden files" => self.menu_action(action),
             _ => {
                 let Some(path) = action.strip_prefix("Open: ").map(str::to_string) else { return };
@@ -156,6 +160,12 @@ impl Window {
                 self.act(&action);
                 return true;
             }
+        }
+        if self.sharing.is_some() {
+            if matches!(key, VK_ESCAPE | VK_RETURN) {
+                self.end_share();
+            }
+            return !matches!(key, VK_SHIFT | VK_CONTROL | VK_MENU);
         }
         if self.looking {
             let step = match key {
@@ -738,6 +748,7 @@ impl Window {
             Hot::ViewList => self.set_view(0),
             Hot::ViewGrid => self.set_view(176),
             Hot::Look => self.looking = false,
+            Hot::Share => self.end_share(),
             Hot::Restart => self.restart(),
             Hot::StopWork => crate::copy::stop(),
             Hot::Swatch => {
@@ -765,6 +776,9 @@ impl Window {
 
     pub fn right_click(&mut self, at: Dot) {
         self.hover(at);
+        if self.sharing.is_some() {
+            return self.end_share();
+        }
         if self.looking {
             self.looking = false;
             self.redraw();

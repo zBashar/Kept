@@ -60,6 +60,7 @@ const FIND_DOUBLES: u32 = 138;
 const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
+const SHARE: u32 = 109;
 const KEYS: u32 = 29;
 const COPY_PACKED: u32 = 38;
 const TOOL: u32 = 1000; // as many as there are, below 5000
@@ -428,6 +429,9 @@ impl Window {
                 tags.extend([gap(), line(TAG + 7, tr("No tags"))]);
                 extras.push(Line { text: tr("Tags").into(), below: tags, ..Default::default() });
             }
+            if !t.drives() && t.query.is_empty() {
+                extras.push(line(SHARE, if paths.is_empty() { tr("Receive from a phone\u{2026}") } else { tr("Send to a phone\u{2026}") }));
+            }
             if !paths.is_empty() && !t.query.is_empty() {
                 extras.push(line(SHOW_IN_FOLDER, tr("Show in its folder")));
             }
@@ -477,6 +481,7 @@ impl Window {
     fn files_command(&mut self, id: u32, paths: &[String]) {
         match id {
             OPEN_TAB => self.add_tab(&paths[0], false),
+            SHARE => self.share(paths.to_vec()),
             OPEN_WINDOW => {
                 let path = paths[0].clone();
                 self.later(move |_| _ = Window::create(vec![(path, None)]));

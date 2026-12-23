@@ -304,6 +304,9 @@ impl Window {
         if self.looking {
             self.paint_look();
         }
+        if self.sharing.is_some() {
+            self.paint_share();
+        }
         if !self.canvas.end() {
             self.redraw();
         }
@@ -946,6 +949,60 @@ impl Window {
     }
 
     /// The space bar: the selected file, large.
+    /// The card with the code that a phone scans.
+    fn paint_share(&self) {
+        let (c, look) = (&self.canvas, &self.look);
+        let Some(share) = &self.sharing else { return };
+        let all = rect(0., 0., self.width, self.height);
+        self.zones.borrow_mut().clear();
+        self.add(Hot::Share, all, 0, "");
+        c.fill(all, look.scrim, 0.);
+        let (w, h) = (380f32.min(self.width - 24.), 500f32.min(self.height - 24.));
+        let card = rect((self.width - w) / 2., (self.height - h) / 2., (self.width + w) / 2., (self.height + h) / 2.);
+        c.fill(card, look.card, look.panel_radius);
+        c.stroke(card, look.line, look.panel_radius, 1.);
+        self.add(Hot::ShareCard, card, 0, "");
+        let title = if share.paths.is_empty() { tr("Receive from a phone").to_string() } else { trf("Send to a phone: {}", &[&share.paths.len().to_string()]) };
+        c.text_in(&title, rect(card.l + 16., card.t + 16., card.r - 16., card.t + 42.), Font::Strong, look.text, Align::Center, false);
+        c.text_in(tr("Scan this with the phone's camera"), rect(card.l + 16., card.t + 42., card.r - 16., card.t + 64.), Font::Small, look.dim, Align::Center, false);
+        // The code is always black on white, which every camera reads.
+        let side = (w - 100.).min(h - 220.).max(120.);
+        let paper = rect((card.l + card.r - side) / 2., card.t + 78., (card.l + card.r + side) / 2., card.t + 78. + side);
+        c.fill(paper, rgb(0xFFFFFF, 1.), 8.);
+        if let Ok(code) = qrcodegen::QrCode::encode_text(&share.address, qrcodegen::QrCodeEcc::Medium) {
+            let n = code.size();
+            let dot = ((side - 16.) / (n + 2) as f32).floor().max(1.);
+            let start = (paper.l + (side - dot * n as f32) / 2., paper.t + (side - dot * n as f32) / 2.);
+            let black = rgb(0x000000, 1.);
+            for y in 0..n {
+                let mut x = 0;
+                while x < n {
+                    // In a mirrored window the code would be mirrored too, so it is drawn the other way round there.
+                    let on = |x: i32| code.get_module(if arabic() { n - 1 - x } else { x }, y);
+                    if !on(x) {
+                        x += 1;
+                        continue;
+                    }
+                    let from = x;
+                    while x < n && on(x) {
+                        x += 1;
+                    }
+                    c.fill(rect(start.0 + from as f32 * dot, start.1 + y as f32 * dot, start.0 + x as f32 * dot, start.1 + (y + 1) as f32 * dot), black, 0.);
+                }
+            }
+        }
+        let mut y = paper.b + 12.;
+        c.text_in(&share.address, rect(card.l + 12., y, card.r - 12., y + 20.), Font::Small, look.text, Align::Center, false);
+        y += 28.;
+        let taken = share.told.taken.load(std::sync::atomic::Ordering::Relaxed);
+        let arrived = share.told.arrived.lock().unwrap().len();
+        let state = if taken + arrived == 0 { tr("The phone and this PC must be on the same Wi-Fi.").to_string() } else { trf("Taken by the phone: {}   Arrived here: {}", &[&taken.to_string(), &arrived.to_string()]) };
+        c.text_in(&state, rect(card.l + 12., y, card.r - 12., y + 20.), Font::Small, if taken + arrived == 0 { look.dim } else { look.accent }, Align::Center, false);
+        y += 22.;
+        c.text_in(&trf("What the phone sends lands in {}", &[leaf(&share.folder)]), rect(card.l + 12., y, card.r - 12., y + 20.), Font::Small, look.dim, Align::Center, false);
+        c.text_in(tr("Esc closes this and ends the sharing"), rect(card.l + 12., card.b - 32., card.r - 12., card.b - 12.), Font::Small, look.faint, Align::Center, false);
+    }
+
     fn paint_look(&self) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
         let Some(item) = t.focus.and_then(|f| t.items.get(f)) else { return };
