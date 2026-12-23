@@ -126,7 +126,9 @@ $x = $pdf.Length; $pdf += "xref`n0 $($objs.Count + 1)`n0000000000 65535 f `n"; f
 $pdf += "trailer`n<< /Size $($objs.Count + 1) /Root 1 0 R >>`nstartxref`n$x`n%%EOF`n"; [IO.File]::WriteAllBytes("$work\zz pages.pdf", [Text.Encoding]::ASCII.GetBytes($pdf))
 Start-Sleep 2; Keys "{ESC}"; Keys "zz p" 3500; Shot "peek-pdf"; [W]::SetCursorPos(845, 300) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -360, 0); Start-Sleep 1; Shot "peek-pdf-down"
 Keys "{ESC}"; Keys "notes" 1500; Shot "peek-text"; Keys " " 1500; Shot "look-text"; Keys " " 800
-Keys "zz t" 1500; Shot "peek-sound"; Click 845 300 2500; Shot "peek-playing"; Start-Sleep 5; Shot "peek-played"; "the player said: " + ((Get-Content "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue) -join " | "); "sound devices on this machine: " + @(Get-CimInstance Win32_SoundDevice).Count
+[IO.File]::WriteAllLines("$work\zy lines.txt", [string[]](1..6000 | ForEach-Object { "line $_ of six thousand, with a few words after it" })); Start-Sleep 2
+Keys "{ESC}"; Keys "zy l" 2000; [W]::SetCursorPos(845, 300) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -360, 0); Start-Sleep 1; Shot "peek-lines"; foreach ($i in 1..12) { [W]::mouse_event(0x0800, 0, 0, -30000, 0); Start-Sleep -Milliseconds 80 }; Start-Sleep 1; Shot "peek-lines-end"
+Keys "{ESC}"; Keys "zz t" 1500; Shot "peek-sound"; Click 845 300 2500; Shot "peek-playing"; Start-Sleep 5; Shot "peek-played"; "the player said: " + ((Get-Content "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue) -join " | "); "sound devices on this machine: " + @(Get-CimInstance Win32_SoundDevice).Count
 $p.Refresh(); Check (-not $p.HasExited) "a sound plays in the preview without harm"
 Keys "{ESC}"; Keys "poster 3" 800
 # The settings behind the gear: the sheet opens beside the files, its pages turn, Esc closes it.

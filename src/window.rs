@@ -302,7 +302,7 @@ pub struct Window {
     /// The settings, open at the side.
     pub sheet: Option<crate::sheet::Sheet>,
     /// The text file that is previewed: what it is, and its first part.
-    pub peek_words: RefCell<(String, String)>,
+    pub peek_words: RefCell<crate::peek::Words>,
     pub player: RefCell<Option<crate::peek::Player>>,
     pub seek_line: Cell<(f32, f32)>,
     pub pdf: RefCell<crate::peek::Pdf>,

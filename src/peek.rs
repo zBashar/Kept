@@ -13,12 +13,24 @@ const WORDS: [&str; 40] = [
     ".ps1", ".srt", ".vtt", ".sql", ".cfg", ".conf", ".gitignore", ".env", ".tex", ".rtf",
 ];
 
-/// The first part of a text file, whatever way its letters are stored.
+/// A text file that is previewed: all of it, cut into lines that fit the room.
+#[derive(Default)]
+pub struct Words {
+    pub key: String,
+    pub all: String,
+    pub lines: Vec<String>,
+    /// How many letters fit in a line, for which `lines` was cut.
+    pub fit: usize,
+    pub scroll: f32,
+    pub cut: bool,
+}
+
+/// A text file, whatever way its letters are stored. Up to 8 MB of it, which is far more than anyone scrolls through.
 pub fn words_of(path: &str) -> String {
     use std::io::Read;
     let mut data = Vec::new();
     if let Ok(file) = std::fs::File::open(crate::archive::open_path(path)) {
-        _ = file.take(48 << 10).read_to_end(&mut data);
+        _ = file.take(8 << 20).read_to_end(&mut data);
     }
     let text = if data.starts_with(&[0xFF, 0xFE]) {
         String::from_utf16_lossy(&data[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<u16>>())
@@ -32,25 +44,76 @@ pub fn is_words(name: &str) -> bool {
     WORDS.contains(&extension(name).as_str())
 }
 
+/// Cuts a text into lines of at most `fit` letters, at a space where there is one.
+pub fn lines_of(all: &str, fit: usize) -> Vec<String> {
+    let fit = fit.max(8);
+    let mut lines = Vec::new();
+    for line in all.split('\n') {
+        let letters: Vec<char> = line.chars().collect();
+        if letters.len() <= fit {
+            lines.push(line.to_string());
+            continue;
+        }
+        let mut from = 0;
+        while from < letters.len() {
+            let mut to = (from + fit).min(letters.len());
+            if to < letters.len()
+                && let Some(space) = letters[from..to].iter().rposition(|c| *c == ' ').filter(|s| *s > fit / 2)
+            {
+                to = from + space + 1;
+            }
+            lines.push(letters[from..to].iter().collect());
+            from = to;
+        }
+    }
+    lines
+}
+
 impl Window {
+    /// A text file on a sheet of paper: every line of it, and the wheel moves through them.
+    fn paint_words(&self, path: &str, item: &Item, r: Rect) {
+        let (c, look) = (&self.canvas, &self.look);
+        let key = format!("{path}|{}|{}", item.modified, item.size);
+        let mut w = self.peek_words.borrow_mut();
+        if w.key != key {
+            let all = words_of(path);
+            *w = Words { key, cut: item.size > 8 << 20, all, ..Default::default() };
+        }
+        c.fill(r, look.field, look.radius);
+        c.stroke(r, look.field_line, look.radius, 1.);
+        let inner = r.inset(14., 10.);
+        if w.all.trim().is_empty() {
+            c.text_in(tr("This file is empty"), inner, Font::Small, look.faint, Align::Center, false);
+            return;
+        }
+        let fit = (inner.w() / (c.measure("abcdefghij klmnopqrst", Font::Small) / 21.) * 0.94) as usize;
+        if w.fit != fit {
+            w.lines = lines_of(&w.all, fit);
+            w.fit = fit;
+        }
+        const ROW: f32 = 18.;
+        let tall = w.lines.len() as f32 * ROW + if w.cut { 30. } else { 0. };
+        w.scroll = w.scroll.clamp(0., (tall - inner.h()).max(0.));
+        c.push(inner);
+        let first = (w.scroll / ROW) as usize;
+        for (i, line) in w.lines.iter().enumerate().skip(first).take((inner.h() / ROW) as usize + 2) {
+            let y = inner.t + i as f32 * ROW - w.scroll;
+            if !line.is_empty() {
+                c.text_in(line, rect(inner.l, y, inner.r, y + ROW), Font::Small, look.text, Align::Left, false);
+            }
+        }
+        c.pop();
+        if tall > inner.h() {
+            let top = r.t + 2. + w.scroll / tall * (r.h() - 4.);
+            c.fill(rect(r.r - 5., top, r.r - 2., top + (r.h() - 4.) * inner.h() / tall), look.faint, 2.);
+        }
+        self.add(Hot::Pages, r, 0, "");
+    }
+
     /// The file itself in this room. Answers its dimensions and colours where it is a picture.
     pub(crate) fn paint_peek(&self, path: &str, item: &Item, r: Rect, size: f32) -> (String, Vec<u32>) {
-        let (c, look) = (&self.canvas, &self.look);
         if !item.folder() && is_words(&item.name) {
-            let key = format!("{path}|{}|{}", item.modified, item.size);
-            let mut kept = self.peek_words.borrow_mut();
-            if kept.0 != key {
-                *kept = (key, words_of(path));
-            }
-            // A sheet of paper with the first lines on it.
-            c.fill(r, look.field, look.radius);
-            c.stroke(r, look.field_line, look.radius, 1.);
-            let inner = r.inset(14., 12.);
-            if kept.1.trim().is_empty() {
-                c.text_in(tr("This file is empty"), inner, Font::Small, look.faint, Align::Center, false);
-            } else {
-                c.text_in(&kept.1, inner, Font::Small, look.text, Align::Left, true);
-            }
+            self.paint_words(path, item, r);
             return Default::default();
         }
         if !item.folder() && is_pdf(&item.name) {
@@ -321,35 +384,47 @@ impl Window {
 use std::sync::Mutex;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
-/// How many pages of a PDF are shown. The rest is for the program that opens it.
-const PAGES: u32 = 15;
-
-/// The pages of the PDF that is previewed.
+/// The pages of the PDF that is previewed. Every page has its place from the start; its picture is drawn when it
+/// comes into view, and only the ones near are kept.
 #[derive(Default)]
 pub struct Pdf {
     /// Which file, and when it was last changed.
     pub key: String,
-    pub pages: Vec<(ID2D1Bitmap, f32)>, // the picture, and how tall it is for each unit of width
-    pub of: u32,
+    /// For each page, how tall it is for one unit of width.
+    pub shapes: Vec<f32>,
+    pub pages: std::collections::HashMap<u32, ID2D1Bitmap>,
+    pub asked: std::collections::HashSet<u32>,
+    /// The thread that holds the file open draws the pages asked for here. It ends when this is gone.
+    pub ask: Option<std::sync::mpsc::Sender<u32>>,
     pub scroll: f32,
-    pub tall: f32,
     pub failed: bool,
 }
 
-/// What the thread that draws the pages has ready: for which file, the pages, and how many there are in all.
-static DRAWN: Mutex<Option<(String, Vec<crate::convert::Pixels>, u32)>> = Mutex::new(None);
+pub enum Drawn {
+    Shapes(Vec<f32>),
+    Page(u32, crate::convert::Pixels),
+}
 
-fn draw_pdf(path: &str, wide: u32) -> windows::core::Result<(Vec<crate::convert::Pixels>, u32)> {
+/// What the threads that draw pages have ready, each with the file it is for.
+static DRAWN: Mutex<Vec<(String, Drawn)>> = Mutex::new(Vec::new());
+
+fn serve_pdf(path: &str, wide: u32, key: &str, wanted: std::sync::mpsc::Receiver<u32>, tell: &dyn Fn()) -> windows::core::Result<()> {
     use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
     use windows::Storage::StorageFile;
     use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
     let file = StorageFile::GetFileFromPathAsync(&windows::core::HSTRING::from(path))?.join()?;
     let document = PdfDocument::LoadFromFileAsync(&file)?.join()?;
     let count = document.PageCount()?;
-    let mut pages = Vec::new();
+    let mut shapes = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let size = document.GetPage(i)?.Size()?;
+        shapes.push(if size.Width > 0. { size.Height / size.Width } else { 1.4 });
+    }
+    DRAWN.lock().unwrap().push((key.to_string(), Drawn::Shapes(shapes)));
+    tell();
     let folder = format!("{}Kept", std::env::temp_dir().to_string_lossy());
     _ = std::fs::create_dir_all(&folder);
-    for i in 0..count.min(PAGES) {
+    while let Ok(i) = wanted.recv() {
         let page = document.GetPage(i)?;
         let options = PdfPageRenderOptions::new()?;
         options.SetDestinationWidth(wide)?;
@@ -365,9 +440,10 @@ fn draw_pdf(path: &str, wide: u32) -> windows::core::Result<(Vec<crate::convert:
         _ = std::fs::write(&temp, &bytes);
         let read = crate::convert::read(&temp);
         _ = std::fs::remove_file(&temp);
-        pages.push(read?);
+        DRAWN.lock().unwrap().push((key.to_string(), Drawn::Page(i, read?)));
+        tell();
     }
-    Ok((pages, count))
+    Ok(())
 }
 
 pub fn is_pdf(name: &str) -> bool {
@@ -380,63 +456,97 @@ impl Window {
         let key = format!("{path}|{}|{}", item.modified, item.size);
         let mut pdf = self.pdf.borrow_mut();
         if pdf.key != key {
-            *pdf = Pdf { key: key.clone(), ..Default::default() };
-            let (path, hwnd, wide) = (path.to_string(), self.hwnd.0 as isize, ((r.w() * self.canvas.scale()) as u32).clamp(400, 1600));
+            let (ask, wanted) = std::sync::mpsc::channel();
+            *pdf = Pdf { key: key.clone(), ask: Some(ask), ..Default::default() };
+            let (path, hwnd, wide) = (path.to_string(), self.hwnd.0 as isize, ((r.w() * self.canvas.scale()) as u32).clamp(500, 1800));
             std::thread::spawn(move || {
                 unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }
-                let (pages, count) = draw_pdf(&path, wide).unwrap_or_default();
-                *DRAWN.lock().unwrap() = Some((key, pages, count));
-                unsafe { _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(HWND(hwnd as *mut _)), None, false) }
+                let tell = || unsafe { _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(HWND(hwnd as *mut _)), None, false) };
+                if serve_pdf(&path, wide, &key, wanted, &tell).is_err() {
+                    DRAWN.lock().unwrap().push((key, Drawn::Shapes(Vec::new())));
+                    tell();
+                }
             });
         }
-        let ready = {
+        {
             let mut drawn = DRAWN.lock().unwrap();
-            if drawn.as_ref().is_some_and(|d| d.0 == pdf.key) { drawn.take() } else { None }
-        };
-        if let Some((_, pages, count)) = ready {
-            pdf.failed = pages.is_empty();
-            pdf.of = count;
-            pdf.pages = pages
-                .iter()
-                .filter_map(|p| {
-                    let picture = crate::pictures::Picture { width: p.width as i32, height: p.height as i32, pixels: p.data.clone(), ..Default::default() };
-                    Some((c.bitmap(&picture)?, p.height as f32 / p.width.max(1) as f32))
-                })
-                .collect();
+            let mine = pdf.key.clone();
+            let news: Vec<_> = drawn.extract_if(.., |d| d.0 == mine).collect();
+            for (_, news) in news {
+                match news {
+                    Drawn::Shapes(shapes) => {
+                        pdf.failed |= shapes.is_empty() && pdf.shapes.is_empty();
+                        if !shapes.is_empty() {
+                            pdf.shapes = shapes;
+                        }
+                    }
+                    Drawn::Page(i, p) => {
+                        let picture = crate::pictures::Picture { width: p.width as i32, height: p.height as i32, pixels: p.data, ..Default::default() };
+                        if let Some(bitmap) = c.bitmap(&picture) {
+                            pdf.pages.insert(i, bitmap);
+                        }
+                    }
+                }
+            }
+            drawn.truncate(64); // what was drawn for a file that is no longer looked at
         }
-        if pdf.pages.is_empty() {
-            // Until the pages are there, or when Windows cannot read this PDF: the picture of the file.
+        if pdf.shapes.is_empty() {
+            // Until Windows has opened it, or when it cannot read this PDF: the picture of the file.
             drop(pdf);
             self.paint_large(path, item, r, size);
             return;
         }
         c.push(r);
         let wide = r.w() - 8.;
-        pdf.tall = pdf.pages.iter().map(|p| wide * p.1 + 10.).sum::<f32>() + if pdf.of > PAGES { 30. } else { 0. };
-        pdf.scroll = pdf.scroll.clamp(0., (pdf.tall - r.h()).max(0.));
+        let tall: f32 = pdf.shapes.iter().map(|s| wide * s + 10.).sum();
+        pdf.scroll = pdf.scroll.clamp(0., (tall - r.h()).max(0.));
         let mut y = r.t - pdf.scroll;
-        for (page, shape) in &pdf.pages {
-            let tall = wide * shape;
-            if y + tall > r.t && y < r.b {
-                c.image(page, rect(r.l, y, r.l + wide, y + tall), 1.);
-                c.stroke(rect(r.l, y, r.l + wide, y + tall), look.field_line, 0., 1.);
+        let mut near = Vec::new();
+        for (i, shape) in pdf.shapes.clone().iter().enumerate() {
+            let (i, page_tall) = (i as u32, wide * shape);
+            if y + page_tall > r.t - r.h() && y < r.b + r.h() {
+                near.push(i);
             }
-            y += tall + 10.;
+            if y + page_tall > r.t && y < r.b {
+                let place = rect(r.l, y, r.l + wide, y + page_tall);
+                match pdf.pages.get(&i) {
+                    Some(page) => c.image(page, place, 1.),
+                    None => c.fill(place, rgb(0xFFFFFF, 1.), 0.),
+                }
+                c.stroke(place, look.field_line, 0., 1.);
+            }
+            y += page_tall + 10.;
         }
-        if pdf.of > PAGES {
-            c.text_in(&crate::words::trf("The first {} of {} pages", &[&PAGES.to_string(), &pdf.of.to_string()]), rect(r.l, y, r.r, y + 22.), Font::Small, look.dim, Align::Center, false);
+        // The pages in view and one screen around them are drawn. Those far away give their room back.
+        for i in &near {
+            if !pdf.pages.contains_key(i) && pdf.asked.insert(*i) {
+                if let Some(ask) = &pdf.ask {
+                    _ = ask.send(*i);
+                }
+            }
+        }
+        if pdf.pages.len() > 24 {
+            pdf.pages.retain(|i, _| near.contains(i));
+            let kept: Vec<u32> = pdf.pages.keys().copied().collect();
+            pdf.asked.retain(|i| kept.contains(i) || near.contains(i));
         }
         c.pop();
-        if pdf.tall > r.h() {
-            let part = r.h() / pdf.tall;
-            let top = r.t + pdf.scroll / pdf.tall * r.h();
-            c.fill(rect(r.r - 4., top, r.r - 1., top + r.h() * part), look.faint, 2.);
+        if tall > r.h() {
+            let top = r.t + pdf.scroll / tall * r.h();
+            c.fill(rect(r.r - 4., top, r.r - 1., top + r.h() * r.h() / tall), look.faint, 2.);
+            let page = pdf.shapes.iter().scan(0f32, |sum, s| { *sum += wide * s + 10.; Some(*sum) }).position(|end| end > pdf.scroll + r.h() / 2.).unwrap_or(0) + 1;
+            let words = format!("{page} / {}", pdf.shapes.len());
+            let w = c.measure(&words, Font::Small) + 16.;
+            let tag = rect(r.l + 8., r.b - 30., r.l + 8. + w, r.b - 8.);
+            c.fill(tag, rgb(0, 0.55), 11.);
+            c.text_in(&words, tag, Font::Small, rgb(0xFFFFFF, 1.), Align::Center, false);
         }
         self.add(Hot::Pages, r, 0, "");
     }
 
     pub fn scroll_pdf(&mut self, by: f32) {
         self.pdf.borrow_mut().scroll += by;
+        self.peek_words.borrow_mut().scroll += by;
         self.redraw();
     }
 }
