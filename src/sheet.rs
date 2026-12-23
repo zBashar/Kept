@@ -80,10 +80,9 @@ impl Pen<'_> {
         if about.is_empty() {
             return 22.;
         }
-        let lines = (c.measure(about, Font::Small) / (right - self.l - 4.)).ceil().max(1.) + if about.len() > 60 { 0.35 } else { 0. };
-        let tall = (lines.ceil() * 17.).max(17.);
-        c.text_in(about, rect(self.l, self.y + 21., right, self.y + 23. + tall), Font::Small, look.dim, Align::Left, true);
-        24. + tall
+        let tall = c.tall(about, Font::Small, right - self.l).max(16.);
+        c.text_in(about, rect(self.l, self.y + 21., right, self.y + 22. + tall), Font::Small, look.dim, Align::Left, true);
+        25. + tall
     }
 
     fn toggle(&mut self, id: usize, title: &str, about: &str, on: bool) {

@@ -707,6 +707,17 @@ impl Canvas {
         unsafe { self.write.CreateTextLayout(&units, &fonts[font as usize], width.max(0.), height.max(0.)).ok() }
     }
 
+    /// How tall a text is when it is wrapped into this width.
+    pub fn tall(&self, text: &str, font: Font, width: f32) -> f32 {
+        let Some(layout) = self.layout(text, font, width, 4000.) else { return 0. };
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe {
+            _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+            _ = layout.GetMetrics(&mut m);
+        }
+        m.height.ceil()
+    }
+
     pub fn draw(&self, layout: &IDWriteTextLayout, at: Dot, color: Color) {
         let t = self.t();
         let b = self.brush(&t, color);
