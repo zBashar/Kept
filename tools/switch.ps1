@@ -98,5 +98,12 @@ Start-Process "$work\One"; $t = Until 8 { @(Titles "CabinetWClass").Count -eq 1 
 Check ($t -ge 0) "without Kept.exe a folder opens in File Explorer ($t ms)"
 Check ($null -eq (& $verb)) "and the switch goes off by itself"
 Rename-Item (Join-Path (Split-Path $Exe) "gone.exe") (Split-Path $Exe -Leaf)
+# A brand new copy, with no settings yet: it takes the place of File Explorer by itself, and its first screen shows the switch.
+Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+Set-Content "$env:LOCALAPPDATA\Kept\settings.txt" "clipboard=0"; $quiet = $env:KEPT_QUIET; Remove-Item Env:KEPT_QUIET -ErrorAction SilentlyContinue
+$p = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 5; $env:KEPT_QUIET = $quiet
+$w = [S]::Of("KeptWindow")[0].Key; [S]::MoveWindow($w, 10, 10, 1000, 690, $true) | Out-Null; [S]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1; Shot "first-start"
+Check ((& $verb) -eq "kept") "a brand new copy takes the place of File Explorer from its first start"
+Start-Process "$work\Six"; In-Kept "Six" "a folder, right after the first start,"
 "$fails failed"
 if ($fails) { exit 1 }

@@ -305,6 +305,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Could not delete", "تعذر الحذف"),
     ("Delete \"{}\" for good? This cannot be undone.", "هل تريد حذف «{}» نهائيًا؟ لا يمكن التراجع عن ذلك."),
     ("Delete these {} for good? This cannot be undone.", "هل تريد حذف هذه العناصر ({}) نهائيًا؟ لا يمكن التراجع عن ذلك."),
+    ("Kept now opens in place of File Explorer, also with Windows + E. The first switch here turns that off.", "يفتح Kept الآن بدلًا من مستكشف الملفات، وكذلك مع Windows + E. المفتاح الأول هنا يوقف ذلك."),
     // The clipboard history
     ("Search what you copied", "ابحث في ما نسخته"),
     ("All", "الكل"),
