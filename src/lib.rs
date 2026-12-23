@@ -23,6 +23,7 @@ pub mod settings;
 pub mod share;
 pub mod shell;
 pub mod sound;
+pub mod start;
 pub mod switch;
 pub mod tools;
 pub mod update;

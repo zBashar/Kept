@@ -54,6 +54,21 @@ fn remove_empty(key: &str) {
     }
 }
 
+/// A number that Windows keeps for the signed-in person.
+pub fn number(key: &str, name: &str) -> Option<u32> {
+    let (mut value, mut size) = (0u32, 4u32);
+    let got = unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_DWORD, None, Some(&mut value as *mut _ as *mut _), Some(&mut size)) };
+    (got == ERROR_SUCCESS).then_some(value)
+}
+
+/// What Windows starts when the person signs in, by a name of ours. None takes it away again.
+pub fn start_with_windows(name: &str, command: Option<&str>) {
+    match command {
+        Some(command) => _ = write(START, name, command),
+        None => remove_value(START, name),
+    }
+}
+
 /// Where Kept is, while the switch is on.
 pub fn program() -> Option<String> {
     read(OWN, "Program").filter(|p| !p.is_empty())

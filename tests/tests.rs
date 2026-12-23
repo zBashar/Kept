@@ -125,6 +125,24 @@ fn phone(root: &str) {
     check!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
 }
 
+fn start_menu() {
+    use kept::start::*;
+    let p = |name: &str, id: &str| Program { name: name.into(), id: id.into(), ..Default::default() };
+    let all: Vec<Program> = [p("Adobe Illustrator", "ai"), p("Notepad", "np"), p("Paint", "pt"), p("Snipping Tool", "st"), p("Visual Studio Code", "vs")].into_iter().map(|mut p| { p.set_name(); p }).collect();
+    let names = |typed: &str, uses: &[(&str, u32)]| fitting(&all, typed, &uses.iter().map(|(i, n)| (i.to_string(), *n)).collect()).iter().map(|&i| all[i].id.clone()).collect::<Vec<_>>().join(" ");
+    check!(names("", &[]) == "ai np pt st vs" && names("", &[("pt", 3), ("vs", 1)]) == "pt vs ai np st");
+    // The start of the name first, then the start of a word, then anywhere.
+    check!(names("s", &[]) == "st vs ai" && names("STU", &[]) == "vs" && names("pa", &[]) == "pt np" && names("zzz", &[]).is_empty() && names(" note ", &[]) == "np");
+    check!(names("p", &[("np", 9)]) == "pt np");
+    let uses = read_uses("3\tpt\r\n1\tMicrosoft.Windows!App\r\nnonsense");
+    check!(uses.len() == 2 && uses["pt"] == 3 && read_uses(&write_uses(&uses)) == uses);
+    // What Windows lists on this very PC.
+    let _com = kept::files::Com::start();
+    let real = programs();
+    println!("programs: {} such as {:?}", real.len(), real.iter().take(12).map(|p| p.name.as_str()).collect::<Vec<_>>());
+    check!(real.len() >= 5 && real.iter().all(|p| !p.name.is_empty() && !p.id.is_empty()) && real.iter().any(|p| p.name.eq_ignore_ascii_case("notepad")));
+}
+
 fn own_keys() {
     use kept::keys::*;
     check!(combination("Ctrl+Shift+N") == Some(CONTROL | SHIFT | 0x4E) && combination(" alt + 1 ") == Some(ALT | 0x31) && combination("F9") == Some(0x78) && combination("Delete") == Some(0x2E));
@@ -735,6 +753,7 @@ fn main() {
     println!("names");
     names();
     own_keys();
+    start_menu();
     phone(&root);
     println!("listing");
     listing(&root);

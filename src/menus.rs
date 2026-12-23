@@ -61,6 +61,7 @@ const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
 const SHARE: u32 = 109;
+const START_MENU: u32 = 108;
 const KEYS: u32 = 29;
 const COPY_PACKED: u32 = 38;
 const TOOL: u32 = 1000; // as many as there are, below 5000
@@ -233,6 +234,7 @@ impl Window {
             gap(),
             Line { text: tr("Look").into(), below: look, ..Default::default() },
             line(KEYS, tr("Your own shortcuts\u{2026}")),
+            check(START_MENU, tr("Kept's own Start menu, on the Windows key"), a.settings.start),
             check(REPLACE, tr("Use Kept in place of File Explorer"), explorer::is_on()),
             check(FIND, tr("Keep a list of this PC for instant search"), a.settings.find),
             gap(),
@@ -309,6 +311,22 @@ impl Window {
                 let path = self.tab().path.clone();
                 explorer::let_one_through();
                 self.later(move |h| _ = shell::open_with(Some(h), None, "explorer.exe", &if path.is_empty() { "shell:MyComputerFolder".into() } else { format!("\"{path}\"") }, ""));
+            }
+            START_MENU => {
+                let (on, done) = {
+                    let mut a = app();
+                    a.settings.start = !a.settings.start;
+                    a.settings.save();
+                    (a.settings.start, crate::start::sync(&a.settings))
+                };
+                self.say(
+                    match (done, on) {
+                        (true, true) => tr("The Windows key now opens Kept's Start menu. The same line in this menu turns it off again."),
+                        (true, false) => tr("The Windows key opens the Start menu of Windows again."),
+                        _ => tr("That did not work, so nothing is different."),
+                    },
+                    done,
+                );
             }
             REPLACE => {
                 let on = !explorer::is_on();

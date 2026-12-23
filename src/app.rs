@@ -181,6 +181,7 @@ pub fn run() {
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
         match word.as_str() {
+            "--start" => return crate::start::run(),
             "--wait" => wait = true,
             "--window" => request.window = true,
             "--after" => after = words.next().and_then(|p| p.parse::<u32>().ok()),
@@ -241,6 +242,8 @@ pub fn run() {
         }
         index::switch(find);
         explorer::start();
+        let settings = app().settings.clone();
+        std::thread::spawn(move || _ = crate::start::sync(&settings)); // the helper for the Windows key, if it is wanted and not there
         update::sweep_old_versions();
         SetTimer(Some(hidden), T_UPDATE, 5000, None);
 

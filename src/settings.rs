@@ -47,6 +47,12 @@ pub struct Settings {
     pub tests: bool,
     /// The list of all names on this PC.
     pub find: bool,
+    /// The Windows key opens Kept's own Start menu.
+    pub start: bool,
+    /// Windows + E opens Kept, also while File Explorer keeps the folders.
+    pub win_e: bool,
+    /// Keys that open Kept from anywhere, such as Ctrl+Alt+K. Empty: none.
+    pub hotkey: String,
     /// "en", "ar", or empty for the language of Windows.
     pub language: String,
     pub sidebar: f32,
@@ -93,6 +99,9 @@ impl Settings {
             preview: false,
             tests: true,
             find: true,
+            start: false,
+            win_e: false,
+            hotkey: String::new(),
             language: String::new(),
             sidebar: 220.,
             pane: 300.,
@@ -119,6 +128,9 @@ impl Settings {
                 "preview" => s.preview = n != 0,
                 "tests" => s.tests = n != 0,
                 "find" => s.find = n != 0,
+                "start" => s.start = n != 0,
+                "wine" => s.win_e = n != 0,
+                "hotkey" => s.hotkey = value.to_string(),
                 "language" => s.language = value.to_string(),
                 "sidebar" => s.sidebar = n.clamp(140, 480) as f32,
                 "pane" => s.pane = n.clamp(200, 640) as f32,
@@ -178,6 +190,9 @@ impl Settings {
         put("preview", on(self.preview));
         put("tests", on(self.tests));
         put("find", on(self.find));
+        put("start", on(self.start));
+        put("wine", on(self.win_e));
+        put("hotkey", &self.hotkey);
         put("language", &self.language);
         put("sidebar", &(self.sidebar as i32).to_string());
         put("pane", &(self.pane as i32).to_string());

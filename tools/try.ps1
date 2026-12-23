@@ -131,5 +131,43 @@ Look "arabic" "style=0", "dark=0", "language=ar", "preview=1", "tag=5 C:\Work\Cl
 Look "arabic-mac" "style=1", "dark=1", "language=ar", "view=128`t0`t0"
 Look "sizes" "style=0", "dark=0", "sizes=1"
 Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
+
+# The helper for the Windows key: Kept's own Start menu, Windows + E, and keys of one's own.
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class St {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+}
+"@
+function Tap($keys) { foreach ($k in $keys) { [W]::keybd_event($k, 0, 0, 0); Start-Sleep -Milliseconds 60 }; [array]::Reverse($keys); foreach ($k in $keys) { [W]::keybd_event($k, 0, 2, 0); Start-Sleep -Milliseconds 60 } }
+function Menu { [St]::FindWindow("KeptStart", $null) }
+function Kepts { @(Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "* - Kept" }).Count }
+Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+$f = "$env:LOCALAPPDATA\Kept\settings.txt"
+$keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|font|text|room|color|tag|preview|view|folder|language|sizes|start|wine|hotkey)=' }
+[IO.File]::WriteAllLines($f, @($keep) + @("start=1", "wine=1", "hotkey=Ctrl+Alt+K"))
+Start-Process $Exe "--start"; Start-Sleep 4
+Check ((Menu) -ne [IntPtr]::Zero -and -not [St]::IsWindowVisible((Menu))) "the helper for the Windows key waits unseen"
+Tap @(0x5B); Start-Sleep 3; Shot "start"
+Check ([St]::IsWindowVisible((Menu))) "the Windows key alone opens Kept's Start menu"
+Check ([St]::GetForegroundWindow() -eq (Menu)) "the Start menu has the keyboard"
+Keys "notepad" 2000; Shot "start-typed"; Keys "{ENTER}" 4000
+Check (@(Get-Process notepad -ErrorAction SilentlyContinue).Count -ge 1) "typing a name and Enter starts the program"
+Check (-not [St]::IsWindowVisible((Menu))) "the Start menu closes after that"
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+Tap @(0x5B); Start-Sleep 2; $open = [St]::IsWindowVisible((Menu)); Tap @(0x5B); Start-Sleep 2
+Check ($open -and -not [St]::IsWindowVisible((Menu))) "the Windows key again closes it"
+Tap @(0x5B, 0x45); Start-Sleep 5; Shot "win-e"
+Check ((Kepts) -eq 1 -and -not [St]::IsWindowVisible((Menu))) "Windows + E opens Kept and not the Start menu ($(Kepts))"
+Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "* - Kept" } | Stop-Process -Force; Start-Sleep 2
+Tap @(0x11, 0x12, 0x4B); Start-Sleep 5
+Check ((Kepts) -eq 1) "keys of one's own open Kept from anywhere ($(Kepts))"
+Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "* - Kept" } | Stop-Process -Force; Start-Sleep 1
+[IO.File]::WriteAllLines($f, @($keep)); [St]::PostMessage((Menu), 0x8004, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3
+Check ((Menu) -eq [IntPtr]::Zero) "with nothing left to do the helper ends, and the Windows key is Windows' own again"
+Tap @(0x5B); Start-Sleep 3; Shot "start-off"; Tap @(0x5B); Start-Sleep 1
 "$fails failed"
 if ($fails) { exit 1 }
