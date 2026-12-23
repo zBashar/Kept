@@ -69,6 +69,12 @@ Check (Test-Path "$work\Cover.png") "F2 renames and keeps the extension"
 Keys "^z" 1500; Check (Test-Path "$work\Poster 1.png") "Ctrl+Z takes the rename back"
 Keys "{DELETE}" 2500; Check (-not (Test-Path "$work\Poster 1.png")) "Delete"
 Shot "deleted"
+# The Recycle Bin opens in Kept: the deleted file is listed there and comes back from there.
+Click 97 503 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Recycle Bin - Kept") "the Recycle Bin opens in Kept: $($p.MainWindowTitle)"
+Keys "poster 1" 800; Shot "bin"; Click 80 122 2500; Check (Test-Path "$work\Poster 1.png") "Restore brings a file back from the Recycle Bin"
+Check (@(Get-Process explorer | Where-Object { $_.MainWindowTitle -like "Recycle*" }).Count -eq 0) "and no window of File Explorer opened for it"
+Keys "%{LEFT}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the Recycle Bin: $($p.MainWindowTitle)"
+Keys "poster 1" 800; Keys "{DELETE}" 2500
 Keys "^z" 2000; Check (Test-Path "$work\Poster 1.png") "Ctrl+Z brings it back"
 Keys "poster 1"; Keys "+{DOWN}+{DOWN}+{DOWN}"; Keys "{F2}"; Keys "Shot ##"; Shot "rename-many"; Keys "{ENTER}" 2500
 Check ((Test-Path "$work\Shot 01.png") -and (Test-Path "$work\Shot 04.png") -and -not (Test-Path "$work\Poster 2.png")) "a pattern renames many files at once"

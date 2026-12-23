@@ -60,6 +60,10 @@ const SOUND: u32 = 137;
 const FIND_DOUBLES: u32 = 138;
 const CLEAN_UP: u32 = 139;
 const COMPARE: u32 = 140;
+const BIN_RESTORE: u32 = 141;
+const BIN_DESTROY: u32 = 142;
+const BIN_ALL: u32 = 143;
+const BIN_EMPTY: u32 = 144;
 const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
@@ -332,6 +336,10 @@ impl Window {
                 self.later(move |h| _ = shell::open_with(Some(h), None, "notepad.exe", &format!("\"{file}\""), ""));
             }
             OPEN_PACKED => self.open_selected(),
+            BIN_RESTORE => self.bin_restore(false),
+            BIN_ALL => self.bin_restore(true),
+            BIN_DESTROY => self.bin_destroy(),
+            BIN_EMPTY => self.bin_empty(),
             COPY_PACKED => self.copy_files(false),
             UNDO => self.undo(),
             SELECT_ALL => self.select_all(),
@@ -446,6 +454,21 @@ impl Window {
         let t = self.tab();
         let paths = if on_items { t.selected() } else { Vec::new() };
         if paths.is_empty() && (t.path.is_empty() || !t.query.is_empty()) {
+            return;
+        }
+        if t.bin() {
+            let some = !paths.is_empty();
+            let lines = vec![
+                line(BIN_RESTORE, tr("Restore")).when(some),
+                line(BIN_DESTROY, &format!("{}\tDelete", tr("Delete for good…"))).when(some),
+                gap(),
+                line(BIN_ALL, tr("Restore all")).when(!t.items.is_empty()),
+                line(BIN_EMPTY, tr("Empty the Recycle Bin…")).when(!t.items.is_empty()),
+                gap(),
+                line(SELECT_ALL, &format!("{}\tCtrl+A", tr("Select all"))),
+            ];
+            let h = self.hwnd;
+            self.later(move |_| choose(h, lines, at));
             return;
         }
         if t.packed {
@@ -619,6 +642,7 @@ impl Window {
             match shell::context_menu(h, at, "", &paths, &extras) {
                 Choice::Ours(id) => _ = with(h, |w| w.files_command(id, &paths)),
                 Choice::Verb(verb) => match verb.as_str() {
+                    "open" if crate::bin::is(&place.path) => _ = with(h, |w| w.go(&place.path)),
                     "open" if bin => shell::open_file(h, &place.path),
                     "open" => _ = with(h, |w| w.go(&place.path)),
                     "properties" => shell::properties(h, &paths),

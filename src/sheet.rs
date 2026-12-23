@@ -215,7 +215,16 @@ impl Window {
             first
         };
         if first && std::env::var_os("KEPT_QUIET").is_none() {
+            // A new copy takes the place of File Explorer at once, Windows + E included, and says so with the
+            // switch in sight. A copy that was here before keeps what its owner chose.
             self.toggle_sheet();
+            if explorer::turn_on() {
+                crate::dialogs::sync(crate::dialogs::wanted());
+                if let Some(sheet) = &mut self.sheet {
+                    sheet.page = 2;
+                }
+                self.say(tr("Kept now opens in place of File Explorer, also with Windows + E. The first switch here turns that off."), true);
+            }
         }
     }
 

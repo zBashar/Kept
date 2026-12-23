@@ -127,7 +127,7 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
 }
 
 fn split(path: &str) -> (String, Option<String>) {
-    if path.is_empty() || is_folder(path) { (path.into(), None) } else { (parent(path).into(), Some(path.into())) }
+    if path.is_empty() || is_folder(path) || crate::bin::is(path) { (path.into(), None) } else { (parent(path).into(), Some(path.into())) }
 }
 
 pub(crate) fn open(request: Request) {

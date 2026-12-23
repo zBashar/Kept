@@ -786,6 +786,11 @@ impl Window {
             }
             Hot::Scope => self.set_scope(z.index == 1),
             Hot::New => self.new_folder(),
+            Hot::BinEmpty => self.bin_empty(),
+            Hot::BinRestore => {
+                let all = !self.tab().items.iter().any(|i| i.selected);
+                self.bin_restore(all);
+            }
             Hot::Cut => self.copy_files(true),
             Hot::Copy => self.copy_files(false),
             Hot::Paste => self.paste_files(),
@@ -829,7 +834,7 @@ impl Window {
                     self.search.set(&path, false);
                     return self.search_changed();
                 }
-                if path.starts_with(':') { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }
+                if path.starts_with(':') && !crate::bin::is(&path) { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }
             }
             Hot::Column => {
                 let (v, by) = (self.tab().view, Sort::from(z.index as i32));

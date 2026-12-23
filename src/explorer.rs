@@ -117,6 +117,9 @@ fn ours(place: &str) -> Option<String> {
     if home.iter().any(|h| place.eq_ignore_ascii_case(h)) {
         return Some(String::new());
     }
+    if crate::bin::is(place) {
+        return Some(crate::bin::BIN.to_string());
+    }
     (!place.starts_with("::") && is_folder(place)).then(|| place.to_string())
 }
 

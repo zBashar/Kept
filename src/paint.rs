@@ -791,7 +791,17 @@ impl Window {
             c.line(dot(*x + 4., y + 6.), dot(*x + 4., y + 26.), look.line, 1.);
             *x += 12.;
         };
-        if !t.drives() {
+        if t.bin() {
+            // The Recycle Bin has its own two: back to where it was, and away for good.
+            let full = !t.items.is_empty();
+            if full {
+                self.label_button(Hot::BinRestore, glyph::BACK, if some { tr("Restore") } else { tr("Restore all") }, &mut x, y, tr("Put back where it was"), false);
+                self.label_button(Hot::BinEmpty, glyph::DELETE, tr("Empty the Recycle Bin…"), &mut x, y, tr("Delete everything in it for good"), false);
+                split(&mut x);
+            }
+            self.label_button(Hot::Sort, glyph::SORT, tr("Sort"), &mut x, y, "", true);
+            self.label_button(Hot::View, glyph::GRID, tr("View"), &mut x, y, "", true);
+        } else if !t.drives() {
             if here && t.query.is_empty() {
                 self.label_button(Hot::New, glyph::ADD, tr("New folder"), &mut x, y, tr("New folder (Ctrl+Shift+N)"), false);
                 split(&mut x);
@@ -1134,7 +1144,7 @@ impl Window {
         let shown = shown(item, extensions);
         let mut line = rect(name.l, name.t, name.r - 8., name.b);
         line.r -= self.tag_dots(&path, line.r, middle);
-        if !t.query.is_empty() && !item.place.is_empty() {
+        if (!t.query.is_empty() || t.bin()) && !item.place.is_empty() {
             let w = (c.measure(shown, Font::Body) + 14.).min(line.w() * 0.7);
             c.text(&item.place, rect(line.l + w, line.t, line.r, line.b), Font::Small, look.faint);
             line.r = line.l + w - 6.;
