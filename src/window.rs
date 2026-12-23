@@ -303,6 +303,7 @@ pub struct Window {
     pub sheet: Option<crate::sheet::Sheet>,
     /// The text file that is previewed: what it is, and its first part.
     pub peek_words: RefCell<crate::peek::Words>,
+    pub waves: RefCell<(String, std::sync::Arc<std::sync::Mutex<Vec<f32>>>)>,
     pub player: RefCell<Option<crate::peek::Player>>,
     pub seek_line: Cell<(f32, f32)>,
     pub pdf: RefCell<crate::peek::Pdf>,
@@ -555,6 +556,7 @@ impl Window {
                 sharing: None,
                 sheet: None,
                 peek_words: Default::default(),
+                waves: Default::default(),
                 player: Default::default(),
                 seek_line: Default::default(),
                 pdf: Default::default(),

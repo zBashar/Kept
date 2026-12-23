@@ -185,6 +185,7 @@ impl Window {
                 let next = (focus as isize + step).clamp(0, count as isize - 1) as usize;
                 self.select_only(next);
                 self.reveal(next);
+                self.autoplay();
                 return true;
             }
             match key {
@@ -456,6 +457,7 @@ impl Window {
                     self.select_only(focus);
                 }
                 self.looking = !self.looking;
+                self.autoplay();
                 self.redraw();
             }
             return;

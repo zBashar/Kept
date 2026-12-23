@@ -130,3 +130,66 @@ unsafe fn work(from: &str, to: &str, going: &dyn Fn() -> bool) -> Result<()> {
         writer.Finalize()
     }
 }
+
+/// How loud a file is over its length: twenty values for each second, each from 0 to 1, handed to `each` as they
+/// are found. `going` is asked now and then whether to go on.
+pub fn loudness(from: &str, each: impl Fn(f32), going: impl Fn() -> bool) -> Result<()> {
+    unsafe {
+        let doors = doors()?;
+        (doors.startup)(MF_VERSION, MFSTARTUP_LITE).ok()?;
+        let done = listen(from, &each, &going);
+        _ = (doors.shutdown)();
+        done
+    }
+}
+
+unsafe fn listen(from: &str, each: &dyn Fn(f32), going: &dyn Fn() -> bool) -> Result<()> {
+    unsafe {
+        let doors = doors()?;
+        let mut out = std::ptr::null_mut();
+        (doors.reader)(PCWSTR(h(from).as_ptr()), std::ptr::null_mut(), &mut out).ok()?;
+        let reader = IMFSourceReader::from_raw(out);
+        let audio = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+        reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
+        reader.SetStreamSelection(audio, true)?;
+        let native = reader.GetNativeMediaType(audio, 0)?;
+        let rate = native.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).unwrap_or(48000).clamp(8000, 192000);
+        let channels = native.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS).unwrap_or(2).clamp(1, 2);
+        let plain = MFCreateMediaType()?;
+        plain.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        plain.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+        plain.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        plain.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)?;
+        plain.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels)?;
+        plain.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 2)?;
+        plain.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * channels * 2)?;
+        reader.SetCurrentMediaType(audio, None, &plain)?;
+        let part = (rate * channels / 20) as usize; // values in a twentieth of a second
+        let (mut seen, mut peak) = (0usize, 0i32);
+        loop {
+            let (mut flags, mut sample) = (0u32, None);
+            reader.ReadSample(audio, 0, None, Some(&mut flags), None, Some(&mut sample))?;
+            if let Some(sample) = &sample {
+                let buffer = sample.ConvertToContiguousBuffer()?;
+                let (mut data, mut length) = (std::ptr::null_mut(), 0u32);
+                buffer.Lock(&mut data, None, Some(&mut length))?;
+                let values = std::slice::from_raw_parts(data as *const i16, length as usize / 2);
+                for v in values {
+                    peak = peak.max((*v as i32).abs());
+                    seen += 1;
+                    if seen == part {
+                        each(peak as f32 / 32768.);
+                        (seen, peak) = (0, 0);
+                    }
+                }
+                buffer.Unlock()?;
+            }
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                return Ok(());
+            }
+            if !going() {
+                return Err(ERROR_CANCELLED.into());
+            }
+        }
+    }
+}

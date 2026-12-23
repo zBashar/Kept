@@ -274,6 +274,9 @@ const ARABIC: &[(&str, &str)] = &[
     ("Unpacked into {}", "فُك الضغط إلى {}"),
     ("Unpacked {} files", "فُك ضغط {} ملفات"),
     ("Moved to the Recycle Bin: {}. Ctrl+Z brings it back.", "نُقل إلى سلة المحذوفات: {}. اضغط Ctrl+Z للاستعادة."),
+    ("Paper", "ورقي"),
+    ("Block", "مربّع"),
+    ("Pocket", "جيب"),
     // The clipboard history
     ("Search what you copied", "ابحث في ما نسخته"),
     ("All", "الكل"),

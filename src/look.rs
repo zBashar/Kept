@@ -132,6 +132,8 @@ pub struct Look {
     pub glass: bool,
     /// The glass shows what is behind the window, not only the wallpaper.
     pub near: bool,
+    /// Glass like a drop of water: panels one sees through, with a bright rim and a shine on top.
+    pub liquid: bool,
     /// What the window is cleared with before anything is drawn. See-through on glass.
     pub clear: Color,
     /// How strong the shine on the bars is. 0: none.
@@ -230,15 +232,18 @@ impl Look {
             contrast,
             glass,
             near,
+            liquid: near && !kashkool,
             // The colours of Windows leave the material as it is. Colours of one's own tint it.
-            clear: if !glass { base } else if theme.palette == 0 { rgb(0, 0.) } else { alpha(base, if near { 0.45 } else { 0.6 }) },
+            clear: if !glass { base } else if theme.palette == 0 { rgb(0, 0.) } else { alpha(base, if near { 0.1 } else { 0.3 }) },
             gloss: if !aero { 0. } else if dark { 0.07 } else { 0.5 },
             mac,
             base,
             bar: if dark { rgb(0xFFFFFF, 0.055) } else { rgb(0xFFFFFF, if mac { 0.45 } else { 0.7 }) },
             side: if dark { rgb(0xFFFFFF, 0.04) } else { rgb(0xFFFFFF, 0.5) },
             panel: match (glass, dark) {
-                (true, _) if theme.palette != 0 => alpha(panel, 0.62),
+                (true, _) if theme.palette != 0 => alpha(panel, if near { 0.22 } else { 0.42 }),
+                (true, true) if near => rgb(0xFFFFFF, 0.06),
+                (true, false) if near => rgb(0xFFFFFF, 0.28),
                 (true, true) => rgb(0x3A3A3A, 0.3),
                 (true, false) => rgb(0xFFFFFF, 0.5),
                 _ => panel,
@@ -275,6 +280,15 @@ impl Look {
             look.selected = alpha(accent, if dark { 0.3 } else { 0.4 });
             look.selected_hover = alpha(accent, if dark { 0.4 } else { 0.5 });
         }
+        if look.liquid {
+            look.bar = rgb(0xFFFFFF, if dark { 0.04 } else { 0.22 });
+            look.side = rgb(0xFFFFFF, if dark { 0.05 } else { 0.24 });
+            look.field = rgb(0xFFFFFF, if dark { 0.07 } else { 0.4 });
+            look.panel_line = rgb(0xFFFFFF, if dark { 0.2 } else { 0.75 });
+            look.radius = look.radius.max(9.);
+            look.panel_radius = look.panel_radius.max(18.);
+            look.gloss = look.gloss.max(if dark { 0.05 } else { 0.3 });
+        }
         if aero {
             look.panel_line = alpha(accent, 0.35);
             look.selected = alpha(accent, if dark { 0.3 } else { 0.22 });
@@ -304,6 +318,7 @@ impl Look {
         if self.glass {
             self.glass = false;
             self.near = false;
+            self.liquid = false;
             self.clear = self.base;
             self.panel = rgb(PALETTES[0].1[if self.dark { 3 } else { 1 }], 1.);
         }
@@ -685,6 +700,20 @@ impl Canvas {
                 t.DrawRectangle(&rect, &b, width, None);
             }
         }
+    }
+
+    /// The light on a pane of liquid glass: a shine that fades down from the top, a bright rim inside and a soft
+    /// dark one outside.
+    pub fn sheen(&self, r: Rect, radius: f32, dark: bool) {
+        let high = (r.h() * 0.3).min(70.);
+        let part = if dark { 0.014 } else { 0.05 };
+        for k in 0..5 {
+            self.push(rect(r.l, r.t, r.r, r.t + high * (5 - k) as f32 / 5.));
+            self.fill(r, rgb(0xFFFFFF, part), radius);
+            self.pop();
+        }
+        self.stroke(r, rgb(0, if dark { 0.35 } else { 0.1 }), radius, 1.);
+        self.stroke(r.inset(1., 1.), rgb(0xFFFFFF, if dark { 0.16 } else { 0.7 }), (radius - 1.).max(0.), 1.);
     }
 
     pub fn line(&self, from: Dot, to: Dot, color: Color, width: f32) {
