@@ -57,6 +57,7 @@ const TAG: u32 = 140; // the seven, then none
 const UNPACK: u32 = 136;
 const SOUND: u32 = 137;
 const FIND_DOUBLES: u32 = 138;
+const BESIDE: u32 = 139;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
 const SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.2, "Larger"), (1.35, "Largest")];
@@ -222,6 +223,7 @@ impl Window {
             line(COPY_PATH, &format!("{}\tCtrl+Shift+C", if some { tr("Copy as path") } else { tr("Copy this folder's path") })).when(folder || some),
             line(TERMINAL, tr("Open in Terminal")).when(folder),
             line(WINDOWS_OWN, tr("Open in File Explorer")),
+            line(BESIDE, &format!("{}\tCtrl+Shift+E", tr("Two windows side by side"))),
             gap(),
             Line { text: tr("Look").into(), below: look, ..Default::default() },
             check(REPLACE, tr("Use Kept in place of File Explorer"), explorer::is_on()),
@@ -264,6 +266,7 @@ impl Window {
                     })
                 });
             }
+            BESIDE => self.beside(),
             UNDO => self.undo(),
             SELECT_ALL => self.select_all(),
             COPY_PATH => self.copy_path(),

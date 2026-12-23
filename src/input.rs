@@ -164,6 +164,10 @@ impl Window {
                     self.add_tab("", true);
                     true
                 }
+                VK_E if shift => {
+                    self.beside();
+                    true
+                }
                 VK_W => {
                     self.close_tab(self.current);
                     true

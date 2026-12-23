@@ -84,6 +84,9 @@ Shot "windows"
 Keys "^w" 800
 RightClick 500 600; Shot "menu"; Keys "{ESC}" 500; Keys "{ESC}" 500
 Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0
+Keys "^+e" 3500; $all = New-Object Drawing.Bitmap 1024, 768; $gg = [Drawing.Graphics]::FromImage($all); $gg.CopyFromScreen(0, 0, 0, 0, $all.Size)
+$mm = New-Object IO.MemoryStream; $all.Save($mm, [Drawing.Imaging.ImageFormat]::Png); "SHOT beside " + [Convert]::ToBase64String($mm.ToArray())
+Keys "%{F4}" 1500; [W]::MoveWindow($h, 10, 10, 1000, 690, $true) | Out-Null; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
 $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 Check $p.HasExited "it closes"
 $p = Start-Process $Exe -PassThru; Start-Sleep 4; $p.Refresh(); [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null

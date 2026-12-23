@@ -1661,6 +1661,29 @@ impl Window {
         paint::Grid::of(self, t)
     }
 
+    /// This window takes one half of its screen and a new one, on the same folder, the other half: two panes to work between.
+    pub fn beside(&mut self) {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+        let path = self.tab().path.clone();
+        let first = self.hwnd;
+        self.later(move |_| unsafe {
+            let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if !GetMonitorInfoW(MonitorFromWindow(first, MONITOR_DEFAULTTONEAREST), &mut screen).as_bool() {
+                return;
+            }
+            let Some(second) = Window::create(vec![(path, None)]) else { return };
+            let area = screen.rcWork;
+            let half = (area.right - area.left) / 2;
+            // The one in use stays on the side reading starts from.
+            let (mine, other) = if arabic() { (area.left + half, area.left) } else { (area.left, area.left + half) };
+            for (window, left) in [(first, mine), (second.hwnd(), other)] {
+                _ = ShowWindow(window, SW_RESTORE);
+                _ = SetWindowPos(window, None, left, area.top, half, area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            _ = SetForegroundWindow(second.hwnd());
+        });
+    }
+
     pub fn replacing(&self) -> bool {
         explorer::is_on()
     }

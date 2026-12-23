@@ -118,6 +118,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Undo", "تراجع"),
     ("Open in File Explorer", "فتح في مستكشف الملفات"),
     ("Open in Terminal", "فتح في الطرفية"),
+    ("Two windows side by side", "نافذتان متجاورتان"),
     ("Hidden files", "الملفات المخفية"),
     ("Folder sizes", "أحجام المجلدات"),
     ("File name extensions", "امتدادات أسماء الملفات"),
