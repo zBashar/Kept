@@ -128,6 +128,9 @@ Start-Sleep 2; Keys "{ESC}"; Keys "zz p" 3500; Shot "peek-pdf"; [W]::SetCursorPo
 Keys "{ESC}"; Keys "notes" 1500; Shot "peek-text"; Keys " " 1500; Shot "look-text"; Keys " " 800
 [IO.File]::WriteAllLines("$work\zy lines.txt", [string[]](1..6000 | ForEach-Object { "line $_ of six thousand, with a few words after it" })); Start-Sleep 2
 Keys "{ESC}"; Keys "zy l" 2000; [W]::SetCursorPos(845, 300) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -360, 0); Start-Sleep 1; Shot "peek-lines"; foreach ($i in 1..12) { [W]::mouse_event(0x0800, 0, 0, -30000, 0); Start-Sleep -Milliseconds 80 }; Start-Sleep 1; Shot "peek-lines-end"
+python tools\avi.py "$work\zx film.avi"; Start-Sleep 2; Remove-Item "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue
+Keys "{ESC}"; Keys "zx f" 2000; Shot "peek-video"; Click 845 300 2500; Shot "peek-video-playing"; Start-Sleep 1; Shot "peek-video-later"; $said = (Get-Content "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue) -join " | "; "the video said: $said"
+Check ($said -match "at [1-9]\.\d of 4\.0") "a video plays in the preview"
 Keys "{ESC}"; Keys "zz t" 1500; Shot "peek-sound"; Click 845 300 2500; Shot "peek-playing"; Start-Sleep 5; Shot "peek-played"; "the player said: " + ((Get-Content "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue) -join " | "); "sound devices on this machine: " + @(Get-CimInstance Win32_SoundDevice).Count
 $p.Refresh(); Check (-not $p.HasExited) "a sound plays in the preview without harm"
 Keys "{ESC}"; Keys "poster 3" 800
@@ -215,6 +218,14 @@ Check ($titles -like "*chosen in kept*") "the file chosen in Kept opens in Notep
 # With Esc the window of Windows is back, as if Kept had never come.
 [W]::SetForegroundWindow((Get-Process notepad | Select-Object -First 1).MainWindowHandle) | Out-Null; Start-Sleep 1; Keys "^o" 4000; Keys "{ESC}" 2000; Shot "pick-back"
 $k.Refresh(); Check ([St]::GetForegroundWindow() -ne $k.MainWindowHandle) "Esc gives the window of Windows back"
-Keys "{ESC}" 1000; Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+Keys "{ESC}" 1000
+# The Save window: Kept comes, "Use this folder" takes the window there, and the name that was typed stays.
+New-Item -ItemType Directory "$work\Fresh\saved here" -Force | Out-Null
+[W]::SetForegroundWindow((Get-Process notepad | Select-Object -First 1).MainWindowHandle) | Out-Null; Start-Sleep 1; Keys "^+s" 4000
+$k.Refresh(); Check ([St]::GetForegroundWindow() -eq $k.MainWindowHandle) "when Notepad wants to save, Kept comes forward"
+Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-pick"; Click 708 638 3000; Shot "save-there"
+Keys "{ENTER}" 3000; Shot "save-done"
+Check (Test-Path "$work\Fresh\saved here\chosen in kept.txt") "the file is saved in the folder chosen in Kept, under its own name: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
+Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 "$fails failed"
 if ($fails) { exit 1 }

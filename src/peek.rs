@@ -309,6 +309,10 @@ impl Window {
             p.place([a.x.min(b.x), a.y, (a.x - b.x).abs(), b.y - a.y]);
         }
         let (at, length, playing) = ours.map_or((0., 0., false), |p| (p.at(), p.length(), p.playing()));
+        static TOLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+        if ours.is_some() && TOLD.swap(at as u64, std::sync::atomic::Ordering::Relaxed) != at as u64 {
+            note(&format!("at {at:.1} of {length:.1}, playing {playing}"));
+        }
         // The bar: play or stop, how far it is, and how long it is.
         c.fill(bar, look.field, look.radius);
         let button = rect(bar.l + 2., bar.t + 2., bar.l + 34., bar.b - 2.);

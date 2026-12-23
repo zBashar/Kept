@@ -142,6 +142,32 @@ pub fn give(dialog: HWND, path: &str) -> bool {
     }
 }
 
+/// Takes the window to a folder. A name that was already typed there, as in a Save window, is put back afterwards,
+/// so the one who saves only has to press Save.
+pub fn give_folder(dialog: HWND, folder: &str) -> bool {
+    unsafe {
+        let Some(field) = name_field(dialog) else { return false };
+        let mut name = [0u16; 520];
+        let mut length = 0;
+        _ = SendMessageTimeoutW(field, WM_GETTEXT, WPARAM(name.len()), LPARAM(name.as_mut_ptr() as isize), SMTO_ABORTIFHUNG, 2000, Some(&mut length));
+        if !give(dialog, folder) {
+            return false;
+        }
+        if length > 0 && !name[..length.min(name.len())].contains(&(b'\\' as u16)) {
+            let (dialog, field) = (dialog.0 as isize, field.0 as isize);
+            std::thread::spawn(move || {
+                // Once the window has gone to the folder, it answers again, and the name goes back in.
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                let (dialog, field) = (HWND(dialog as *mut _), HWND(field as *mut _));
+                if IsWindowVisible(dialog).as_bool() {
+                    _ = SendMessageTimeoutW(field, WM_SETTEXT, WPARAM(0), LPARAM(name.as_ptr() as isize), SMTO_ABORTIFHUNG, 3000, None);
+                }
+            });
+        }
+        true
+    }
+}
+
 impl Window {
     /// The strip that says a program is waiting for a file.
     pub(crate) fn paint_pick(&self) {
@@ -175,7 +201,7 @@ impl Window {
         let Some(pick) = self.pick.take() else { return };
         let dialog = HWND(pick.dialog as *mut _);
         match path {
-            Some(path) if give(dialog, path) => {}
+            Some(path) if (if std::path::Path::new(path).is_dir() { give_folder(dialog, path) } else { give(dialog, path) }) => {}
             Some(_) => {
                 unsafe { _ = SetForegroundWindow(dialog) }
                 self.say(tr("That window did not take the file from Kept. Choose it there instead."), false);
