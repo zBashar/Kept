@@ -251,9 +251,9 @@ Click 560 638 800; Keys "^a" 300; Keys "named in kept" 500; Shot "save-name"; Ke
 Check (@(Get-ChildItem "$work\Fresh\saved here\named in kept*").Count -eq 1) "a name typed in Kept is the name the file gets: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
 # Over a file that is there already: Windows asks whether to replace it, and that question must be in sight.
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000; Click 735 638 4000; Shot "save-replace"
-$front = [St]::GetForegroundWindow(); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
-$asked = New-Object Text.StringBuilder 200; [St]::GetWindowText($front, $asked, 200) | Out-Null
-Check ("$asked" -like "Confirm*" -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen: $asked at $($place.Left), $($place.Top)"
+# The question is a window of its own, in front of the Save window it belongs to.
+$front = [St]::FindWindow("#32770", "Confirm Save As"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
+Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen, at $($place.Left), $($place.Top)"
 Keys "{ESC}" 1500; Keys "{ESC}" 1500
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 "$fails failed"
