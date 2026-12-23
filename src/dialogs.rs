@@ -313,7 +313,7 @@ impl Window {
             self.add(Hot::Pick, field, 2, "");
             self.save_name.draw(c, look, rect(field.l + 10., field.t + 1., field.r - 8., field.b - 1.), editing && self.active, tr("Name"));
             let words = if pick.program.is_empty() { tr("Save as:").to_string() } else { trf("{} saves as:", &[&pick.program]) };
-            c.text_in(&words, rect(r.l + 14., r.t, field.l - 10., r.b), Font::Body, look.text, Align::Right, true);
+            c.text_in(&words, rect(r.l + 14., r.t, field.l - 10., r.b), Font::Body, look.text, Align::Right, false);
             return;
         }
         let words = if pick.program.is_empty() { tr("A program is asking for a file. Double-click it here, or press Enter on it.").to_string() } else { trf("{} is asking for a file. Double-click it here, or press Enter on it.", &[&pick.program]) };

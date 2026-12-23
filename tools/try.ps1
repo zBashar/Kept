@@ -189,6 +189,9 @@ public static class St {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
 }
 "@
 function Tap($keys) { foreach ($k in $keys) { [W]::keybd_event($k, 0, 0, 0); Start-Sleep -Milliseconds 60 }; [array]::Reverse($keys); foreach ($k in $keys) { [W]::keybd_event($k, 0, 2, 0); Start-Sleep -Milliseconds 60 } }
@@ -246,6 +249,12 @@ Check (-not (Get-Process notepad | Where-Object { $_.MainWindowTitle -like "Save
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000
 Click 560 638 800; Keys "^a" 300; Keys "named in kept" 500; Shot "save-name"; Keys "{ENTER}" 4000; Shot "save-named"
 Check (@(Get-ChildItem "$work\Fresh\saved here\named in kept*").Count -eq 1) "a name typed in Kept is the name the file gets: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
+# Over a file that is there already: Windows asks whether to replace it, and that question must be in sight.
+Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000; Click 735 638 4000; Shot "save-replace"
+$front = [St]::GetForegroundWindow(); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
+$asked = New-Object Text.StringBuilder 200; [St]::GetWindowText($front, $asked, 200) | Out-Null
+Check ("$asked" -like "Confirm*" -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen: $asked at $($place.Left), $($place.Top)"
+Keys "{ESC}" 1500; Keys "{ESC}" 1500
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 "$fails failed"
 if ($fails) { exit 1 }
