@@ -204,24 +204,25 @@ Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTit
 Check ((Menu) -eq [IntPtr]::Zero) "with nothing left to do the helper ends, and the Windows key is Windows' own again"
 Tap @(0x5B); Start-Sleep 3; Shot "start-off"; Tap @(0x5B); Start-Sleep 1
 
+function Front($h) { $shell = New-Object -ComObject WScript.Shell; $id = (Get-Process | Where-Object { $_.MainWindowHandle -eq $h } | Select-Object -First 1).Id; if ($id) { $shell.AppActivate($id) | Out-Null }; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 300 }
 # Kept for the Open window of a program: Notepad asks for a file, Kept comes forward, and the file chosen there opens in Notepad.
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 [IO.File]::WriteAllLines($f, @($keep) + @("dialogs=1", "clipboard=0"))
 Set-Content "$work\chosen in kept.txt" "this came through Kept"
 $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
-$np = Start-Process notepad -PassThru; Start-Sleep 4; [W]::SetForegroundWindow($np.MainWindowHandle) | Out-Null; Start-Sleep 1
+$np = Start-Process notepad -PassThru; Start-Sleep 4; Front ($np.MainWindowHandle) | Out-Null; Start-Sleep 1
 Keys "^o" 4000; Shot "pick"
 $k.Refresh(); Check ([St]::GetForegroundWindow() -eq $k.MainWindowHandle) "when Notepad asks for a file, Kept comes forward"
 Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "picked"
 $titles = (Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { $_.MainWindowTitle }) -join " | "
 Check ($titles -like "*chosen in kept*") "the file chosen in Kept opens in Notepad: $titles"
 # With Esc the window of Windows is back, as if Kept had never come.
-[W]::SetForegroundWindow((Get-Process notepad | Select-Object -First 1).MainWindowHandle) | Out-Null; Start-Sleep 1; Keys "^o" 4000; Keys "{ESC}" 2000; Shot "pick-back"
+Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^o" 4000; Keys "{ESC}" 2000; Shot "pick-back"
 $k.Refresh(); Check ([St]::GetForegroundWindow() -ne $k.MainWindowHandle) "Esc gives the window of Windows back"
 Keys "{ESC}" 1000
 # The Save window: Kept comes, "Use this folder" takes the window there, and the name that was typed stays.
 New-Item -ItemType Directory "$work\Fresh\saved here" -Force | Out-Null
-[W]::SetForegroundWindow((Get-Process notepad | Select-Object -First 1).MainWindowHandle) | Out-Null; Start-Sleep 1; Keys "^+s" 4000
+Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 4000
 $k.Refresh(); Check ([St]::GetForegroundWindow() -eq $k.MainWindowHandle) "when Notepad wants to save, Kept comes forward"
 Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-pick"; Click 708 638 3000; Shot "save-there"
 Keys "{ENTER}" 3000; Shot "save-done"
