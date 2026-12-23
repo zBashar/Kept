@@ -959,6 +959,7 @@ impl Window {
                 // Windows starts a file in the background. When nothing came of it after a while, say so.
                 let dead = self.player.borrow().as_ref().is_some_and(|p| p.dead());
                 if dead {
+                    crate::peek::note("nothing came of it");
                     *self.player.borrow_mut() = None;
                     self.say(tr("Windows cannot play this file."), false);
                 }

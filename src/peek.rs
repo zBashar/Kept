@@ -120,10 +120,7 @@ impl Player {
             let mut out = std::ptr::null_mut();
             let address = wide(path);
             let made = create(PCWSTR(address.as_ptr()), 1, 0, std::ptr::null_mut(), screen.unwrap_or_default(), &mut out);
-            if std::env::var_os("KEPT_QUIET").is_some() {
-                // On the test machine, for the one who reads its log.
-                _ = std::fs::write(std::env::temp_dir().join("kept-play.txt"), format!("{path}: {:#x}, video {video}", made.0));
-            }
+            note(&format!("{path}: {:#x}, video {video}", made.0));
             if made.is_err() || out.is_null() {
                 if let Some(s) = screen {
                     _ = DestroyWindow(s);
@@ -211,6 +208,16 @@ impl Drop for Player {
     }
 }
 
+/// On the test machine, a line for the one who reads its log.
+pub fn note(text: &str) {
+    use std::io::Write;
+    if std::env::var_os("KEPT_QUIET").is_some()
+        && let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("kept-play.txt"))
+    {
+        _ = writeln!(file, "{text}");
+    }
+}
+
 fn clock(seconds: f64) -> String {
     let s = seconds.max(0.) as u64;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
@@ -227,6 +234,8 @@ impl Window {
         let ours = player.as_ref().filter(|p| p.path == path);
         if let Some(p) = ours {
             p.seen.set(self.frame);
+        } else if let Some(p) = player.as_ref() {
+            note(&format!("another file: {} and {path}", p.path));
         }
         if sound || ours.is_none() {
             self.paint_large(path, item, stage, size);
@@ -301,6 +310,7 @@ impl Window {
     pub(crate) fn tidy_player(&self) {
         let mut player = self.player.borrow_mut();
         if player.as_ref().is_some_and(|p| p.seen.get() < self.frame) {
+            note(&format!("let go: seen {} frame {}", player.as_ref().map_or(0, |p| p.seen.get()), self.frame));
             *player = None;
         }
     }
