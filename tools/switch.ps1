@@ -76,9 +76,16 @@ Check (@(Get-Process Kept -ErrorAction SilentlyContinue).Count -eq 1) "Kept stay
 Start-Process "$work\Four"; In-Kept "Four" "a folder while Kept waits"
 Get-Process Kept | Stop-Process -Force; Start-Sleep 1
 Start-Process "$work\Five"; In-Kept "Five" "a folder while Kept is not running"
-Start-Process "::{645FF040-5081-101B-9F08-00AA002F954E}"; Start-Sleep 5
-Check (@(Titles "CabinetWClass").Count -eq 1) "the Recycle Bin still opens in File Explorer ($((Titles 'CabinetWClass') -join ', '))"
-foreach ($w in [S]::Of("CabinetWClass")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
+Start-Process "::{645FF040-5081-101B-9F08-00AA002F954E}"; Start-Sleep 6
+Check (@(Titles "CabinetWClass").Count -eq 0 -and (Titles "KeptWindow") -contains "Recycle Bin - Kept") "the Recycle Bin opens in Kept too (Kept: $((Titles 'KeptWindow') -join ', '); explorer: $((Titles 'CabinetWClass') -join ', '))"
+# A survey of the places that are not plain folders: where does each one open while Kept is in File Explorer's place?
+Compress-Archive -Path "$work\One" -DestinationPath "$work\Packed.zip" -Force
+foreach ($place in "shell:MyComputerFolder", "shell:RecycleBinFolder", "shell:NetworkPlacesFolder", "shell:Libraries", "shell:::{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}", "shell:Downloads", "shell:UsersFilesFolder", "shell:Desktop", "shell:ControlPanelFolder", "shell:AppsFolder", "shell:PrintersFolder", "$work\Packed.zip", "\\localhost\C$", "\\localhost") {
+  foreach ($w in [S]::Of("KeptWindow") + [S]::Of("CabinetWClass")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
+  Start-Process explorer.exe "`"$place`""; Start-Sleep 6
+  "PLACE $place -> Kept: $((Titles 'KeptWindow') -join ', ') | File Explorer: $((Titles 'CabinetWClass') -join ', ')"
+}
+foreach ($w in [S]::Of("KeptWindow") + [S]::Of("CabinetWClass")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
 Flip off
 Check ($null -eq (& $verb)) "the menu turns it off"
 Check (-not (Test-Path "HKCU:\Software\Kept") -and -not (Test-Path "HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}") -and -not (Test-Path "HKCU:\Software\Classes\Directory\shell\kept")) "nothing is left in the registry"
