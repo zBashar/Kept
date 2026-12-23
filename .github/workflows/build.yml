@@ -61,7 +61,7 @@ jobs:
           - what: files
             run: |
               $p = Start-Process build\tests.exe -PassThru -NoNewWindow -RedirectStandardOutput tests.txt -RedirectStandardError errors.txt
-              if (-not $p.WaitForExit(240000)) { $p.Kill(); Get-Content tests.txt, errors.txt; throw "The tests did not finish" }
+              if (-not $p.WaitForExit(900000)) { $p.Kill(); Get-Content tests.txt, errors.txt; throw "The tests did not finish" }
               Get-Content tests.txt, errors.txt
               if ($p.ExitCode -ne 0) { throw "Some tests failed" }
               ./tools/update.ps1

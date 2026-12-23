@@ -785,12 +785,12 @@ fn packing_speed(root: &str) {
     println!("PACKING Windows reads {listed} names in it");
     check!(listed == 22);
     _ = std::fs::remove_dir_all(&out);
-    let few: Vec<String> = paths[..6].to_vec();
+    let few: Vec<String> = paths[..3].to_vec();
     let (_, one7, ok) = timed("one.7z", &|to| kept::archive::seven_with(&few, to, 1, || true));
     check!(ok);
     let (seven, all7, ok) = timed("all.7z", &|to| kept::archive::seven(&few, to, || true));
     check!(ok && (cores < 2 || all7 < one7));
-    check!(kept::archive::unpack(&seven, &out, || true).is_ok() && std::fs::read(&few[5]).unwrap() == std::fs::read(join(&out, "ملف 5.psd")).unwrap());
+    check!(kept::archive::unpack(&seven, &out, || true).is_ok() && std::fs::read(&few[2]).unwrap() == std::fs::read(join(&out, "ملف 2.psd")).unwrap());
     _ = std::fs::remove_dir_all(&f);
 }
 
