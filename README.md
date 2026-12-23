@@ -27,6 +27,7 @@ These stay with Windows: the taskbar, the desktop and Start, the Open and Save w
 | `src/app.rs` | Starting, and what all windows share |
 | `src/window.rs` | One window: its tabs and what happens to its files |
 | `src/input.rs`, `src/menus.rs`, `src/drop.rs` | Keys and mouse, menus, dragging |
+| `src/describe.rs` | Tells Windows what a window is made of, for screen readers and for tools that capture one panel, such as Snipt |
 | `src/paint.rs` | What the window looks like |
 | `src/look.rs` | Every colour, font, size and icon, and the themes |
 | `src/field.rs` | Editing one line of text |

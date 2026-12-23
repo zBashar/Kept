@@ -410,6 +410,7 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             }
             WM_ERASEBKGND => return LRESULT(1),
             WM_NCDESTROY => {
+                crate::describe::forget(h);
                 let raw = SetWindowLongPtrW(h, GWLP_USERDATA, 0) as *const Holder;
                 if !raw.is_null() {
                     let holder = Rc::from_raw(raw);
@@ -438,6 +439,10 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
         }
         if let Some(answer) = shell::menu_message(message, w, l) {
             return answer;
+        }
+        if message == WM_GETOBJECT {
+            // Works while the window is busy too, from what the last painting noted.
+            return crate::describe::answer(h, w, l).unwrap_or_else(usual);
         }
         let Some(holder) = holder(h) else { return usual() };
         if holder.window.try_borrow_mut().is_err() {
@@ -900,6 +905,10 @@ impl Window {
                 }
                 WM_SIZED => {
                     self.sized(*take::<Sizes>(l));
+                    Some(0)
+                }
+                WM_SCROLLTO => {
+                    self.scroll_asked(w.0);
                     Some(0)
                 }
                 WM_JOBDONE => {

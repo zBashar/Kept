@@ -593,6 +593,9 @@ impl Window {
         if !self.canvas.end() {
             self.redraw();
         }
+        if crate::describe::asked() {
+            self.note();
+        }
         self.tidy_player();
 
         pictures::want(self.win(), WM_PICTURE, self.wanted.take());

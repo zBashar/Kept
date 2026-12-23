@@ -23,6 +23,7 @@ pub const WM_PLACES: u32 = WM_APP + 5; // Vec<Item>, the drives
 pub const WM_UPDATED: u32 = WM_APP + 6; // update::Answer
 pub const WM_OPEN: u32 = WM_APP + 7; // Request
 pub const WM_SIZED: u32 = WM_APP + 8; // files::Sizes
+pub const WM_SCROLLTO: u32 = WM_APP + 10; // which: how far down a program wants the files, see describe.rs
 
 /// Someone wants to see these. "" is This PC.
 #[derive(Default, Clone, Debug)]

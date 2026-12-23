@@ -53,6 +53,8 @@ Check ($h -ne 0) "the window opens"
 [W]::MoveWindow($h, 10, 10, 1000, 690, $true) | Out-Null; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2
 Check ($p.MainWindowTitle -eq "Work - Kept") "it shows the folder: $($p.MainWindowTitle)"
 Shot "details"
+# Other programs can ask what the window is made of: a screen reader, or Snipt when it captures one panel.
+& pwsh -NoProfile -File "$PSScriptRoot\describe.ps1" ([long]$h) | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
 DragTo 300 421 300 197; Shot "drag"; LetGo
 foreach ($n in 1..16) { if (Test-Path "$work\Clients\notes.txt") { break }; Start-Sleep -Milliseconds 500 }
 Check ((Test-Path "$work\Clients\notes.txt") -and -not (Test-Path "$work\notes.txt")) "dragging a file into a folder moves it"

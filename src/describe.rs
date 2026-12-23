@@ -1,0 +1,442 @@
+//! Telling Windows what a window is made of: the tabs, the bars, the places, the files, the preview.
+//!
+//! Kept paints everything itself, so to other programs a window would be one blank surface. Screen readers,
+//! and tools such as Snipt that capture one panel of a window, ask Windows what is inside, and Windows asks here.
+//! Nothing of this is loaded or worked out until somebody asks. From then on each painting notes where things are, and the
+//! answers come from those notes on whatever thread Windows asks on: the window is never held up by a question, and a
+//! question never waits for a window that is busy with a drag or a menu.
+#![allow(non_upper_case_globals)] // the names Windows gave its numbers
+
+use crate::look::*;
+use crate::app::WM_SCROLLTO;
+use crate::paint::TOP;
+use crate::window::*;
+use crate::words::{arabic, tr};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::Com::SAFEARRAY;
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayPutElement};
+use windows::Win32::System::Variant::{VARIANT, VT_I4};
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, PostMessageW};
+use windows::core::*;
+
+/// One of the large parts of a window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Area {
+    Tabs,
+    Navigation,
+    Tools,
+    Places,
+    Files,
+    Preview,
+    Status,
+    Settings,
+    /// What lies over everything else: the large preview, or the card for a phone.
+    Card,
+}
+
+/// Where everything was when the window was last painted, in its own pixels.
+#[derive(Clone, Default)]
+pub struct Described {
+    pub areas: Vec<(Area, RECT)>,
+    /// The files that can be seen: which one, where, and its name.
+    pub rows: Vec<(usize, RECT, String)>,
+    pub focus: Option<usize>,
+    /// How far down the files are, from 0 to 100, and how much of them fits, also out of 100.
+    pub scrolled: f64,
+    pub fits: f64,
+}
+
+static ASKED: AtomicBool = AtomicBool::new(false);
+/// What each window last noted, by its handle.
+static KNOWN: Mutex<Option<HashMap<isize, Arc<Described>>>> = Mutex::new(None);
+
+/// The window is gone.
+pub fn forget(h: HWND) {
+    if asked() && let Ok(mut known) = KNOWN.lock() && let Some(all) = known.as_mut() {
+        all.remove(&(h.0 as isize));
+    }
+}
+
+/// Somebody has asked, so from now on every painting notes where things are.
+pub fn asked() -> bool {
+    ASKED.load(Ordering::Relaxed)
+}
+
+impl Window {
+    pub fn describe(&self) -> Described {
+        let mut d = Described::default();
+        if self.tabs.is_empty() || self.width <= 0. {
+            return d;
+        }
+        let s = self.canvas.scale();
+        // In Arabic the window is a mirror image of what is worked out here.
+        let px = |r: Rect| {
+            let (l, right) = if arabic() { (self.width - r.r, self.width - r.l) } else { (r.l, r.r) };
+            RECT { left: (l * s).round() as i32, top: (r.t * s).round() as i32, right: (right * s).round() as i32, bottom: (r.b * s).round() as i32 }
+        };
+        let (w, h) = (self.width, self.height);
+        if self.looking || self.sharing.is_some() {
+            let card = if self.looking {
+                rect(w * 0.08, h * 0.06, w * 0.92, h * 0.94)
+            } else {
+                let (cw, ch) = (380f32.min(w - 24.), 500f32.min(h - 24.));
+                rect((w - cw) / 2., (h - ch) / 2., (w + cw) / 2., (h + ch) / 2.)
+            };
+            d.areas.push((Area::Card, px(card)));
+            return d;
+        }
+        let (t, bottom) = (self.tab(), h - STATUS);
+        let g = self.grid(t);
+        d.areas.push((Area::Tabs, px(rect(0., 0., w, TITLE))));
+        d.areas.push((Area::Navigation, px(rect(0., TITLE, w, TITLE + NAV))));
+        d.areas.push((Area::Tools, px(rect(0., TITLE + NAV, w, TOP))));
+        d.areas.push((Area::Places, px(rect(0., TOP, self.sidebar, bottom))));
+        d.areas.push((Area::Files, px(rect(g.area.l - g.beside, TOP, g.area.r, g.area.b))));
+        if self.preview {
+            d.areas.push((Area::Preview, px(rect(w - 8. - self.pane, TOP, w - 8., bottom))));
+        }
+        d.areas.push((Area::Status, px(rect(0., bottom, w, h))));
+        if self.sheet.is_some()
+            && let Some(z) = self.zones.borrow().iter().find(|z| z.hot == Hot::Sheet)
+        {
+            d.areas.push((Area::Settings, px(z.area)));
+        }
+
+        let first = (((t.scroll - g.top) / g.height).floor().max(0.) as usize).saturating_mul(g.columns);
+        for i in first..t.items.len().min(first + 600) {
+            let r = g.place(t, i);
+            if r.t >= g.area.b {
+                break;
+            }
+            let seen = rect(r.l.max(g.area.l), r.t.max(g.area.t), r.r.min(g.area.r), r.b.min(g.area.b));
+            if seen.w() > 0. && seen.h() > 0. {
+                d.rows.push((i, px(seen), t.items[i].name.clone()));
+            }
+        }
+        d.focus = t.focus.filter(|f| d.rows.iter().any(|r| r.0 == *f));
+        let more = (g.all - g.area.h()).max(0.);
+        d.scrolled = if more > 0. { (t.scroll / more * 100.).clamp(0., 100.) as f64 } else { -1. }; // -1 is how "does not scroll" is said
+        d.fits = if g.all > 0. { (g.area.h() / g.all * 100.).clamp(0., 100.) as f64 } else { 100. };
+        d
+    }
+
+    /// Notes where things are, for whoever asks next.
+    pub fn note(&self) {
+        let d = Arc::new(self.describe());
+        if let Ok(mut known) = KNOWN.lock() {
+            known.get_or_insert_default().insert(self.hwnd.0 as isize, d);
+        }
+    }
+}
+
+/// The two doors into the part of Windows that does the asking. Using them in the usual way
+/// would load it every time Kept starts.
+struct Doors {
+    give: unsafe extern "system" fn(HWND, WPARAM, LPARAM, *mut c_void) -> LRESULT,
+    host: unsafe extern "system" fn(HWND, *mut *mut c_void) -> HRESULT,
+}
+
+fn doors() -> Option<&'static Doors> {
+    static DOORS: std::sync::OnceLock<Option<Doors>> = std::sync::OnceLock::new();
+    DOORS
+        .get_or_init(|| unsafe {
+            let core = LoadLibraryW(w!("uiautomationcore.dll")).ok()?;
+            Some(Doors { give: std::mem::transmute(GetProcAddress(core, s!("UiaReturnRawElementProvider"))?), host: std::mem::transmute(GetProcAddress(core, s!("UiaHostProviderFromHwnd"))?) })
+        })
+        .as_ref()
+}
+
+/// Answers WM_GETOBJECT. None: the question was another one, and Windows answers it itself.
+pub fn answer(h: HWND, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+    if l.0 as i32 != UiaRootObjectId {
+        return None;
+    }
+    let doors = doors()?;
+    ASKED.store(true, Ordering::Relaxed);
+    with(h, |window| window.note()); // when the window is busy, what the last painting noted has to do
+    let root: IRawElementProviderSimple = Piece::new(h, What::Window).into();
+    Some(unsafe { (doors.give)(h, w, l, root.as_raw()) })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum What {
+    Window,
+    Area(Area),
+    /// A file, by its place in the list.
+    Row(usize),
+}
+
+/// Asked on any thread, so it knows the window only by its number and never touches it.
+#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot, IScrollProvider)]
+struct Piece {
+    window: isize,
+    what: What,
+}
+
+fn nothing<T>() -> Result<T> {
+    Err(Error::empty()) // "there is none", which is not a failure
+}
+
+impl Piece {
+    fn new(window: HWND, what: What) -> Piece {
+        Piece { window: window.0 as isize, what }
+    }
+
+    fn hwnd(&self) -> HWND {
+        HWND(self.window as *mut c_void)
+    }
+
+    fn fragment(&self, what: What) -> Result<IRawElementProviderFragment> {
+        Ok(Piece::new(self.hwnd(), what).into())
+    }
+
+    fn known(&self) -> Result<Arc<Described>> {
+        let known = KNOWN.lock().ok().and_then(|k| k.as_ref()?.get(&self.window).cloned());
+        known.ok_or_else(|| Error::from_hresult(HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32)))
+    }
+
+    /// In the window's own pixels.
+    fn place(&self, d: &Described) -> Option<RECT> {
+        match self.what {
+            What::Window => {
+                let mut r = RECT::default();
+                unsafe { GetClientRect(self.hwnd(), &mut r).ok()? }
+                Some(r)
+            }
+            What::Area(a) => d.areas.iter().find(|x| x.0 == a).map(|x| x.1),
+            What::Row(i) => d.rows.iter().find(|x| x.0 == i).map(|x| x.1),
+        }
+    }
+
+    fn name(&self) -> String {
+        match self.what {
+            What::Window => String::new(),
+            What::Area(a) => tr(match a {
+                Area::Tabs => "Tabs",
+                Area::Navigation => "Navigation",
+                Area::Tools => "Tools",
+                Area::Places => "Places",
+                Area::Files => "Files",
+                Area::Preview | Area::Card => "Preview",
+                Area::Status => "Status",
+                Area::Settings => "Settings",
+            })
+            .to_string(),
+            What::Row(i) => self.known().ok().and_then(|d| d.rows.iter().find(|r| r.0 == i).map(|r| r.2.clone())).unwrap_or_default(),
+        }
+    }
+
+    /// Asks the window to do it, when it gets to it.
+    fn scroll_to(&self, percent: f64) -> Result<()> {
+        if self.what != What::Area(Area::Files) {
+            return Err(E_INVALIDARG.into());
+        }
+        unsafe { PostMessageW(Some(self.hwnd()), WM_SCROLLTO, WPARAM((percent.clamp(0., 100.) * 1000.) as usize), LPARAM(0)) }
+    }
+}
+
+impl Window {
+    /// The files, as far down as a program asked: in thousandths of a hundredth of the way.
+    pub fn scroll_asked(&mut self, thousandths: usize) {
+        let g = self.grid(self.tab());
+        let more = (g.all - g.area.h()).max(0.);
+        self.tab_mut().scroll_to = (more * thousandths as f32 / 100_000.).clamp(0., more);
+        self.redraw();
+    }
+}
+
+impl IRawElementProviderSimple_Impl for Piece_Impl {
+    fn ProviderOptions(&self) -> Result<ProviderOptions> {
+        Ok(ProviderOptions_ServerSideProvider)
+    }
+
+    fn GetPatternProvider(&self, pattern: UIA_PATTERN_ID) -> Result<IUnknown> {
+        if pattern == UIA_ScrollPatternId && self.what == What::Area(Area::Files) {
+            let scroll: IScrollProvider = Piece::new(self.hwnd(), self.what).into();
+            return scroll.cast();
+        }
+        nothing()
+    }
+
+    fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
+        let kind = match self.what {
+            What::Window => return Ok(VARIANT::default()), // Windows knows about the window itself
+            What::Area(Area::Tabs) => UIA_TabControlTypeId,
+            What::Area(Area::Navigation | Area::Tools) => UIA_ToolBarControlTypeId,
+            What::Area(Area::Places | Area::Files) => UIA_ListControlTypeId,
+            What::Area(Area::Status) => UIA_StatusBarControlTypeId,
+            What::Area(_) => UIA_PaneControlTypeId,
+            What::Row(_) => UIA_ListItemControlTypeId,
+        };
+        Ok(match property {
+            UIA_ControlTypePropertyId => VARIANT::from(kind.0),
+            UIA_NamePropertyId => VARIANT::from(BSTR::from(self.name())),
+            UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId | UIA_IsEnabledPropertyId => VARIANT::from(true),
+            UIA_IsOffscreenPropertyId => VARIANT::from(self.known().is_ok_and(|d| self.place(&d).is_none())),
+            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(matches!(self.what, What::Row(_))),
+            UIA_HasKeyboardFocusPropertyId => VARIANT::from(matches!(self.what, What::Row(i) if self.known().is_ok_and(|d| d.focus == Some(i)))),
+            UIA_FrameworkIdPropertyId => VARIANT::from(BSTR::from("Kept")),
+            _ => VARIANT::default(),
+        })
+    }
+
+    fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
+        if self.what != What::Window {
+            return nothing();
+        }
+        let doors = doors().ok_or_else(|| Error::from(E_NOTIMPL))?;
+        unsafe {
+            let mut out = std::ptr::null_mut();
+            (doors.host)(self.hwnd(), &mut out).ok()?;
+            Ok(IRawElementProviderSimple::from_raw(out))
+        }
+    }
+}
+
+impl IRawElementProviderFragment_Impl for Piece_Impl {
+    fn Navigate(&self, direction: NavigateDirection) -> Result<IRawElementProviderFragment> {
+        let d = self.known()?;
+        // The brothers and sisters of this one, in order, and which of them it is.
+        let beside = |all: Vec<What>, forward: bool| {
+            let at = all.iter().position(|w| *w == self.what)?;
+            if forward { all.get(at + 1).copied() } else { at.checked_sub(1).map(|i| all[i]) }
+        };
+        let areas = || d.areas.iter().map(|a| What::Area(a.0)).collect::<Vec<_>>();
+        let rows = || d.rows.iter().map(|r| What::Row(r.0)).collect::<Vec<_>>();
+        let to = match (self.what, direction) {
+            (What::Window, NavigateDirection_FirstChild) => areas().first().copied(),
+            (What::Window, NavigateDirection_LastChild) => areas().last().copied(),
+            (What::Area(_), NavigateDirection_Parent) => Some(What::Window),
+            (What::Area(_), NavigateDirection_NextSibling) => beside(areas(), true),
+            (What::Area(_), NavigateDirection_PreviousSibling) => beside(areas(), false),
+            (What::Area(Area::Files), NavigateDirection_FirstChild) => rows().first().copied(),
+            (What::Area(Area::Files), NavigateDirection_LastChild) => rows().last().copied(),
+            (What::Row(_), NavigateDirection_Parent) => Some(What::Area(Area::Files)),
+            (What::Row(_), NavigateDirection_NextSibling) => beside(rows(), true),
+            (What::Row(_), NavigateDirection_PreviousSibling) => beside(rows(), false),
+            _ => None,
+        };
+        match to {
+            Some(what) => self.fragment(what),
+            None => nothing(),
+        }
+    }
+
+    fn GetRuntimeId(&self) -> Result<*mut SAFEARRAY> {
+        let (kind, index) = match self.what {
+            What::Window => return nothing(), // the window's own is used
+            What::Area(a) => (1, a as i32),
+            What::Row(i) => (2, i as i32),
+        };
+        unsafe {
+            let list = SafeArrayCreateVector(VT_I4, 0, 3);
+            if list.is_null() {
+                return Err(E_OUTOFMEMORY.into());
+            }
+            for (i, value) in [UiaAppendRuntimeId as i32, kind, index].into_iter().enumerate() {
+                SafeArrayPutElement(list, &(i as i32), &value as *const i32 as *const c_void)?;
+            }
+            Ok(list)
+        }
+    }
+
+    fn BoundingRectangle(&self) -> Result<UiaRect> {
+        let d = self.known()?;
+        let Some(r) = self.place(&d) else { return Ok(UiaRect::default()) };
+        let mut corner = POINT::default();
+        unsafe { _ = ClientToScreen(self.hwnd(), &mut corner) }
+        Ok(UiaRect { left: (corner.x + r.left) as f64, top: (corner.y + r.top) as f64, width: (r.right - r.left) as f64, height: (r.bottom - r.top) as f64 })
+    }
+
+    fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> {
+        nothing()
+    }
+
+    fn SetFocus(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
+        Ok(Piece::new(self.hwnd(), What::Window).into())
+    }
+}
+
+impl IRawElementProviderFragmentRoot_Impl for Piece_Impl {
+    fn ElementProviderFromPoint(&self, x: f64, y: f64) -> Result<IRawElementProviderFragment> {
+        let d = self.known()?;
+        let mut corner = POINT::default();
+        unsafe { _ = ClientToScreen(self.hwnd(), &mut corner) }
+        let (x, y) = (x as i32 - corner.x, y as i32 - corner.y);
+        let has = |r: &RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        // The settings lie over the rest, and are the last in the list.
+        let Some(area) = d.areas.iter().rev().find(|a| has(&a.1)) else { return nothing() };
+        if area.0 == Area::Files
+            && let Some(row) = d.rows.iter().find(|r| has(&r.1))
+        {
+            return self.fragment(What::Row(row.0));
+        }
+        self.fragment(What::Area(area.0))
+    }
+
+    fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
+        match self.known()?.focus {
+            Some(i) => self.fragment(What::Row(i)),
+            None => nothing(),
+        }
+    }
+}
+
+impl IScrollProvider_Impl for Piece_Impl {
+    fn Scroll(&self, _: ScrollAmount, vertical: ScrollAmount) -> Result<()> {
+        let d = self.known()?;
+        if d.scrolled < 0. {
+            return Ok(());
+        }
+        let step = match vertical {
+            ScrollAmount_LargeDecrement => -d.fits,
+            ScrollAmount_SmallDecrement => -d.fits / 8.,
+            ScrollAmount_SmallIncrement => d.fits / 8.,
+            ScrollAmount_LargeIncrement => d.fits,
+            _ => return Ok(()),
+        };
+        self.scroll_to((d.scrolled + step * 100. / (100. - d.fits).max(1.)).clamp(0., 100.))
+    }
+
+    fn SetScrollPercent(&self, _: f64, vertical: f64) -> Result<()> {
+        if !(0. ..=100.).contains(&vertical) {
+            return Ok(()); // -1 means "leave it where it is"
+        }
+        self.scroll_to(vertical)
+    }
+
+    fn HorizontalScrollPercent(&self) -> Result<f64> {
+        Ok(-1.)
+    }
+
+    fn VerticalScrollPercent(&self) -> Result<f64> {
+        Ok(self.known()?.scrolled)
+    }
+
+    fn HorizontalViewSize(&self) -> Result<f64> {
+        Ok(100.)
+    }
+
+    fn VerticalViewSize(&self) -> Result<f64> {
+        Ok(self.known()?.fits)
+    }
+
+    fn HorizontallyScrollable(&self) -> Result<BOOL> {
+        Ok(false.into())
+    }
+
+    fn VerticallyScrollable(&self) -> Result<BOOL> {
+        Ok((self.known()?.scrolled >= 0.).into())
+    }
+}
