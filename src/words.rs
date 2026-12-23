@@ -277,6 +277,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Paper", "ورقي"),
     ("Block", "مربّع"),
     ("Pocket", "جيب"),
+    ("Clean up", "ترتيب"),
     // The clipboard history
     ("Search what you copied", "ابحث في ما نسخته"),
     ("All", "الكل"),

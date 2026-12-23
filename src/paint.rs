@@ -26,6 +26,8 @@ pub struct Grid {
     pub height: f32,
     pub top: f32,
     pub all: f32,
+    /// Some files of this folder lie where they were put, not in the rows.
+    pub free: bool,
     pub details: bool,
     /// Column view: how wide the folders above are, left of the files, and how many of them.
     pub beside: f32,
@@ -64,11 +66,27 @@ impl Grid {
             (g.left, g.top) = (8., 8.);
         }
         g.all = g.top + count.div_ceil(g.columns) as f32 * g.height + 12.;
+        g.free = !details && !t.drives() && !t.packed && t.query.is_empty() && crate::spots::any(&t.path);
+        if g.free {
+            g.all = g.all.max(crate::spots::lowest(&t.path) + g.height + 12.);
+        }
         g
+    }
+
+    /// Where this file was put by hand, if it was: from the corner of the files, before scrolling.
+    pub fn spot(&self, t: &Tab, i: usize) -> Option<(f32, f32)> {
+        if !self.free {
+            return None;
+        }
+        crate::spots::get(&t.path, &t.items.get(i)?.name)
     }
 
     /// On screen.
     pub fn place(&self, t: &Tab, i: usize) -> Rect {
+        if let Some((x, y)) = self.spot(t, i) {
+            let (x, y) = (self.area.l + x, self.area.t + y - t.scroll);
+            return rect(x, y, x + self.width, y + self.height);
+        }
         let x = self.area.l + self.left + (i % self.columns) as f32 * self.width;
         let y = self.area.t + self.top + (i / self.columns) as f32 * self.height - t.scroll;
         rect(x, y, x + self.width, y + self.height)
@@ -929,8 +947,13 @@ impl Window {
         let first = (((t.scroll - g.top) / g.height).max(0.) as usize) * g.columns;
         let last = ((((t.scroll + g.area.h() - g.top) / g.height).max(0.) as usize + 1) * g.columns).min(count);
         let extensions = app().settings.extensions;
-        for i in first..last {
+        // Those put by hand are drawn last, above the rows, wherever they are.
+        let loose: Vec<usize> = if g.free { (0..count).filter(|&i| g.spot(t, i).is_some()).collect() } else { Vec::new() };
+        for i in (first..last).filter(|i| !loose.contains(i)).chain(loose.iter().copied()) {
             let r = g.place(t, i);
+            if r.b < g.area.t || r.t > g.area.b {
+                continue;
+            }
             if t.drives() {
                 self.paint_drive(i, r);
             } else if g.details {

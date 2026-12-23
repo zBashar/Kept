@@ -288,6 +288,8 @@ pub struct Window {
     pub place_rows: RefCell<Vec<(usize, f32, f32)>>,
     /// Where in the sidebar a folder would land: before this place.
     pub slot: Option<usize>,
+    /// The files that are dragged would be put where the mouse is, within their own folder.
+    pub loose: bool,
     pub dropping: bool,
     pub dragging: bool,
 
@@ -547,6 +549,7 @@ impl Window {
                 grab: 0.,
                 place_rows: Default::default(),
                 slot: None,
+                loose: false,
                 pressed_index: None,
                 single: false,
                 drop_on: None,
@@ -1504,6 +1507,33 @@ impl Window {
         });
     }
 
+    /// The chosen files were dragged within their own folder and let go at `at`: they stay where they were put.
+    pub fn place_free(&mut self, at: Dot) {
+        let t = self.tab();
+        let g = self.grid(t);
+        let (dx, dy) = (at.x - self.pressed.x, at.y - self.pressed.y);
+        let spots: Vec<(String, (f32, f32))> = t
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.selected)
+            .map(|(i, item)| {
+                let now = g.place(t, i);
+                let x = (now.l - g.area.l + dx).clamp(0., (g.area.w() - g.width).max(0.));
+                (item.name.clone(), (x, (now.t - g.area.t + t.scroll + dy).max(0.)))
+            })
+            .collect();
+        crate::spots::set(&t.path, &spots);
+        self.redraw();
+    }
+
+    /// Whether files dragged within this folder can be put anywhere: only where the icons are large.
+    pub fn takes_spots(&self) -> bool {
+        let t = self.tab();
+        let g = self.grid(t);
+        self.dragging && !g.details && !t.drives() && !t.packed && t.query.is_empty()
+    }
+
     pub fn pin(&mut self, path: &str, on: bool) {
         {
             let mut a = app();
@@ -1917,7 +1947,7 @@ impl Window {
 
     pub fn reveal(&mut self, index: usize) {
         let g = self.grid(self.tab());
-        let top = g.top + (index / g.columns) as f32 * g.height;
+        let top = g.spot(self.tab(), index).map_or(g.top + (index / g.columns) as f32 * g.height, |s| s.1);
         let t = self.tab_mut();
         if top < t.scroll_to {
             t.scroll_to = top - 4.;
