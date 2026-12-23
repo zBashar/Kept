@@ -738,6 +738,62 @@ fn speed(folder: &str) {
     index::switch(false);
 }
 
+/// Packing 22 files of about 1 GB together, as Bashar did: how long with one core and with all, and that nothing is lost.
+fn packing_speed(root: &str) {
+    let f = join(root, "packing");
+    make(&f);
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let words: Vec<String> = (0..4000).map(|i| format!("layer{} ", i * 7919 % 100_003)).collect();
+    let mut paths = Vec::new();
+    for i in 0..22 {
+        // Half like a design file (text that repeats, as layers and settings do), half like pixels that barely pack.
+        let mut data = Vec::with_capacity(46 << 20);
+        while data.len() < 45 << 20 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            if seed % 4 < 2 {
+                data.extend(words[(seed >> 8) as usize % words.len()].as_bytes());
+            } else {
+                data.extend(((seed >> 16) & 0x0F0F_0F0F_0F0F_0F0F).to_le_bytes());
+            }
+        }
+        let path = join(&f, &format!("ملف {i}.psd"));
+        std::fs::write(&path, &data).unwrap();
+        paths.push(path);
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let size = |p: &str| std::fs::metadata(p).map_or(0, |m| m.len()) >> 20;
+    let timed = |name: &str, work: &dyn Fn(&str) -> std::io::Result<()>| {
+        let to = join(&f, name);
+        let start = std::time::Instant::now();
+        let done = work(&to);
+        let took = start.elapsed().as_secs_f64();
+        println!("PACKING {name}: {took:.1} s, {} MB, {}", size(&to), if done.is_ok() { "fine" } else { "FAILED" });
+        (to, took, done.is_ok())
+    };
+    println!("PACKING 22 files, {} MB together, {cores} cores", paths.iter().map(|p| size(p)).sum::<u64>());
+    let (_, one, ok) = timed("one.zip", &|to| kept::archive::zip_with(&paths, to, 1, || true));
+    check!(ok);
+    let (zip, all, ok) = timed("all.zip", &|to| kept::archive::zip(&paths, to, || true));
+    check!(ok && (cores < 2 || all < one));
+    // What comes out again is the same, byte for byte, by Kept and by Windows' own tar.
+    let out = join(&f, "out");
+    check!(kept::archive::unzip(&zip, &out, || true).is_ok());
+    check!(paths.iter().enumerate().all(|(i, p)| std::fs::read(p).unwrap() == std::fs::read(join(&out, &format!("ملف {i}.psd"))).unwrap()));
+    let listed = std::process::Command::new("tar").args(["-tf", &zip]).output().map_or(0, |o| if o.status.success() { o.stdout.iter().filter(|&&b| b == b'\n').count() } else { 0 });
+    println!("PACKING Windows reads {listed} names in it");
+    check!(listed == 22);
+    _ = std::fs::remove_dir_all(&out);
+    let few: Vec<String> = paths[..6].to_vec();
+    let (_, one7, ok) = timed("one.7z", &|to| kept::archive::seven_with(&few, to, 1, || true));
+    check!(ok);
+    let (seven, all7, ok) = timed("all.7z", &|to| kept::archive::seven(&few, to, || true));
+    check!(ok && (cores < 2 || all7 < one7));
+    check!(kept::archive::unpack(&seven, &out, || true).is_ok() && std::fs::read(&few[5]).unwrap() == std::fs::read(join(&out, "ملف 5.psd")).unwrap());
+    _ = std::fs::remove_dir_all(&f);
+}
+
 fn main() {
     let given: Vec<String> = std::env::args().skip(1).collect();
     if given.first().is_some_and(|w| w == "update") {
@@ -760,6 +816,8 @@ fn main() {
     own_keys();
     start_menu();
     phone(&root);
+    println!("packing");
+    packing_speed(&root);
     println!("listing");
     listing(&root);
     println!("settings");

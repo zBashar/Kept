@@ -124,16 +124,128 @@ const BIG: u64 = 0xFFFF_FFFF;
 
 /// Packs `paths` into the new file `to`. `each` is told after every file and answers whether to go on.
 /// When it stops or fails, nothing stays behind.
-pub fn zip(paths: &[String], to: &str, mut each: impl FnMut() -> bool) -> io::Result<()> {
+pub fn zip(paths: &[String], to: &str, each: impl FnMut() -> bool) -> io::Result<()> {
+    zip_with(paths, to, cores().min(12), each)
+}
+
+/// As `zip`, with this many processor cores at work on a large file.
+pub fn zip_with(paths: &[String], to: &str, threads: usize, mut each: impl FnMut() -> bool) -> io::Result<()> {
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(to))?;
-    let done = write_zip(paths, to, file, &mut each);
+    let done = write_zip(paths, to, file, threads, &mut each);
     if done.is_err() {
         _ = std::fs::remove_file(open_path(to));
     }
     done
 }
 
-fn write_zip(paths: &[String], to: &str, file: File, each: &mut dyn FnMut() -> bool) -> io::Result<()> {
+/// How much of a file is packed in one go, by one core.
+const PIECE: usize = 1 << 20;
+
+/// One piece packed by itself. Pieces end on a whole byte, so they can be put one after the other and are still one stream.
+fn pack_piece(data: &[u8], last: bool) -> Vec<u8> {
+    let mut packer = flate2::Compress::new(flate2::Compression::new(6), false);
+    let mut out = Vec::with_capacity(data.len() / 2 + 1024);
+    let flush = if last { flate2::FlushCompress::Finish } else { flate2::FlushCompress::Sync };
+    loop {
+        let taken = packer.total_in() as usize;
+        let status = packer.compress_vec(&data[taken..], &mut out, flush);
+        let all_in = packer.total_in() as usize == data.len();
+        match status {
+            Ok(flate2::Status::StreamEnd) => break,
+            Ok(_) if !last && all_in && out.len() < out.capacity() => break, // room was left, so nothing waits inside
+            Ok(_) => out.reserve(out.capacity().max(4096)),
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+/// Fills `piece` from the file as far as it goes.
+fn read_piece(from: &mut File, piece: &mut Vec<u8>) -> io::Result<()> {
+    piece.resize(PIECE, 0);
+    let mut got = 0;
+    while got < PIECE {
+        let n = from.read(&mut piece[got..])?;
+        if n == 0 {
+            break;
+        }
+        got += n;
+    }
+    piece.truncate(got);
+    Ok(())
+}
+
+/// Packs a large file with several cores at once: one reads, the others each pack a piece, and the pieces are written in their
+/// order. Answers the sum of the file and how long it was.
+fn pack_with_many(from: &mut File, to: &mut dyn Write, threads: usize) -> io::Result<(u32, u64)> {
+    use std::sync::mpsc::{channel, sync_channel};
+    let (give, jobs) = sync_channel::<(usize, Vec<u8>, bool)>(threads * 2);
+    let jobs = std::sync::Mutex::new(jobs);
+    let (done, results) = channel::<(usize, Vec<u8>, flate2::Crc, bool)>();
+    let failed: std::sync::Mutex<Option<io::Error>> = std::sync::Mutex::new(None);
+    let mut sum = flate2::Crc::new();
+    let mut size = 0u64;
+    let mut written: io::Result<()> = Ok(());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let (jobs, done) = (&jobs, done.clone());
+            scope.spawn(move || {
+                loop {
+                    let Ok((number, data, last)) = jobs.lock().unwrap().recv() else { break };
+                    let mut sum = flate2::Crc::new();
+                    sum.update(&data);
+                    if done.send((number, pack_piece(&data, last), sum, last)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(done);
+        let failed = &failed;
+        scope.spawn(move || {
+            let mut number = 0;
+            let mut next = Vec::new();
+            if let Err(e) = read_piece(from, &mut next) {
+                *failed.lock().unwrap() = Some(e);
+                return;
+            }
+            loop {
+                // One piece ahead, to know which is the last.
+                let mut after = Vec::new();
+                if let Err(e) = read_piece(from, &mut after) {
+                    *failed.lock().unwrap() = Some(e);
+                    return; // the others see the end of the work and stop
+                }
+                let last = after.is_empty();
+                if give.send((number, std::mem::replace(&mut next, after), last)).is_err() || last {
+                    return;
+                }
+                number += 1;
+            }
+        });
+        // Pieces come back in any order and are written in theirs.
+        let mut waiting: std::collections::BTreeMap<usize, (Vec<u8>, flate2::Crc, bool)> = Default::default();
+        let mut wanted = 0;
+        for (number, packed, piece_sum, last) in results {
+            waiting.insert(number, (packed, piece_sum, last));
+            while let Some((packed, piece_sum, _)) = waiting.remove(&wanted) {
+                if written.is_ok() {
+                    written = to.write_all(&packed);
+                }
+                size += piece_sum.amount() as u64;
+                sum.combine(&piece_sum);
+                wanted += 1;
+            }
+        }
+    });
+    if let Some(e) = failed.into_inner().unwrap() {
+        return Err(e);
+    }
+    written?;
+    Ok((sum.sum(), size))
+}
+
+fn write_zip(paths: &[String], to: &str, file: File, threads: usize, each: &mut dyn FnMut() -> bool) -> io::Result<()> {
     use std::os::windows::fs::MetadataExt;
     let mut out = BufWriter::with_capacity(1 << 20, file);
     let mut entries = Vec::new();
@@ -175,7 +287,12 @@ fn write_zip(paths: &[String], to: &str, file: File, each: &mut dyn FnMut() -> b
             let mut sum = flate2::Crc::new();
             let mut read_all = 0u64;
             let mut counted = Counted { to: &mut out, count: 0 };
-            if method == 8 {
+            if method == 8 && threads > 1 && size > 2 * PIECE as u64 {
+                let (crc, all) = pack_with_many(&mut from, &mut counted, threads)?;
+                sum = flate2::Crc::new();
+                e.crc = crc;
+                read_all = all;
+            } else if method == 8 {
                 let mut packer = flate2::write::DeflateEncoder::new(&mut counted, flate2::Compression::new(6));
                 loop {
                     let n = from.read(&mut buffer)?;
@@ -198,7 +315,7 @@ fn write_zip(paths: &[String], to: &str, file: File, each: &mut dyn FnMut() -> b
                     counted.write_all(&buffer[..n])?;
                 }
             }
-            (e.crc, e.packed, e.size) = (sum.sum(), counted.count, read_all);
+            (e.crc, e.packed, e.size) = (if sum.amount() == 0 && read_all > 0 { e.crc } else { sum.sum() }, counted.count, read_all);
             if !wide && (e.packed >= BIG || e.size >= BIG) {
                 return Err(other("a file grew while it was packed"));
             }
@@ -730,10 +847,19 @@ pub fn unpack(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::R
 }
 
 /// Packs into the new 7z file `to`. When it stops or fails, nothing stays behind.
-pub fn seven(paths: &[String], to: &str, mut each: impl FnMut() -> bool) -> io::Result<()> {
+pub fn seven(paths: &[String], to: &str, each: impl FnMut() -> bool) -> io::Result<()> {
+    seven_with(paths, to, cores().min(8), each)
+}
+
+/// As `seven`, with this many processor cores at work.
+pub fn seven_with(paths: &[String], to: &str, threads: usize, mut each: impl FnMut() -> bool) -> io::Result<()> {
     let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(open_path(to))?;
     let work = || -> io::Result<()> {
         let mut out = sevenz_rust2::ArchiveWriter::new(file).map_err(seven_error)?;
+        if threads > 1 {
+            // A large file is cut into parts of 16 MB, each packed by its own core.
+            out.set_content_methods(vec![sevenz_rust2::encoder_options::Lzma2Options::from_level_mt(6, threads as u32, 16 << 20).into()]);
+        }
         for (path, name, data) in gather(paths) {
             if same_path(&path, to) {
                 continue;
