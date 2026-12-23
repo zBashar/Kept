@@ -54,6 +54,7 @@ Check ($h -ne 0) "the window opens"
 Check ($p.MainWindowTitle -eq "Work - Kept") "it shows the folder: $($p.MainWindowTitle)"
 Shot "details"
 DragTo 300 421 300 197; Shot "drag"; LetGo
+foreach ($n in 1..16) { if (Test-Path "$work\Clients\notes.txt") { break }; Start-Sleep -Milliseconds 500 }
 Check ((Test-Path "$work\Clients\notes.txt") -and -not (Test-Path "$work\notes.txt")) "dragging a file into a folder moves it"
 Keys "^z" 2000; Check (Test-Path "$work\notes.txt") "Ctrl+Z takes the move back"
 DragTo 560 620 300 440; Shot "marquee"; LetGo 300

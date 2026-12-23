@@ -52,6 +52,28 @@ fn profile(factory: &IWICImagingFactory, frame: &IWICBitmapFrameDecode) -> Optio
 }
 
 pub fn read(path: &str) -> Result<Pixels> {
+    let read = read_windows(path);
+    if read.is_err() && extension(path) == ".webp" {
+        // Windows reads WebP only where its add-on is installed.
+        if let Some(p) = read_webp(path) {
+            return Ok(p);
+        }
+    }
+    read
+}
+
+fn read_webp(path: &str) -> Option<Pixels> {
+    let bytes = std::fs::read(long(path).to_string_lossy()).ok()?;
+    let image = webp::Decoder::new(&bytes).decode()?;
+    let step = if image.is_alpha() { 4 } else { 3 };
+    let mut data = Vec::with_capacity(image.width() as usize * image.height() as usize * 4);
+    for p in image.chunks_exact(step) {
+        data.extend([p[2], p[1], p[0], if step == 4 { p[3] } else { 255 }]);
+    }
+    Some(Pixels { width: image.width(), height: image.height(), data, dpi: 96. })
+}
+
+fn read_windows(path: &str) -> Result<Pixels> {
     unsafe {
         let f = factory()?;
         let frame = f.CreateDecoderFromFilename(&long(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
@@ -146,21 +168,14 @@ impl Pixels {
 
     /// As a PNG.
     pub fn save(&self, path: &str) -> Result<()> {
-        self.save_stream(path, false)
+        std::fs::write(long(path).to_string_lossy(), self.bytes(false)?).map_err(failed)
     }
 
-    fn save_stream(&self, path: &str, jpeg: bool) -> Result<()> {
-        unsafe {
-            let stream = factory()?.CreateStream()?;
-            stream.InitializeFromFilename(&long(path), GENERIC_WRITE.0)?;
-            self.encode(&stream.cast()?, jpeg)
-        }
-    }
-
-    fn jpeg(&self) -> Result<Vec<u8>> {
+    /// The picture as the bytes of a JPG or a PNG file.
+    fn bytes(&self, jpeg: bool) -> Result<Vec<u8>> {
         unsafe {
             let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-            self.encode(&stream, true)?;
+            self.encode(&stream, jpeg)?;
             let mut size = 0;
             stream.Seek(0, STREAM_SEEK_END, Some(&mut size))?;
             stream.Seek(0, STREAM_SEEK_SET, None)?;
@@ -169,6 +184,10 @@ impl Pixels {
             stream.Read(out.as_mut_ptr() as *mut _, size as u32, Some(&mut got)).ok()?;
             Ok(out)
         }
+    }
+
+    fn jpeg(&self) -> Result<Vec<u8>> {
+        self.bytes(true)
     }
 
     fn webp(&self) -> Option<Vec<u8>> {
@@ -186,11 +205,16 @@ fn failed(e: std::io::Error) -> Error {
 
 /// `to` must not be there yet. If it does not work, nothing stays behind.
 pub fn picture(from: &str, to: &str) -> Result<()> {
+    use std::io::Write;
     let p = read(from)?;
-    let done = match extension(to).as_str() {
-        ".webp" => p.webp().ok_or_else(|| Error::from_hresult(E_INVALIDARG)).and_then(|b| std::fs::write(long(to).to_string_lossy(), b).map_err(failed)),
-        kind => p.save_stream(to, kind == ".jpg"),
+    let bytes = match extension(to).as_str() {
+        ".webp" => p.webp().ok_or_else(|| Error::from_hresult(E_INVALIDARG))?,
+        kind => p.bytes(kind == ".jpg")?,
     };
+    // Never over a file that is there: the file is made new or not at all.
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(long(to).to_string_lossy()).map_err(failed)?;
+    let done = file.write_all(&bytes).map_err(failed);
+    drop(file);
     if done.is_err() {
         _ = std::fs::remove_file(long(to).to_string_lossy());
     }

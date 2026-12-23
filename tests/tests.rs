@@ -182,7 +182,9 @@ fn pictures(root: &str) {
     let d = job(Kind::Convert, &[&png, &text, &join(&f, "out.jpg")], "", &[".pdf"]);
     let pdf = std::fs::read(join(&f, "Pictures.pdf")).unwrap_or_default();
     let has = |what: &str| pdf.windows(what.len()).filter(|w| *w == what.as_bytes()).count();
-    check!(d.made.len() == 1 && has("/Count 2") == 1 && has("/DCTDecode") == 2 && has("/MediaBox[0 0 45.00 30.00]") == 2 && pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
+    check!(d.made.len() == 1 && has("/Count 2") == 1 && has("/DCTDecode") == 2);
+    check!(has("/MediaBox[0 0 45.00 30.00]") == 2);
+    check!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
     // The table at the end points at the start of every object.
     let table = String::from_utf8_lossy(&pdf[pdf.len() - 400..]).to_string();
     let starts: Vec<usize> = table.lines().filter(|l| l.ends_with(" 00000 n ")).map(|l| l[..10].parse().unwrap()).collect();
