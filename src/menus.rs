@@ -59,6 +59,7 @@ const SOUND: u32 = 137;
 const FIND_DOUBLES: u32 = 138;
 const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
+const COLUMNS: u32 = 39;
 const COPY_PACKED: u32 = 38;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
@@ -147,6 +148,7 @@ impl Window {
             check(LARGE, &format!("{}\tCtrl+Shift+2", tr("Large icons")), (128..256).contains(&now)),
             check(MEDIUM, &format!("{}\tCtrl+Shift+3", tr("Medium icons")), (1..128).contains(&now)),
             check(DETAILS, &format!("{}\tCtrl+Shift+6", tr("Details")), now == 0),
+            check(COLUMNS, &format!("{}\tCtrl+Shift+7", tr("Columns")), now < 0),
             gap(),
             check(PREVIEW, &format!("{}\tAlt+P", tr("Preview")), self.preview),
             check(HIDDEN, tr("Hidden files"), a.settings.hidden),
@@ -247,6 +249,7 @@ impl Window {
             SORT..UP => self.set_sort(Sort::from((id - SORT) as i32), v.down),
             UP | DOWN => self.set_sort(v.sort, id == DOWN),
             DETAILS => self.set_view(0),
+            COLUMNS => self.set_view(-1),
             MEDIUM => self.set_view(96),
             LARGE => self.set_view(176),
             HUGE => self.set_view(256),

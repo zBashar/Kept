@@ -27,17 +27,29 @@ pub struct Grid {
     pub top: f32,
     pub all: f32,
     pub details: bool,
+    /// Column view: how wide the folders above are, left of the files, and how many of them.
+    pub beside: f32,
+    pub above: usize,
+    /// Column view: names only.
+    pub narrow: bool,
 }
+
+/// The width of one folder above, in column view.
+pub const BESIDE: f32 = 210.;
 
 pub const TOP: f32 = TITLE + NAV + TOOLS;
 
 impl Grid {
     pub fn of(w: &Window, t: &Tab) -> Grid {
         let (left, right) = (w.sidebar + 4., w.width - 8. - if w.preview { w.pane + 4. } else { 0. });
-        let details = !t.drives() && (t.view.icons == 0 || !t.query.is_empty());
-        let area = rect(left, TOP + if details { HEADER } else { 1. }, right.max(left + 60.), (w.height - STATUS).max(TOP + 60.));
+        let details = !t.drives() && (t.view.icons <= 0 || !t.query.is_empty());
+        // Column view: as many of the folders above as fit, and at least 300 for this one.
+        let above = if t.view.icons < 0 && details && t.query.is_empty() { (((right - left - 300.) / BESIDE).max(0.) as usize).min(3).min(t.path.trim_end_matches('\\').matches('\\').count() + 1) } else { 0 };
+        let beside = above as f32 * BESIDE;
+        let narrow = t.view.icons < 0 && details && t.query.is_empty();
+        let area = rect(left + beside, TOP + if details && !narrow { HEADER } else { 1. }, right.max(left + beside + 60.), (w.height - STATUS).max(TOP + 60.));
         let (space, count) = (area.w(), t.items.len());
-        let mut g = Grid { area, columns: 1, details, ..Default::default() };
+        let mut g = Grid { area, columns: 1, details, beside, above, narrow, ..Default::default() };
         if details {
             (g.width, g.height, g.left, g.top) = (space - 16., w.look.row, 6., 4.);
         } else {
@@ -65,6 +77,9 @@ impl Grid {
     /// Where name, modified, type and size start, and the end. Without room some have no width.
     pub fn edges(&self) -> [f32; 5] {
         let (left, right) = (self.area.l + self.left, self.area.l + self.left + self.width);
+        if self.narrow {
+            return [left, right, right, right, right];
+        }
         let mut w = app().settings.columns;
         for least in [1, 0, 2] {
             if self.width - w.iter().sum::<f32>() < 220. {
@@ -560,15 +575,16 @@ impl Window {
 
     fn paint_files(&self, g: &Grid) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
-        let panel = rect(g.area.l, TOP, g.area.r, g.area.b);
+        let panel = rect(g.area.l - g.beside, TOP, g.area.r, g.area.b);
         c.fill(panel, look.panel, look.panel_radius);
         c.stroke(panel, look.panel_line, look.panel_radius, 1.);
         self.add(Hot::List, panel, usize::MAX, "");
+        self.paint_above(g, panel);
         if self.is_drop(&t.path) {
             c.stroke(panel, look.accent, look.panel_radius, 2.);
         }
         let x = g.edges();
-        if g.details {
+        if g.details && !g.narrow {
             let (y, ends) = (panel.t, panel.t + HEADER);
             c.push(rect(panel.l, y, panel.r, ends));
             for (i, name) in [tr("Name"), tr("Date modified"), tr("Type"), tr("Size")].into_iter().enumerate() {
@@ -647,6 +663,70 @@ impl Window {
         }
     }
 
+    /// Column view: the folders above this one, each in a column of its own, with the way down marked.
+    fn paint_above(&self, g: &Grid, panel: Rect) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
+        let mut above = self.above.borrow_mut();
+        // The nearest one is the last. "C:\\" has "" above it, which is This PC and is left out.
+        let mut wanted: Vec<String> = Vec::new();
+        let mut at = t.path.as_str();
+        while wanted.len() < g.above {
+            let up = parent(at);
+            if up.is_empty() || up == at {
+                break;
+            }
+            wanted.insert(0, up.to_string());
+            at = up;
+        }
+        above.retain(|a| wanted.iter().any(|w| *w == a.path));
+        let hidden = app().settings.hidden;
+        for (i, path) in wanted.iter().enumerate() {
+            if above.get(i).is_none_or(|a| a.path != *path) {
+                let mut items = Vec::new();
+                crate::files::read_folder(path, hidden, &mut items);
+                crate::files::sort_items(&mut items, Sort::Name, false);
+                let at = i.min(above.len());
+                above.insert(at, Above { path: path.clone(), items, scroll: -1. });
+            }
+        }
+        above.truncate(wanted.len());
+        let row = look.row;
+        for (i, a) in above.iter_mut().enumerate() {
+            let col = rect(panel.l + i as f32 * BESIDE, panel.t + 1., panel.l + (i + 1) as f32 * BESIDE, panel.b - 1.);
+            let down = wanted.get(i + 1).map_or(t.path.as_str(), |p| p.as_str());
+            let child = a.items.iter().position(|item| same_path(&join(&a.path, &item.name), down));
+            let all = a.items.len() as f32 * row + 8.;
+            if a.scroll < 0. {
+                // First shown: the way down in the middle.
+                a.scroll = child.map_or(0., |n| n as f32 * row - col.h() / 2. + row);
+            }
+            a.scroll = a.scroll.clamp(0., (all - col.h()).max(0.));
+            c.push(col);
+            let first = (a.scroll / row) as usize;
+            let last = (((a.scroll + col.h()) / row) as usize + 1).min(a.items.len());
+            for n in first..last {
+                let item = &a.items[n];
+                let r = rect(col.l + 4., col.t + 4. + n as f32 * row - a.scroll, col.r - 5., col.t + 4. + (n + 1) as f32 * row - a.scroll);
+                let index = i << 24 | n;
+                if Some(n) == child {
+                    c.fill(r.inset(0., 1.), look.selected, look.radius);
+                } else if self.is(Hot::Above, index) {
+                    c.fill(r.inset(0., 1.), look.hover, look.radius);
+                }
+                let middle = (r.t + r.b) / 2.;
+                let path = join(&a.path, &item.name);
+                self.draw_item(&path, item, rect(r.l + 8., middle - 8., r.l + 24., middle + 8.), 16., false, 1.);
+                c.text(&item.name, rect(r.l + 32., r.t + 2., r.r - if item.folder() { 18. } else { 6. }, r.b - 2.), Font::Body, if item.folder() { look.text } else { look.dim });
+                if item.folder() {
+                    c.icon(glyph::CHEVRON_RIGHT, rect(r.r - 18., r.t, r.r - 4., r.b), 8., look.faint);
+                }
+                self.add(Hot::Above, r, index, "");
+            }
+            c.pop();
+            c.line(dot(col.r - 0.5, col.t + 6.), dot(col.r - 0.5, col.b - 6.), look.line, 1.);
+        }
+    }
+
     fn back(&self, index: usize, item: &Item, path: &str, r: Rect, radius: f32) {
         let (c, look) = (&self.canvas, &self.look);
         let over = self.is(Hot::List, index) && self.hold != Hold::Marquee;
@@ -688,6 +768,9 @@ impl Window {
         self.draw_item(&path, item, rect(r.l + 12., middle - 8., r.l + 28., middle + 8.), 16., false, faded);
         let name = rect(r.l + 36., r.t + 2., x[1], r.b - 2.);
         for (i, cell) in [date_text(item.modified), item.kind.to_string(), if item.folder() && item.total == 0 { String::new() } else { size_text(item.size) }].iter().enumerate() {
+            if x[i + 2] - x[i + 1] < 10. {
+                continue;
+            }
             c.text_in(cell, rect(x[i + 1] + 8., r.t, x[i + 2] - 10., r.b), Font::Small, dim, if i == 2 { Align::Right } else { Align::Left }, false);
         }
         if self.renaming == path && self.field == Some(Which::Rename) {
@@ -855,8 +938,8 @@ impl Window {
         if t.path.is_empty() || !t.query.is_empty() {
             return;
         }
-        self.button(Hot::ViewList, glyph::LIST, rect(self.width - 72., y + 3., self.width - 44., self.height - 3.), tr("Details (Ctrl+Shift+6)"), true, t.view.icons == 0);
-        self.button(Hot::ViewGrid, glyph::GRID, rect(self.width - 40., y + 3., self.width - 12., self.height - 3.), tr("Large icons (Ctrl+Shift+2)"), true, t.view.icons != 0);
+        self.button(Hot::ViewList, glyph::LIST, rect(self.width - 72., y + 3., self.width - 44., self.height - 3.), tr("Details (Ctrl+Shift+6)"), true, t.view.icons <= 0);
+        self.button(Hot::ViewGrid, glyph::GRID, rect(self.width - 40., y + 3., self.width - 12., self.height - 3.), tr("Large icons (Ctrl+Shift+2)"), true, t.view.icons > 0);
     }
 
     /// The space bar: the selected file, large.

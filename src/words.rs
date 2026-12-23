@@ -123,6 +123,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Copied {} out of the ZIP. Paste it where you want it.", "نُسخ {} من ملف ZIP. الصقه حيث تريد."),
     ("Stopped", "أُوقف"),
     ("Open", "فتح"),
+    ("Columns", "أعمدة"),
     ("Copy", "نسخ"),
     ("Hidden files", "الملفات المخفية"),
     ("Folder sizes", "أحجام المجلدات"),

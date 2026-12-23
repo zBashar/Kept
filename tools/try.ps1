@@ -77,6 +77,9 @@ Keys "%{UP}" 1200; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "A
 Keys "^+2" 3000; Keys "poster 2" 1200; Keys "%p" 2500; Shot "icons"
 Keys " " 2000; Shot "look"; Keys "{ESC}"
 Keys "%p"; Keys "^+6"
+Keys "clients" 800; Keys "{ENTER}" 2000; Keys "^+7" 2000; Shot "columns"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Clients - Kept") "column view: $($p.MainWindowTitle)"
+Keys "{LEFT}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Work - Kept") "the left arrow goes up in column view: $($p.MainWindowTitle)"; Shot "columns-up"
+Keys "^+6" 800
 Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
 Keys "^t" 2000; Shot "pc"
 Keys "^l"; Keys "c:\windows{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Windows - Kept") "an address can be typed: $($p.MainWindowTitle)"

@@ -92,6 +92,14 @@ impl Tab {
     }
 }
 
+/// Column view: one folder above the open one.
+pub struct Above {
+    pub path: String,
+    pub items: Vec<Item>,
+    /// Below zero until it is first shown.
+    pub scroll: f32,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Hot {
     #[default]
@@ -126,6 +134,8 @@ pub enum Hot {
     Place,
     PlaceEdge,
     List,
+    /// Column view: a line in one of the folders above. The column is in the high part of the index.
+    Above,
     Column,
     ColumnEdge,
     Scroll,
@@ -213,6 +223,8 @@ pub struct Window {
     // Filled while painting.
     pub zones: RefCell<Vec<Zone>>,
     pub crumbs: RefCell<Vec<String>>,
+    /// Column view: what is in the folders above, read when first shown.
+    pub above: RefCell<Vec<Above>>,
     pub wanted: RefCell<Vec<Wanted>>,
     pub moving: Cell<bool>,
     pub rename_box: Cell<Rect>,
@@ -466,6 +478,7 @@ impl Window {
                 preview,
                 zones: RefCell::default(),
                 crumbs: RefCell::default(),
+                above: RefCell::default(),
                 wanted: RefCell::default(),
                 moving: Cell::new(false),
                 rename_box: Cell::default(),
@@ -750,6 +763,13 @@ impl Window {
                     }
                     let mut lines = 3u32;
                     _ = SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(&mut lines as *mut _ as *mut _), Default::default());
+                    if self.hot.hot == Hot::Above {
+                        if let Some(a) = self.above.borrow_mut().get_mut(self.hot.index >> 24) {
+                            a.scroll = (a.scroll - notches * lines.min(10) as f32 * 34.).max(0.);
+                        }
+                        self.redraw();
+                        return Some(0);
+                    }
                     self.scroll_by(-notches * if lines == u32::MAX { self.height * 0.7 } else { lines as f32 * 34. });
                     Some(0)
                 }
@@ -989,7 +1009,8 @@ impl Window {
         t.query.clear();
         t.whole = false;
         t.packed = false;
-        t.view = view;
+        // Column view goes along from folder to folder.
+        t.view = if t.view.icons < 0 { View { icons: -1, ..view } } else { view };
         t.items.clear();
         (t.focus, t.anchor, t.scroll, t.scroll_to) = (None, None, 0., 0.);
         t.pick.clear();
@@ -1044,6 +1065,7 @@ impl Window {
         t.cancel = Arc::new(AtomicBool::new(false));
         if !keep {
             t.error = 0;
+            self.above.borrow_mut().clear();
         }
         if t.drives() {
             t.loading = drives.is_empty();
@@ -1665,6 +1687,19 @@ impl Window {
         self.redraw();
     }
 
+    /// Column view: a press on a line in a folder above goes there. A file is shown selected in its folder.
+    pub fn press_above(&mut self, index: usize) {
+        let found = self.above.borrow().get(index >> 24).and_then(|a| a.items.get(index & 0xFF_FFFF).map(|i| (a.path.clone(), i.name.clone(), i.folder())));
+        let Some((folder, name, is_folder)) = found else { return };
+        let path = join(&folder, &name);
+        if is_folder {
+            self.go(&path);
+        } else {
+            self.go(&folder);
+            self.tab_mut().pick = vec![path];
+        }
+    }
+
     pub fn toggle_preview(&mut self) {
         self.preview = !self.preview;
         if let Some(f) = self.tab().focus.filter(|_| self.tab().chosen() > 0) {
@@ -1685,7 +1720,7 @@ impl Window {
 
     pub fn zoom(&mut self, steps: i32) {
         const SIZES: [i32; 6] = [0, 64, 96, 128, 176, 256];
-        let at = SIZES.iter().rposition(|&s| s <= self.tab().view.icons).unwrap_or(0) as i32;
+        let at = SIZES.iter().rposition(|&s| s <= self.tab().view.icons.max(0)).unwrap_or(0) as i32;
         self.set_view(SIZES[(at + steps).clamp(0, 5) as usize]);
     }
 

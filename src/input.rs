@@ -291,6 +291,7 @@ impl Window {
                 (VK_2, true) => self.set_view(176),
                 (VK_3, true) => self.set_view(96),
                 (VK_6, true) => self.set_view(0),
+                (VK_7, true) => self.set_view(-1),
                 (VK_A, false) => self.select_all(),
                 (VK_C, false) => self.copy_files(false),
                 (VK_X, false) => self.copy_files(true),
@@ -326,6 +327,12 @@ impl Window {
             }),
             VK_LEFT if columns > 1 => self.move_to(focus - 1),
             VK_RIGHT if columns > 1 => self.move_to(focus + 1),
+            VK_LEFT if self.tab().view.icons < 0 => self.go_up(),
+            VK_RIGHT if self.tab().view.icons < 0 => {
+                if self.tab().focus.is_some_and(|f| self.tab().items[f].folder()) {
+                    self.open_selected();
+                }
+            }
             VK_LEFT | VK_RIGHT => {}
             VK_HOME => self.move_to(0),
             VK_END => self.move_to(count - 1),
@@ -480,6 +487,7 @@ impl Window {
                 self.drag(at);
             }
             Hot::List => self.press_list(at, twice),
+            Hot::Above => self.press_above(hot.index),
             _ => {}
         }
         self.redraw();
