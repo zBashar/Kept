@@ -103,6 +103,34 @@ fn own_icon(name: &str) -> bool {
 pub const FOLDER_COLORS: [(&str, u32); 9] =
     [("Red", 0xE5534B), ("Orange", 0xEE8B3A), ("Yellow", 0xEFC044), ("Green", 0x57B26A), ("Teal", 0x3DB4B0), ("Blue", 0x4C8DF0), ("Purple", 0x9A6BE8), ("Pink", 0xE96AA8), ("Grey", 0x8B94A0)];
 
+/// The folders Kept can draw, and last the one of Windows.
+pub const FOLDER_LOOKS: [&str; 5] = ["Soft", "Flat", "Line", "Glass", "As Windows"];
+/// The colour of a folder that was given none.
+pub const FOLDER_YELLOW: u32 = 0xF2B63C;
+
+thread_local! {
+    /// Which folders are plain ones, so that Kept may draw them: not Desktop, Downloads and others with a picture of their own.
+    static PLAIN: std::cell::RefCell<std::collections::HashMap<String, bool>> = Default::default();
+}
+
+fn plain_folder(path: &str) -> bool {
+    if path.len() <= 3 || path.starts_with("::") {
+        return false;
+    }
+    PLAIN.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.len() > 4000 {
+            p.clear();
+        }
+        *p.entry(path.to_string()).or_insert_with(|| {
+            std::fs::metadata(crate::archive::open_path(path)).is_ok_and(|m| {
+                use std::os::windows::fs::MetadataExt;
+                m.is_dir() && m.file_attributes() & (1 | SYSTEM) == 0
+            })
+        })
+    })
+}
+
 impl Window {
     // ------------------------------------------------------------ pictures
 
@@ -148,10 +176,57 @@ impl Window {
         let at = |a: f32, b: f32, c: f32, d: f32| rect(x + a * side, y + b * side, x + c * side, y + d * side);
         let shade = |m: f32| Color { r: color.r * m, g: color.g * m, b: color.b * m, a: opacity };
         let light = |m: f32| Color { r: color.r + (1. - color.r) * m, g: color.g + (1. - color.g) * m, b: color.b + (1. - color.b) * m, a: opacity };
-        self.canvas.fill(at(0.04, 0.14, 0.48, 0.5), shade(0.78), side * 0.07);
-        self.canvas.fill(at(0.04, 0.23, 0.96, 0.7), shade(0.78), side * 0.07);
-        self.canvas.fill(at(0.04, 0.33, 0.96, 0.87), light(0.12), side * 0.07);
-        self.canvas.fill(at(0.09, 0.36, 0.91, 0.38), light(0.4), 0.);
+        let c = &self.canvas;
+        let design = app().settings.theme.folder;
+        match design {
+            1 => {
+                // Flat: two plain tones, straight edges.
+                let round = (side * 0.04).min(3.);
+                c.fill(at(0.08, 0.2, 0.46, 0.4), shade(0.75), round);
+                c.fill(at(0.08, 0.27, 0.92, 0.83), shade(0.75), round);
+                c.fill(at(0.08, 0.36, 0.92, 0.83), Color { a: opacity, ..color }, round);
+            }
+            2 => {
+                // Line: an outline with a light fill.
+                let width = (side * 0.05).clamp(1., 6.);
+                let tint = Color { a: opacity * 0.22, ..color };
+                let line = Color { a: opacity, ..color };
+                c.fill(at(0.11, 0.19, 0.5, 0.45), tint, side * 0.07);
+                c.stroke(at(0.11, 0.19, 0.5, 0.45), line, side * 0.07, width);
+                c.fill(at(0.11, 0.28, 0.89, 0.83), tint, side * 0.08);
+                c.stroke(at(0.11, 0.28, 0.89, 0.83), line, side * 0.08, width);
+                c.fill(at(0.11, 0.4, 0.89, 0.4 + width / side), line, 0.);
+            }
+            3 => {
+                // Glass: a see-through front over a solid back.
+                c.fill(at(0.09, 0.16, 0.5, 0.5), shade(0.88), side * 0.1);
+                c.fill(at(0.09, 0.25, 0.91, 0.8), shade(0.88), side * 0.1);
+                c.fill(at(0.22, 0.3, 0.78, 0.46), Color { r: 1., g: 1., b: 1., a: opacity * 0.9 }, side * 0.05);
+                let front = light(0.3);
+                c.fill(at(0.06, 0.39, 0.94, 0.86), Color { a: opacity * 0.82, ..front }, side * 0.12);
+                c.stroke(at(0.06, 0.39, 0.94, 0.86), Color { r: 1., g: 1., b: 1., a: opacity * 0.5 }, side * 0.12, (side * 0.016).max(0.75));
+            }
+            _ => {
+                // Soft: rounded, with a light edge on top.
+                c.fill(at(0.09, 0.16, 0.5, 0.5), shade(0.8), side * 0.09);
+                c.fill(at(0.09, 0.25, 0.91, 0.7), shade(0.8), side * 0.09);
+                c.fill(at(0.09, 0.34, 0.91, 0.84), light(0.1), side * 0.09);
+                c.fill(at(0.15, 0.375, 0.85, 0.4), light(0.5), side * 0.0125);
+            }
+        }
+    }
+
+    /// The colour in which Kept draws this folder itself, if it does: one that was given a colour, or any plain one unless the
+    /// folders of Windows were chosen.
+    fn own_folder(&self, path: &str, plain: bool) -> Option<Color> {
+        if let Some(c) = self.folder_color(path) {
+            return Some(c);
+        }
+        let (design, accent) = (app().settings.theme.folder, self.look.accent);
+        if design >= 4 || !plain {
+            return None;
+        }
+        Some(if design == 2 { accent } else { rgb(FOLDER_YELLOW, 1.) })
     }
 
     fn folder_color(&self, path: &str) -> Option<Color> {
@@ -164,7 +239,7 @@ impl Window {
 
     fn draw_item(&self, path: &str, item: &Item, r: Rect, size: f32, large: bool, opacity: f32) {
         if item.folder()
-            && let Some(c) = self.folder_color(path)
+            && let Some(c) = self.own_folder(path, path.len() > 3 && item.attributes & (1 | SYSTEM) == 0)
         {
             self.draw_folder(r, c, opacity);
             return;
@@ -194,7 +269,7 @@ impl Window {
     }
 
     fn draw_place(&self, path: &str, r: Rect) {
-        if let Some(c) = self.folder_color(path) {
+        if let Some(c) = self.own_folder(path, plain_folder(path)) {
             return self.draw_folder(r, c, 1.);
         }
         self.draw_picture(self.picture(if path.is_empty() { COMPUTER } else { path }, None, r.w(), false, false).and_then(|p| p.bitmap.as_ref()), r, 1.);
@@ -906,7 +981,7 @@ impl Window {
 
     fn paint_large(&self, path: &str, item: &Item, r: Rect, size: f32) -> (String, Vec<u32>) {
         if item.folder()
-            && let Some(color) = self.folder_color(path)
+            && let Some(color) = self.own_folder(path, path.len() > 3 && item.attributes & (1 | SYSTEM) == 0)
         {
             let side = r.w().min(r.h()).min(200.);
             let (x, y) = ((r.l + r.r - side) / 2., (r.t + r.b - side) / 2.);

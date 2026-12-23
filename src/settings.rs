@@ -147,6 +147,7 @@ impl Settings {
                 "font" => s.theme.font = value.into(),
                 "text" => s.theme.text = n.clamp(85, 150) as f32 / 100.,
                 "room" => s.theme.room = n.clamp(0, 2) as usize,
+                "folders" => s.theme.folder = n.clamp(0, 4) as usize,
                 "pin" => s.pins.push(value.into()),
                 "tab" => s.tabs.push(value.into()),
                 "current" => s.tab = n.max(0) as usize,
@@ -212,6 +213,7 @@ impl Settings {
         }
         put("text", &((t.text * 100.).round() as i32).to_string());
         put("room", &t.room.to_string());
+        put("folders", &t.folder.to_string());
         self.pins.iter().for_each(|p| put("pin", p));
         self.tabs.iter().for_each(|p| put("tab", p));
         put("current", &self.tab.to_string());

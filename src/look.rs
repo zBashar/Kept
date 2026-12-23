@@ -87,6 +87,8 @@ pub struct Theme {
     /// 0: the colours of Windows, else a place in PALETTES.
     pub palette: usize,
     pub accent: Option<u32>,
+    /// Which folder Kept draws: 0 soft, 1 flat, 2 line, 3 glass, 4 the one of Windows.
+    pub folder: usize,
     /// Empty: the font of Windows.
     pub font: String,
     /// 1 is the size Windows uses.
@@ -96,7 +98,7 @@ pub struct Theme {
 }
 impl Default for Theme {
     fn default() -> Self {
-        Theme { style: Style::Windows, dark: None, palette: 0, accent: None, font: String::new(), text: 1., room: 1 }
+        Theme { style: Style::Windows, dark: None, palette: 0, accent: None, folder: 0, font: String::new(), text: 1., room: 1 }
     }
 }
 

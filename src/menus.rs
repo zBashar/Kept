@@ -48,6 +48,7 @@ const ACCENT: u32 = 70; // as Windows, the nine, another one
 const FONT: u32 = 90;
 const OTHER_FONT: u32 = 91;
 const SIZE: u32 = 95; // five
+const FOLDER_LOOK: u32 = 100; // five
 const ROOM: u32 = 105; // three
 const COLOR: u32 = 110; // none, the nine, another one
 const CONVERT: u32 = 130; // four
@@ -241,6 +242,7 @@ impl Window {
             gap(),
             group(tr("Colours"), palettes),
             group(tr("Accent colour"), colors(ACCENT, tr("As the colours say"), t.accent)),
+            group(tr("Folders"), crate::paint::FOLDER_LOOKS.iter().enumerate().map(|(i, n)| check(FOLDER_LOOK + i as u32, tr(n), t.folder == i)).collect()),
             group(tr("Font"), fonts),
             group(tr("Text size"), sizes),
             group(tr("Language"), {
@@ -426,6 +428,7 @@ impl Window {
                     ACCENT => t.accent = None,
                     ACCENT..FONT => t.accent = Some(FOLDER_COLORS[(id - ACCENT - 1) as usize].1),
                     FONT => t.font.clear(),
+                    FOLDER_LOOK..ROOM => t.folder = (id - FOLDER_LOOK) as usize,
                     SIZE..ROOM => t.text = SIZES[(id - SIZE) as usize].0,
                     ROOM..COLOR => t.room = (id - ROOM) as usize,
                     _ => {}
