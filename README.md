@@ -47,4 +47,4 @@ These stay with Windows: the taskbar, the desktop and Start, the Open and Save w
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Kept uses the `windows` crates (MIT or Apache 2.0), `memchr` (MIT or Unlicense), `flate2` with `miniz_oxide` (MIT, Apache 2.0 or Zlib), `qrcodegen` (MIT), `sevenz-rust2` with `lzma-rust2` (Apache 2.0) and libwebp through the `webp` crate (BSD 3-Clause, Copyright 2010 Google Inc.).
+MIT, see [LICENSE](LICENSE). Kept uses the `windows` crates (MIT or Apache 2.0), `memchr` (MIT or Unlicense), `flate2` (MIT or Apache 2.0) with `zlib-rs` (Zlib), `qrcodegen` (MIT), `sevenz-rust2` with `lzma-rust2` (Apache 2.0) and libwebp through the `webp` crate (BSD 3-Clause, Copyright 2010 Google Inc.).

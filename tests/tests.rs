@@ -781,9 +781,12 @@ fn packing_speed(root: &str) {
     let out = join(&f, "out");
     check!(kept::archive::unzip(&zip, &out, || true).is_ok());
     check!(paths.iter().enumerate().all(|(i, p)| std::fs::read(p).unwrap() == std::fs::read(join(&out, &format!("ملف {i}.psd"))).unwrap()));
-    let listed = std::process::Command::new("tar").args(["-tf", &zip]).output().map_or(0, |o| if o.status.success() { o.stdout.iter().filter(|&&b| b == b'\n').count() } else { 0 });
-    println!("PACKING Windows reads {listed} names in it");
-    check!(listed == 22);
+    // And Windows' own reader unpacks every file of it in full.
+    let script = "Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [IO.Compression.ZipFile]::OpenRead($env:KEPT_ZIP); $n = 0; $all = 0; foreach ($e in $z.Entries) { $s = $e.Open(); $m = New-Object IO.MemoryStream; $s.CopyTo($m); $all += $m.Length; $n++; $s.Close() }; \"$n $all\"";
+    let told = std::process::Command::new("powershell").args(["-NoProfile", "-Command", script]).env("KEPT_ZIP", &zip).output().map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    println!("PACKING Windows unpacks: {told}");
+    let whole: u64 = paths.iter().map(|p| std::fs::metadata(p).map_or(0, |m| m.len())).sum();
+    check!(told == format!("22 {whole}"));
     _ = std::fs::remove_dir_all(&out);
     let few: Vec<String> = paths[..3].to_vec();
     let (_, one7, ok) = timed("one.7z", &|to| kept::archive::seven_with(&few, to, 1, || true));
