@@ -60,10 +60,6 @@ Each of these is one switch, off at first, and turning it off puts everything ba
 
 - Kept in place of File Explorer, with Windows + E
 - Kept for the Open and Save windows of other programs
-- A Start menu: press the Windows key, type a name, press Enter
-- A clipboard history on Windows + V, with pictures, files, pins and emoji
-
-<img src="docs/clipboard.png" width="49%" alt="The clipboard history, light and dark"> <img src="docs/start.png" width="49%" alt="Kept's Start menu, with a list of programs and a search for Notepad">
 
 **Works with your other tools**
 - [Snipt](https://github.com/zBashar/Snipt), [Typt](https://github.com/zBashar/Typt) and [Kashkool](https://astonishing-rugelach-2c60c1.netlify.app) each get a button with their actions for the selected file
@@ -89,7 +85,7 @@ The first list of a whole disk takes a few minutes, once. After that it keeps it
 
 More (`···`) > "Use Kept in place of File Explorer". Folders opened anywhere, Windows + E and the folder button on the taskbar then open Kept. It changes only settings of the signed-in person, and the same line takes all of them back. So does "Kept in place of File Explorer" in Settings > Apps. Turn it off before deleting Kept. If Kept is missing or does not answer, the folder opens in File Explorer.
 
-These stay with Windows: the taskbar, the desktop, the Recycle Bin, Control Panel and other places that are not real folders. Start and the Open and Save windows of programs have switches of their own, in Settings > Windows.
+These stay with Windows: the taskbar, the desktop and Start, the Recycle Bin, Control Panel and other places that are not real folders. The Open and Save windows of programs have a switch of their own, in Settings > Windows.
 
 ## Good to know
 
