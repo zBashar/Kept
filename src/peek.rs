@@ -1,0 +1,293 @@
+//! What a file looks like before it is opened: at the side of the list, and large with the space bar.
+//! Only the file itself shows. Its details come with the small "i".
+use crate::app::*;
+use crate::base::*;
+use crate::files::*;
+use crate::look::*;
+use crate::window::*;
+use crate::words::tr;
+
+/// Files that are read as words.
+const WORDS: [&str; 40] = [
+    ".txt", ".md", ".json", ".xml", ".csv", ".log", ".ini", ".css", ".js", ".ts", ".jsx", ".tsx", ".html", ".htm", ".rs", ".py", ".c", ".h", ".cpp", ".cs", ".java", ".go", ".php", ".rb", ".sh", ".yml", ".yaml", ".toml", ".bat", ".cmd",
+    ".ps1", ".srt", ".vtt", ".sql", ".cfg", ".conf", ".gitignore", ".env", ".tex", ".rtf",
+];
+
+/// The first part of a text file, whatever way its letters are stored.
+pub fn words_of(path: &str) -> String {
+    use std::io::Read;
+    let mut data = Vec::new();
+    if let Ok(file) = std::fs::File::open(crate::archive::open_path(path)) {
+        _ = file.take(48 << 10).read_to_end(&mut data);
+    }
+    let text = if data.starts_with(&[0xFF, 0xFE]) {
+        String::from_utf16_lossy(&data[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<u16>>())
+    } else {
+        String::from_utf8_lossy(data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&data)).into_owned()
+    };
+    text.replace('\t', "    ").replace('\r', "")
+}
+
+pub fn is_words(name: &str) -> bool {
+    WORDS.contains(&extension(name).as_str())
+}
+
+impl Window {
+    /// The file itself in this room. Answers its dimensions and colours where it is a picture.
+    pub(crate) fn paint_peek(&self, path: &str, item: &Item, r: Rect, size: f32) -> (String, Vec<u32>) {
+        let (c, look) = (&self.canvas, &self.look);
+        if !item.folder() && is_words(&item.name) {
+            let key = format!("{path}|{}|{}", item.modified, item.size);
+            let mut kept = self.peek_words.borrow_mut();
+            if kept.0 != key {
+                *kept = (key, words_of(path));
+            }
+            // A sheet of paper with the first lines on it.
+            c.fill(r, look.field, look.radius);
+            c.stroke(r, look.field_line, look.radius, 1.);
+            let inner = r.inset(14., 12.);
+            if kept.1.trim().is_empty() {
+                c.text_in(tr("This file is empty"), inner, Font::Small, look.faint, Align::Center, false);
+            } else {
+                c.text_in(&kept.1, inner, Font::Small, look.text, Align::Left, true);
+            }
+            return Default::default();
+        }
+        if !item.folder() && is_played(&item.name) && r.h() > 120. {
+            self.paint_played(path, item, r, size);
+            return Default::default();
+        }
+        self.paint_large(path, item, r, size)
+    }
+
+    /// The small "i" that brings the details and takes them away again.
+    pub(crate) fn info_button(&self, corner: Dot, on: bool) {
+        let (c, look) = (&self.canvas, &self.look);
+        let warm = self.warm(Hot::Info, 0);
+        let at = dot(corner.x - 14., corner.y - 14.);
+        c.circle(at, 11., if on { look.accent } else { alpha(look.text, 0.06 + 0.1 * warm) });
+        c.text_in("i", rect(at.x - 11., at.y - 10., at.x + 11., at.y + 10.), Font::Strong, if on { look.on_accent } else { alpha(look.text, 0.45 + 0.5 * warm) }, Align::Center, false);
+        self.add(Hot::Info, rect(at.x - 13., at.y - 13., at.x + 13., at.y + 13.), 0, tr("Details"));
+    }
+
+    pub fn toggle_details(&mut self) {
+        let mut a = app();
+        a.settings.details = !a.settings.details;
+        a.settings.save();
+        drop(a);
+        self.redraw();
+    }
+}
+
+// ---------------------------------------------------------------- video and sound
+
+use windows::Win32::Foundation::*;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{Interface, PCWSTR, w};
+
+/// What Windows can usually play by itself.
+const PLAYED: [&str; 16] = [".mp4", ".mov", ".m4v", ".mkv", ".avi", ".wmv", ".webm", ".3gp", ".wav", ".wma", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus"];
+const SOUND: [&str; 8] = [".wav", ".wma", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus"];
+
+pub fn is_played(name: &str) -> bool {
+    PLAYED.contains(&extension(name).as_str())
+}
+
+/// A file that plays in the preview. Windows' own player does the work, and is only loaded when something is played.
+pub struct Player {
+    pub path: String,
+    player: IMFPMediaPlayer,
+    /// Where the picture of a video goes: a small window of its own that lies on the preview.
+    screen: Option<HWND>,
+    placed: std::cell::Cell<[i32; 4]>,
+    /// The last frame of the window in which this file was still previewed.
+    pub seen: std::cell::Cell<u64>,
+}
+
+impl Player {
+    fn start(owner: HWND, path: &str, video: bool) -> Option<Player> {
+        type Create = unsafe extern "system" fn(PCWSTR, i32, u32, *mut std::ffi::c_void, HWND, *mut *mut std::ffi::c_void) -> windows::core::HRESULT;
+        unsafe {
+            let create: Create = std::mem::transmute(GetProcAddress(LoadLibraryW(w!("mfplay.dll")).ok()?, windows::core::s!("MFPCreateMediaPlayer"))?);
+            let screen = if video { CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("Static"), None, WS_POPUP | WS_DISABLED, 0, 0, 16, 16, Some(owner), None, None, None).ok() } else { None };
+            let mut out = std::ptr::null_mut();
+            let address = wide(path);
+            let made = create(PCWSTR(address.as_ptr()), 1, 0, std::ptr::null_mut(), screen.unwrap_or_default(), &mut out);
+            if made.is_err() || out.is_null() {
+                if let Some(s) = screen {
+                    _ = DestroyWindow(s);
+                }
+                return None;
+            }
+            Some(Player { path: path.into(), player: IMFPMediaPlayer::from_raw(out), screen, placed: Default::default(), seen: Default::default() })
+        }
+    }
+
+    pub fn playing(&self) -> bool {
+        unsafe { self.player.GetState() }.is_ok_and(|s| s == MFP_MEDIAPLAYER_STATE_PLAYING)
+    }
+
+    pub fn toggle(&self) {
+        unsafe {
+            if self.playing() {
+                _ = self.player.Pause();
+            } else {
+                // At the end, play again from the start.
+                if self.length() > 0. && self.at() >= self.length() - 0.2 {
+                    self.seek(0.);
+                }
+                _ = self.player.Play();
+            }
+        }
+    }
+
+    /// Seconds from the start.
+    pub fn at(&self) -> f64 {
+        unsafe { self.player.GetPosition(&MFP_POSITIONTYPE_100NS) }.map_or(0, |v| long(&v)) as f64 / 1e7
+    }
+
+    pub fn length(&self) -> f64 {
+        unsafe { self.player.GetDuration(&MFP_POSITIONTYPE_100NS) }.map_or(0, |v| long(&v)) as f64 / 1e7
+    }
+
+    pub fn seek(&self, seconds: f64) {
+        let to = Long { kind: 20, unused: [0; 3], value: (seconds.max(0.) * 1e7) as i64, more: 0 };
+        unsafe { _ = self.player.SetPosition(&MFP_POSITIONTYPE_100NS, &to as *const _ as *const _) }
+    }
+
+    /// Puts the picture where the preview is, in dots of the screen.
+    fn place(&self, r: [i32; 4]) {
+        let Some(screen) = self.screen else { return };
+        if self.placed.replace(r) != r {
+            unsafe {
+                _ = SetWindowPos(screen, None, r[0], r[1], r[2].max(1), r[3].max(1), SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+                _ = self.player.UpdateVideo();
+            }
+        }
+    }
+}
+
+/// A value as Windows hands it over, when it is a whole number of 64 bits (kind 20).
+#[repr(C)]
+struct Long {
+    kind: u16,
+    unused: [u16; 3],
+    value: i64,
+    more: u64,
+}
+
+fn long<T>(value: &T) -> i64 {
+    if size_of::<T>() < size_of::<Long>() {
+        return 0;
+    }
+    let v = unsafe { &*(value as *const T as *const Long) };
+    if v.kind == 20 || v.kind == 21 { v.value } else { 0 }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        unsafe {
+            _ = self.player.Shutdown();
+            if let Some(s) = self.screen {
+                _ = DestroyWindow(s);
+            }
+        }
+    }
+}
+
+fn clock(seconds: f64) -> String {
+    let s = seconds.max(0.) as u64;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+impl Window {
+    /// A video or a sound: its picture, and below it a bar to play, stop and move through it.
+    pub(crate) fn paint_played(&self, path: &str, item: &Item, r: Rect, size: f32) {
+        let (c, look) = (&self.canvas, &self.look);
+        let sound = SOUND.contains(&extension(&item.name).as_str());
+        let bar = rect(r.l, r.b - 36., r.r, r.b);
+        let stage = rect(r.l, r.t, r.r, bar.t - 8.);
+        let player = self.player.borrow();
+        let ours = player.as_ref().filter(|p| p.path == path);
+        if let Some(p) = ours {
+            p.seen.set(self.frame);
+        }
+        if sound || ours.is_none() {
+            self.paint_large(path, item, stage, size);
+        }
+        if let Some(p) = ours.filter(|_| !sound) {
+            c.fill(stage, rgb(0, 1.), look.radius);
+            let (a, b) = (self.to_screen(dot(stage.l, stage.t)), self.to_screen(dot(stage.r, stage.b)));
+            p.place([a.x.min(b.x), a.y, (a.x - b.x).abs(), b.y - a.y]);
+        }
+        let (at, length, playing) = ours.map_or((0., 0., false), |p| (p.at(), p.length(), p.playing()));
+        // The bar: play or stop, how far it is, and how long it is.
+        c.fill(bar, look.field, look.radius);
+        let button = rect(bar.l + 2., bar.t + 2., bar.l + 34., bar.b - 2.);
+        let warm = self.warm(Hot::Play, 0);
+        c.fill(button, alpha(look.hover, look.hover.a * warm), look.radius);
+        c.icon(if playing { 0xE769 } else { 0xE768 }, button, 15., look.accent);
+        self.add(Hot::Play, rect(stage.l, stage.t, stage.r, bar.b), 0, "");
+        let times = format!("{} / {}", clock(at), clock(length));
+        let wide = c.measure(&times, Font::Small) + 12.;
+        c.text_in(&times, rect(bar.r - wide, bar.t, bar.r - 8., bar.b), Font::Small, look.dim, Align::Right, false);
+        let line = rect(bar.l + 44., bar.t + 16., bar.r - wide - 8., bar.t + 20.);
+        if line.w() > 20. {
+            c.fill(line, look.line, 2.);
+            let part = if length > 0. { (at / length).clamp(0., 1.) as f32 } else { 0. };
+            c.fill(rect(line.l, line.t, line.l + line.w() * part, line.b), look.accent, 2.);
+            c.circle(dot(line.l + line.w() * part, line.t + 2.), 5. + self.warm(Hot::Seek, 0), look.accent);
+            self.seek_line.set((line.l, line.r));
+            self.add(Hot::Seek, rect(line.l - 6., bar.t, line.r + 6., bar.b), 0, "");
+        }
+        if playing {
+            self.timer(T_PLAY, 200);
+        }
+    }
+
+    /// A press on a video or a sound: plays it, or stops it for a moment.
+    pub fn play(&mut self) {
+        let t = self.tab();
+        let Some(item) = t.items.iter().find(|i| i.selected).or(t.focus.and_then(|f| t.items.get(f))) else { return };
+        let (path, sound) = (t.path_of(item), SOUND.contains(&extension(&item.name).as_str()));
+        let mut player = self.player.borrow_mut();
+        match player.as_ref().filter(|p| p.path == path) {
+            Some(p) => p.toggle(),
+            None => {
+                *player = None;
+                *player = Player::start(self.hwnd, &path, !sound);
+                if let Some(p) = player.as_ref() {
+                    p.seen.set(self.frame + 1);
+                }
+            }
+        }
+        let failed = player.is_none();
+        drop(player);
+        if failed {
+            self.say(tr("Windows cannot play this file."), false);
+        }
+        self.timer(T_PLAY, 200);
+        self.redraw();
+    }
+
+    /// A press on the line: go to that moment.
+    pub fn seek(&mut self, x: f32) {
+        let (l, r) = self.seek_line.get();
+        if let Some(p) = self.player.borrow().as_ref()
+            && r > l
+        {
+            p.seek(p.length() * ((x - l) / (r - l)).clamp(0., 1.) as f64);
+        }
+        self.redraw();
+    }
+
+    /// When the file is no longer previewed, it stops playing.
+    pub(crate) fn tidy_player(&self) {
+        let mut player = self.player.borrow_mut();
+        if player.as_ref().is_some_and(|p| p.seen.get() < self.frame) {
+            *player = None;
+        }
+    }
+}

@@ -108,6 +108,14 @@ Check ($p.MainWindowTitle -eq "Work - Kept") "the tabs come back: $($p.MainWindo
 Keys "%p" 800; Keys "poster 3" 2500; Shot "dark"
 "memory " + [int]((Get-Process -Id $p.Id).WorkingSet64 / 1MB) + " MB, private " + [int]((Get-Process -Id $p.Id).PrivateMemorySize64 / 1MB) + " MB"
 Keys "{ESC}"; Keys "poster 3" 800; Click 575 122 1200; Shot "tools"; Keys "{ESC}" 500
+# Previews: only the file shows, a text file shows its first lines, and a sound plays in place.
+$ms = New-Object IO.MemoryStream; $bw = New-Object IO.BinaryWriter $ms; $sr = 8000; $n = $sr * 6
+$bw.Write([Text.Encoding]::ASCII.GetBytes("RIFF")); $bw.Write([int](36 + $n)); $bw.Write([Text.Encoding]::ASCII.GetBytes("WAVEfmt ")); $bw.Write([int]16); $bw.Write([int16]1); $bw.Write([int16]1); $bw.Write([int]$sr); $bw.Write([int]$sr); $bw.Write([int16]1); $bw.Write([int16]8)
+$bw.Write([Text.Encoding]::ASCII.GetBytes("data")); $bw.Write([int]$n); foreach ($i in 0..($n - 1)) { $bw.Write([byte](128 + 20 * [Math]::Sin($i / 3.0))) }; [IO.File]::WriteAllBytes("$work\zz tone.wav", $ms.ToArray())
+Start-Sleep 2; Keys "{ESC}"; Keys "notes" 1500; Shot "peek-text"; Keys " " 1500; Shot "look-text"; Keys " " 800
+Keys "zz" 1500; Shot "peek-sound"; Click 845 300 2500; Shot "peek-playing"; Start-Sleep 2; Shot "peek-played"
+$p.Refresh(); Check (-not $p.HasExited) "a sound plays in the preview without harm"
+Keys "{ESC}"; Keys "poster 3" 800
 # The settings behind the gear: the sheet opens beside the files, its pages turn, Esc closes it.
 Click 934 122 1500; Shot "settings"; Click 690 121 1200; Shot "settings-files"; Click 750 121 1200; Shot "settings-windows"; Click 815 121 1200; Shot "settings-tools"; Click 870 121 1200; Shot "settings-about"
 Click 630 121 800; [W]::mouse_event(0x0800, 0, 0, -600, 0); Start-Sleep 1; Shot "settings-down"; Keys "{ESC}" 800; Shot "settings-closed"

@@ -140,6 +140,11 @@ pub enum Hot {
     Tool,
     /// The settings: the button, the sheet itself, and one thing in it that can be pressed.
     Gear,
+    /// The small "i" on a preview.
+    Info,
+    /// A video or a sound in the preview, and the line that shows how far it is.
+    Play,
+    Seek,
     Sheet,
     Set,
     List,
@@ -212,6 +217,7 @@ pub const T_HOVER: usize = 4;
 pub const T_NOTICE: usize = 5;
 pub const T_WORK: usize = 6;
 pub const T_SHARE: usize = 7;
+pub const T_PLAY: usize = 8;
 
 type Later = Box<dyn FnOnce(HWND)>;
 
@@ -291,6 +297,10 @@ pub struct Window {
     pub sharing: Option<crate::share::Share>,
     /// The settings, open at the side.
     pub sheet: Option<crate::sheet::Sheet>,
+    /// The text file that is previewed: what it is, and its first part.
+    pub peek_words: RefCell<(String, String)>,
+    pub player: RefCell<Option<crate::peek::Player>>,
+    pub seek_line: Cell<(f32, f32)>,
     /// How many arrived files were already told about.
     pub share_told: usize,
     pub active: bool,
@@ -537,6 +547,9 @@ impl Window {
                 looking: false,
                 sharing: None,
                 sheet: None,
+                peek_words: Default::default(),
+                player: Default::default(),
+                seek_line: Default::default(),
                 glow: Default::default(),
                 lively: true,
                 share_told: 0,
@@ -840,6 +853,13 @@ impl Window {
                     self.tick(w.0);
                     Some(0)
                 }
+                WM_MOVE => {
+                    // The picture of a video lies on the window and has to follow it.
+                    if self.player.borrow().is_some() {
+                        self.redraw();
+                    }
+                    None
+                }
 
                 WM_LISTED => {
                     self.listed(*take::<Listing>(l));
@@ -926,6 +946,12 @@ impl Window {
                 if copy::progress().is_some() || jobs::running() == 0 {
                     self.redraw();
                 }
+            }
+            T_PLAY => {
+                if self.player.borrow().is_none() {
+                    self.stop_timer(T_PLAY);
+                }
+                self.redraw();
             }
             T_SHARE => {
                 let news = self.sharing.as_ref().map(|s| s.told.arrived.lock().unwrap().clone());

@@ -431,6 +431,7 @@ impl Window {
         if !self.canvas.end() {
             self.redraw();
         }
+        self.tidy_player();
 
         pictures::want(self.win(), WM_PICTURE, self.wanted.take());
         if self.pictures.len() > 1500 {
@@ -1025,8 +1026,15 @@ impl Window {
             return;
         };
         let path = t.path_of(item);
-        let side = r.w().min((r.h() - 190.).max(80.));
-        let (dimensions, colors) = self.paint_large(&path, item, rect(r.l, r.t, r.r, r.t + side), 512.);
+        let details = app().settings.details;
+        // Only the file itself, unless the small "i" asked for more.
+        let side = if details { r.w().min((r.h() - 190.).max(80.)) } else { r.h() - 26. };
+        let (dimensions, colors) = self.paint_peek(&path, item, rect(r.l, r.t, r.r, r.t + side), 512.);
+        self.info_button(dot(panel.r - 6., panel.b - 6.), details);
+        if !details {
+            c.pop();
+            return;
+        }
         let mut y = r.t + side + 14.;
         c.text_in(shown(item, app().settings.extensions), rect(r.l, y, r.r, y + 40.), Font::Strong, look.text, Align::Left, true);
         y += 46.;
@@ -1051,7 +1059,7 @@ impl Window {
         c.pop();
     }
 
-    fn paint_large(&self, path: &str, item: &Item, r: Rect, size: f32) -> (String, Vec<u32>) {
+    pub(crate) fn paint_large(&self, path: &str, item: &Item, r: Rect, size: f32) -> (String, Vec<u32>) {
         if item.folder()
             && let Some(color) = self.own_folder(path, path.len() > 3 && item.attributes & (1 | SYSTEM) == 0)
         {
@@ -1186,9 +1194,14 @@ impl Window {
         let card = rect(self.width * 0.08, self.height * 0.06, self.width * 0.92, self.height * 0.94);
         c.fill(card, look.card, look.panel_radius);
         c.stroke(card, look.line, look.panel_radius, 1.);
-        let r = rect(card.l + 20., card.t + 20., card.r - 20., card.b - 60.);
+        let details = app().settings.details;
+        let r = rect(card.l + 20., card.t + 20., card.r - 20., card.b - if details { 60. } else { 20. });
         let size = (r.w().max(r.h()).clamp(256., 1600.) / 256.).round() * 256.;
-        let (dimensions, _) = self.paint_large(&path, item, r, size);
+        let (dimensions, _) = self.paint_peek(&path, item, r, size);
+        self.info_button(dot(card.r - 8., card.b - 8.), details);
+        if !details {
+            return;
+        }
         let mut about = item.kind.to_string();
         if !item.folder() {
             about += &format!("     {}", size_text(item.size));
