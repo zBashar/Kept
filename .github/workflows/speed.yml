@@ -1,0 +1,37 @@
+# Times Kept on real Windows, next to File Explorer. Only when asked: push the branch "speed".
+name: speed
+on:
+  push:
+    branches: [speed]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - run: ./build.sh test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kept
+          path: |
+            build/*.exe
+            tools/*.ps1
+  time:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: pwsh
+        run: |
+          gh release download test --pattern Kept.exe --output Old.exe
+          Get-Item Old.exe, build/Kept.exe | Select-Object Name, Length
+          ./tools/speed.ps1 build/Kept.exe Old.exe
