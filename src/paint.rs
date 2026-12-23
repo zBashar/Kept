@@ -479,6 +479,7 @@ impl Window {
             self.label_button(Hot::Sort, glyph::SORT, "Sort", &mut x, y, "", true);
             self.label_button(Hot::View, glyph::GRID, "View", &mut x, y, "", true);
         }
+        self.label_button(Hot::Tools, glyph::TOOLS, "Tools", &mut x, y, "Snipt, Typt, Kashkool and others", true);
         self.button(Hot::More, glyph::MORE, rect(x, y, x + 36., y + BUTTON), "More", true, false);
         x += 46.;
         if !t.query.is_empty() && !t.path.is_empty() {

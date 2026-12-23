@@ -239,7 +239,11 @@ pub fn read_folder(path: &str, hidden: bool, items: &mut Vec<Item>) -> u32 {
         }
         true
     });
-    if error == ERROR_INVALID_PARAMETER.0 { ERROR_DIRECTORY.0 } else { error }
+    match WIN32_ERROR(error) {
+        ERROR_INVALID_PARAMETER => ERROR_DIRECTORY.0,
+        ERROR_FILE_NOT_FOUND => ERROR_PATH_NOT_FOUND.0,
+        _ => error,
+    }
 }
 
 /// A single file, as it is now.

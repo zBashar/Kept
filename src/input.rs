@@ -668,6 +668,7 @@ impl Window {
             Hot::Delete => self.delete_files(down(VK_SHIFT)),
             Hot::Sort => self.sort_menu(),
             Hot::View => self.view_menu(),
+            Hot::Tools => self.tools_menu(),
             Hot::More => self.more_menu(),
             Hot::Preview => self.toggle_preview(),
             Hot::ViewList => self.set_view(0),

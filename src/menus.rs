@@ -7,7 +7,7 @@ use crate::look::*;
 use crate::paint::FOLDER_COLORS;
 use crate::shell::{self, Choice, Line, check, gap, line};
 use crate::window::*;
-use crate::{explorer, index, update};
+use crate::{explorer, index, tools, update};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Controls::Dialogs::*;
@@ -48,6 +48,7 @@ const OTHER_FONT: u32 = 91;
 const SIZE: u32 = 95; // five
 const ROOM: u32 = 105; // three
 const COLOR: u32 = 110; // none, the nine, another one
+const TOOL: u32 = 1000; // as many as there are, below 5000
 
 const SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.2, "Larger"), (1.35, "Largest")];
 
@@ -142,6 +143,30 @@ impl Window {
         drop(a);
         let at = self.below(Hot::View);
         self.later(move |h| choose(h, lines, at));
+    }
+
+    pub fn tools_menu(&mut self) {
+        let tools = tools::all();
+        let t = self.tab();
+        let paths = if t.drives() { Vec::new() } else { t.selected() };
+        // With files selected, first what can be done with them.
+        let (mut lines, mut actions) = if paths.is_empty() { Default::default() } else { tools::lines(&tools, &paths, TOOL) };
+        let (more, others) = tools::lines(&tools, &[], TOOL + actions.len() as u32);
+        if !lines.is_empty() && !more.is_empty() {
+            lines.push(gap());
+        }
+        lines.extend(more);
+        actions.extend(others);
+        if lines.is_empty() {
+            lines.push(line(0, "Select a picture to see what the tools can do with it").when(false));
+        }
+        let at = self.below(Hot::Tools);
+        self.later(move |h| {
+            let id = shell::popup(h, &lines, at);
+            if id >= TOOL {
+                use_tool(h, &actions[(id - TOOL) as usize], &paths);
+            }
+        });
     }
 
     fn look_lines(&self) -> Vec<Line> {
@@ -335,11 +360,14 @@ impl Window {
                 }
             }
         }
+        let (tools, actions) = if paths.is_empty() { Default::default() } else { tools::lines(&tools::all(), &paths, TOOL) };
+        extras.extend(tools);
         let folder = t.path.clone();
         self.later(move |h| {
             let choice = shell::context_menu(h, at, &folder, &paths, &extras);
             match choice {
                 Choice::Nothing => {}
+                Choice::Ours(id) if id >= TOOL => use_tool(h, &actions[(id - TOOL) as usize], &paths),
                 Choice::Ours(id) if id >= COLOR => color_folders(h, &paths, id - COLOR),
                 Choice::Ours(id) => _ = with(h, |w| w.files_command(id, &paths)),
                 Choice::Verb(verb) => _ = with(h, |w| w.verb(&verb, paths)),
@@ -419,6 +447,12 @@ impl Window {
                 Choice::Nothing => {}
             }
         });
+    }
+}
+
+fn use_tool(h: HWND, action: &tools::Action, paths: &[String]) {
+    if let Some((text, good)) = tools::act(h, action, paths) {
+        with(h, |w| w.say(text, good));
     }
 }
 

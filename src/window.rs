@@ -117,6 +117,7 @@ pub enum Hot {
     Delete,
     Sort,
     View,
+    Tools,
     More,
     Preview,
     Place,
@@ -1242,6 +1243,7 @@ impl Window {
         if !cloud.is_empty() && is_folder(&cloud) {
             places.push(place("OneDrive", &cloud));
         }
+        places.extend(crate::tools::all().iter().flat_map(|t| t.places.iter()).map(|(name, path)| place(name, path)));
         places.push(line());
         places.extend(a.drives.iter().map(|d| place(&d.name, &d.place)));
         places.push(line());

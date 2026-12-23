@@ -54,30 +54,30 @@ jobs:
             tools/*.ps1
   test:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: files
+            run: |
+              $p = Start-Process build\tests.exe -PassThru -NoNewWindow -RedirectStandardOutput tests.txt -RedirectStandardError errors.txt
+              if (-not $p.WaitForExit(240000)) { $p.Kill(); Get-Content tests.txt, errors.txt; throw "The tests did not finish" }
+              Get-Content tests.txt, errors.txt
+              if ($p.ExitCode -ne 0) { throw "Some tests failed" }
+              ./tools/update.ps1
+          - what: window
+            run: ./tools/try.ps1 build\Kept.exe
+          - what: switch # Kept in place of File Explorer
+            run: ./tools/switch.ps1 build\Kept.exe
+    name: ${{ matrix.what }}
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v7
         with:
           name: kept
-      - name: Tests on real files
-        shell: pwsh
-        run: |
-          $p = Start-Process build\tests.exe -PassThru -NoNewWindow -RedirectStandardOutput tests.txt
-          if (-not $p.WaitForExit(240000)) { $p.Kill(); Get-Content tests.txt; throw "The tests did not finish" }
-          Get-Content tests.txt
-          if ($p.ExitCode -ne 0) { throw "Some tests failed" }
-      - name: Updating
-        shell: pwsh
-        run: ./tools/update.ps1
-      - name: The real window
-        if: always()
-        shell: pwsh
-        run: ./tools/try.ps1 build\Kept.exe
-      - name: In place of File Explorer
-        if: always()
-        shell: pwsh
-        run: ./tools/switch.ps1 build\Kept.exe
+      - shell: pwsh
+        run: ${{ matrix.run }}
   publish:
     needs: [build, test]
     if: needs.build.outputs.publish == 'true'

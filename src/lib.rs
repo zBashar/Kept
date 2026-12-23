@@ -17,6 +17,7 @@ pub mod pictures;
 pub mod settings;
 pub mod shell;
 pub mod switch;
+pub mod tools;
 pub mod update;
 pub mod window;
 

@@ -301,6 +301,7 @@ pub mod glyph {
     pub const SORT: u16 = 0xE8CB;
     pub const GRID: u16 = 0xF0E2;
     pub const MORE: u16 = 0xE712;
+    pub const TOOLS: u16 = 0xE71D;
     pub const PANE: u16 = 0xE8A0;
     pub const CHEVRON_RIGHT: u16 = 0xE76C;
     pub const CHEVRON_DOWN: u16 = 0xE70D;

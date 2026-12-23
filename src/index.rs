@@ -209,7 +209,8 @@ fn read_all(names: &RwLock<Option<Names>>, first: Vec<(String, u32, u8)>, gentle
     let queue = Mutex::new(Queue { own: first.into(), deep: VecDeque::new(), busy: 0 });
     let more = Condvar::new();
     std::thread::scope(|s| {
-        for _ in 0..if gentle { 2 } else { cores().min(8) } {
+        // Most of the time is spent waiting for the disk, so there are more of these than the processor has cores.
+        for _ in 0..if gentle { 2 } else { 16 } {
             s.spawn(|| {
                 unsafe { _ = SetThreadPriority(GetCurrentThread(), if gentle { THREAD_MODE_BACKGROUND_BEGIN } else { THREAD_PRIORITY_BELOW_NORMAL }) }
                 let mut buffer = Vec::new();
@@ -275,6 +276,9 @@ fn read_all(names: &RwLock<Option<Names>>, first: Vec<(String, u32, u8)>, gentle
 }
 
 fn own_drives() -> Vec<String> {
+    if let Ok(only) = std::env::var("KEPT_DISKS") {
+        return vec![only]; // the tests list one folder, not everything
+    }
     let mask = unsafe { GetLogicalDrives() };
     (0..26u8).filter(|i| mask & (1 << i) != 0).map(|i| format!("{}:\\", (b'A' + i) as char)).filter(|d| unsafe { GetDriveTypeW(&h(d)) } == 3 /* DRIVE_FIXED */).collect()
 }

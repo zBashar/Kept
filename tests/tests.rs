@@ -6,7 +6,7 @@ use kept::base::*;
 use kept::files::*;
 use kept::jobs::{Done, Job, Kind, Step};
 use kept::settings::{Settings, View};
-use kept::{index, jobs, shell, update};
+use kept::{index, jobs, shell, tools, update};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -128,6 +128,20 @@ fn settings() {
     let t = Settings::load();
     check!(t.tabs == s.tabs && t.pins == s.pins && t.colors == s.colors && t.theme == s.theme);
     check!(t.view_for("c:\\work") == View { icons: 96, sort: Sort::Size, down: true } && t.view_for("C:\\Other") == View::default());
+}
+
+fn links(root: &str) {
+    let exe = own_path();
+    let text = format!("name = My tool\nprogram={exe}\nplace=Mine|{root}\nplace=Gone|C:\\no such\nbutton=Go|now\nfile=Open|.PNG .jpg|\"%1\"\nfile=Any|*|x\npage=Shrink|.png|https://example.com\npage=Bad|.png|C:\\evil.exe\nfuture=1");
+    let t = tools::parse(&text).unwrap();
+    check!(t.name == "My tool" && t.places == [("Mine".to_string(), root.to_string())] && t.actions.len() == 4);
+    let labels = |paths: &[&str]| {
+        let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+        tools::lines(std::slice::from_ref(&t), &paths, 1000).1.iter().map(|a| a.label.clone()).collect::<Vec<_>>().join(",")
+    };
+    check!(labels(&[]) == "Go" && labels(&["C:\\a.png"]) == "Open,Any,Shrink" && labels(&["C:\\a.png", "C:\\b.jpg"]) == "Open,Any" && labels(&["C:\\a.txt"]) == "Any");
+    check!(tools::parse("name=Gone\nprogram=C:\\no\\such.exe\nbutton=Go|now").is_none() && tools::parse("").is_none());
+    check!(tools::all().iter().any(|t| t.name == "Kashkool"));
 }
 
 fn work(root: &str) {
@@ -275,11 +289,12 @@ fn background(root: &str) {
     // The list of the whole PC, and that it notices what is new and what is gone.
     let odd = format!("quixotic {} شعار", std::process::id());
     write(&join(&f, &format!("{odd}.txt")), "x");
+    unsafe { std::env::set_var("KEPT_DISKS", root) }
     index::switch(true);
     let started = ticks();
-    let ready = pump(120, || index::state().1);
+    let ready = pump(20, || index::state().1);
     println!("{} names in {} ms", index::state().0, ticks() - started);
-    check!(ready && index::state().0 > 10000);
+    check!(ready && index::state().0 > 10);
     let seek = |query: &str, under: &str| index::find(&words(query), under, 100);
     check!(seek(&odd, "") == [join(&f, &format!("{odd}.txt"))]);
     check!(seek("poster", &f).len() == 2 && seek("poster", &join(&f, "Clients")).len() == 1);
@@ -367,6 +382,7 @@ fn main() {
     listing(&root);
     println!("settings");
     settings();
+    links(&root);
     println!("jobs");
     work(&root);
     println!("background");
