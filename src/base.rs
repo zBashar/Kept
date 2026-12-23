@@ -290,6 +290,9 @@ pub fn size_text(bytes: u64) -> String {
     unsafe {
         StrFormatByteSizeW(bytes as i64, &mut out);
     }
+    if crate::words::arabic() {
+        return format!("\u{200E}{}", text(&out)); // the mark keeps "9.68 KB" in that order inside an Arabic sentence
+    }
     text(&out)
 }
 

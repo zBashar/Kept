@@ -676,18 +676,17 @@ impl Canvas {
             return;
         }
         let r = self.flip(r);
-        let rtl = self.rtl.get();
-        // In Arabic every text sits in a box of its own that takes its direction from its first letter,
-        // so an English file name is not turned around.
-        let boxed;
-        let text = if rtl {
-            boxed = format!("\u{2068}{text}\u{2069}");
-            &boxed
-        } else {
-            text
+        // In Arabic the window is mirrored, so what was on the left is on the right. A text without any Arabic in it,
+        // such as an English file name or a size, is still written from left to right.
+        let mirrored = self.rtl.get();
+        let arabic = mirrored && text.chars().any(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}'));
+        let align = match align {
+            Align::Left if mirrored && !arabic => Align::Right,
+            Align::Right if mirrored && !arabic => Align::Left,
+            other => other,
         };
         let Some(layout) = self.layout(text, font, r.w(), r.h()) else { return };
-        if rtl {
+        if arabic {
             unsafe { _ = layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT) }
         }
         let t = self.t();
