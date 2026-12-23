@@ -54,6 +54,17 @@ fn back(d: &Done) -> Done {
     jobs::run(Job { kind: Kind::Undo, undo: d.undo.clone(), quiet: true, ..Default::default() })
 }
 
+fn own_keys() {
+    use kept::keys::*;
+    check!(combination("Ctrl+Shift+N") == Some(CONTROL | SHIFT | 0x4E) && combination(" alt + 1 ") == Some(ALT | 0x31) && combination("F9") == Some(0x78) && combination("Delete") == Some(0x2E));
+    check!(combination("Ctrl") .is_none() && combination("A+B").is_none() && combination("F99").is_none() && combination("Ctrl+Plus").is_none());
+    let found = read("# a note\r\nCtrl+Shift+D = side by side\r\nF9 = open: \"C:\\Work\\Clients\"\r\nF8 = Fly away\r\nnonsense\r\n");
+    check!(found == [(CONTROL | SHIFT | 0x44, "Side by side".to_string()), (0x78, "Open: C:\\Work\\Clients".to_string())]);
+    // What Kept writes into a new file turns nothing on, and every action in it is one that is known.
+    check!(read(&first_text()).is_empty() && read(&first_text().replace("# ", "")).len() == 3);
+    check!(ACTIONS.iter().all(|a| read(&format!("F2 = {a}")).len() == 1));
+}
+
 fn names() {
     check!(patterned("Poster ##", "old", 7).as_deref() == Some("Poster 07") && patterned("* final", "logo", 1).as_deref() == Some("logo final"));
     check!(patterned("#-*-###", "a", 12).as_deref() == Some("12-a-012") && patterned("plain", "a", 1).is_none());
@@ -652,6 +663,7 @@ fn main() {
     }
     println!("names");
     names();
+    own_keys();
     println!("listing");
     listing(&root);
     println!("settings");

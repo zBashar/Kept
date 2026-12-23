@@ -124,6 +124,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Stopped", "أُوقف"),
     ("Open", "فتح"),
     ("Columns", "أعمدة"),
+    ("Your own shortcuts\u{2026}", "اختصاراتك الخاصة\u{2026}"),
+    ("{} is not there", "{} غير موجود"),
     ("Copy", "نسخ"),
     ("Hidden files", "الملفات المخفية"),
     ("Folder sizes", "أحجام المجلدات"),

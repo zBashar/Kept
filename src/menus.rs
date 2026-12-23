@@ -60,6 +60,7 @@ const FIND_DOUBLES: u32 = 138;
 const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
+const KEYS: u32 = 29;
 const COPY_PACKED: u32 = 38;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
@@ -233,6 +234,7 @@ impl Window {
             check(REPLACE, tr("Use Kept in place of File Explorer"), explorer::is_on()),
             check(FIND, tr("Keep a list of this PC for instant search"), a.settings.find),
             gap(),
+            line(KEYS, tr("Your own shortcuts\u{2026}")),
             line(UPDATE, tr("Look for updates")),
             check(TESTS, tr("Test versions"), a.settings.tests),
             line(0, &format!("{} {}", crate::NAME, crate::VERSION)).when(false),
@@ -243,6 +245,15 @@ impl Window {
     }
 
     /// A line of one of the menus above.
+    /// For shortcuts of one's own: a line of the menus by its name.
+    pub fn menu_action(&mut self, name: &str) {
+        self.command(match name {
+            "Terminal" => TERMINAL,
+            "Folder sizes" => SIZES_ON,
+            _ => HIDDEN,
+        });
+    }
+
     fn command(&mut self, id: u32) {
         let v = self.tab().view;
         match id {
@@ -272,6 +283,13 @@ impl Window {
                 });
             }
             BESIDE => self.beside(),
+            KEYS => {
+                let file = crate::keys::file();
+                if !exists(&file) {
+                    _ = std::fs::write(&file, crate::keys::first_text());
+                }
+                self.later(move |h| _ = shell::open_with(Some(h), None, "notepad.exe", &format!("\"{file}\""), ""));
+            }
             OPEN_PACKED => self.open_selected(),
             COPY_PACKED => self.copy_files(false),
             UNDO => self.undo(),

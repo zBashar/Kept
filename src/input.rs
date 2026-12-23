@@ -90,6 +90,49 @@ impl Window {
         }
     }
 
+    /// One of the actions that keys.rs lists, by its name.
+    pub fn act(&mut self, action: &str) {
+        if self.field == Some(Which::Rename) {
+            self.end_rename(true);
+        }
+        match action {
+            "New folder" => self.new_folder(),
+            "New tab" => self.add_tab("", true),
+            "Close tab" => self.close_tab(self.current),
+            "Copy" => self.copy_files(false),
+            "Cut" => self.copy_files(true),
+            "Paste" => self.paste_files(),
+            "Delete" => self.delete_files(false),
+            "Rename" => self.rename_selected(),
+            "Select all" => self.select_all(),
+            "Undo" => self.undo(),
+            "Refresh" => self.load(self.current, true),
+            "Go up" => self.go_up(),
+            "Go back" => self.step(true),
+            "Go forward" => self.step(false),
+            "Search" => self.edit_search(),
+            "Address" => self.edit_address(),
+            "Preview" => self.toggle_preview(),
+            "Details" => self.set_view(0),
+            "Columns" => self.set_view(-1),
+            "Large icons" => self.set_view(176),
+            "Side by side" => self.beside(),
+            "Copy path" => self.copy_path(),
+            "Terminal" | "Folder sizes" | "Hidden files" => self.menu_action(action),
+            _ => {
+                let Some(path) = action.strip_prefix("Open: ").map(str::to_string) else { return };
+                if is_folder(&path) {
+                    self.go(&path);
+                } else if exists(&path) {
+                    self.later(move |h| shell::open_file(h, &path));
+                } else {
+                    self.say(&trf("{} is not there", &[&path]), false);
+                }
+            }
+        }
+        self.redraw();
+    }
+
     pub fn clear_search(&mut self) {
         self.search.set("", false);
         self.search_changed();
@@ -106,6 +149,14 @@ impl Window {
     /// True: it was for us.
     pub fn key(&mut self, key: VIRTUAL_KEY) -> bool {
         let (control, shift, alt) = (down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU));
+        // The person's own shortcuts come first. While typing, only those with Ctrl or Alt, so that letters stay letters.
+        if !matches!(key, VK_CONTROL | VK_SHIFT | VK_MENU) && (control || alt || self.field.is_none()) {
+            let keys = key.0 as u32 | if control { crate::keys::CONTROL } else { 0 } | if shift { crate::keys::SHIFT } else { 0 } | if alt { crate::keys::ALT } else { 0 };
+            if let Some(action) = crate::keys::action(keys) {
+                self.act(&action);
+                return true;
+            }
+        }
         if self.looking {
             let step = match key {
                 VK_RIGHT | VK_DOWN => 1,

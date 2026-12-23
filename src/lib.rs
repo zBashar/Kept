@@ -13,6 +13,7 @@ pub mod files;
 pub mod index;
 pub mod input;
 pub mod jobs;
+pub mod keys;
 pub mod look;
 pub mod menus;
 pub mod paint;
