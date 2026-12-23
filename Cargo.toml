@@ -32,6 +32,7 @@ webp = { version = "0.3", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] } # this packer is over twice as fast as the usual one
 sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["compress"] }
 qrcodegen = "1.8"
+emojis = "0.9.1"
 
 [dependencies.windows]
 version = "0.101"

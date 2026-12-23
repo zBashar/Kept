@@ -83,6 +83,17 @@ Open; Keys "{TAB}"; Keys "{TAB}"; Keys "{TAB}" 1500; Shot "clip-pictures"
 Keys "^p" 1500; Keys "+{TAB}"; Keys "+{TAB}" 1500; Shot "clip-pinned"; Keys "{ESC}" 1500
 Open; Keys "beta" 1200; Keys "{DELETE}" 1500; Keys "{ESC}"; Keys "{ESC}" 1500
 
+# A copied file that is a picture shows the picture, and the emoji tab types into the window.
+Sta "`$b = New-Object Drawing.Bitmap 900, 500; `$g = [Drawing.Graphics]::FromImage(`$b); `$g.Clear([Drawing.Color]::FromArgb(40,90,160)); `$g.FillRectangle([Drawing.Brushes]::Gold, 100, 100, 300, 300); `$b.Save('C:\Clip\Poster.png'); `$l = New-Object Collections.Specialized.StringCollection; `$l.Add('C:\Clip\Poster.png') | Out-Null; [Windows.Forms.Clipboard]::SetFileDropList(`$l)"
+Open; Start-Sleep 2; Shot "clip-file-picture"; Keys "{ESC}" 1500
+[C]::SetForegroundWindow($n.MainWindowHandle) | Out-Null; Start-Sleep 1
+Open; Keys "+{TAB}" 1500; Shot "clip-emoji"; Keys "{RIGHT}"; Keys "{DOWN}" 1000; Keys "fire" 1500; Shot "clip-emoji-search"
+Keys "{ESC}"; Keys "red heart" 1500; Keys "{ENTER}" 2500
+Check (-not (Seen)) "choosing an emoji closes the window"
+Keys "^a"; Keys "^c" 1500
+Check ((Pasted).Contains([string][char]0x2764)) "the emoji is typed where the typing was: $(Pasted)"
+Open; Keys "+{TAB}" 1500; Shot "clip-emoji-recent"; Keys "{ESC}" 1500
+
 # Every look of Kept reaches it.
 Settings @("dark=1"); Open; Shot "clip-dark"; Keys "{ESC}" 1200
 Settings @("style=1", "dark=0", "palette=2", "font=Georgia", "text=110", "accent=BE3A5F"); Open; Shot "clip-sand"; Keys "{ESC}" 1200

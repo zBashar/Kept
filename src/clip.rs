@@ -9,7 +9,7 @@ use crate::convert::Pixels;
 use crate::field::{Field, down};
 use crate::files::Com;
 use crate::look::*;
-use crate::pictures::Picture;
+use crate::pictures::{self, Picture, Wanted};
 use crate::settings::{Settings, folder};
 use crate::words::{arabic, tr, trf};
 use std::cell::RefCell;
@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
-use windows::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ValidateRect};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
@@ -35,6 +35,8 @@ const CLASS: PCWSTR = w!("KeptClip");
 const WM_TOGGLE: u32 = WM_APP + 1;
 /// A picture was read and saved: its entry.
 const WM_ADDED: u32 = WM_APP + 2;
+/// The picture of a copied file was fetched.
+const WM_THUMB: u32 = WM_APP + 3;
 /// The settings changed: read them again.
 const WM_READ: u32 = WM_APP + 4;
 const T_SAVE: usize = 1;
@@ -225,7 +227,38 @@ pub fn add(list: &mut Vec<Clip>, mut clip: Clip, now: u64) -> Vec<String> {
     trim(list, now)
 }
 
-pub const TABS: [&str; 5] = ["All", "Pinned", "Text", "Pictures", "Files"];
+pub const TABS: [&str; 6] = ["All", "Pinned", "Text", "Pictures", "Files", "Emoji"];
+/// The tab that holds no history but every emoji.
+pub const EMOJI: usize = 5;
+/// How many emoji stand in a row.
+const ACROSS: usize = 8;
+
+/// Files that Windows can show as a picture: a copied one is shown, not only named.
+pub fn shows_picture(path: &str) -> bool {
+    let kind = extension(path);
+    crate::convert::KINDS.contains(&kind.as_str()) || [".psd", ".psb", ".ai", ".eps", ".pdf", ".svg", ".indd", ".mp4", ".mov", ".mkv", ".webm", ".avi"].contains(&kind.as_str())
+}
+
+/// Every emoji whose name holds each word that was typed, those that start with it first. The flags of countries are left
+/// out, as Windows draws them as two letters, and so are emoji newer than its font knows.
+pub fn emoji_fitting(typed: &str) -> Vec<&'static emojis::Emoji> {
+    let wanted: Vec<String> = typed.to_lowercase().split_whitespace().map(String::from).collect();
+    let mut first = Vec::new();
+    let mut rest = Vec::new();
+    for e in emojis::iter().filter(|e| e.emoji_version().major() <= 15 && !e.as_str().chars().any(|c| matches!(c, '\u{1F1E6}'..='\u{1F1FF}' | '\u{E0020}'..='\u{E007F}'))) {
+        if wanted.is_empty() {
+            first.push(e);
+            continue;
+        }
+        let name = e.name().to_lowercase();
+        let has = |w: &String| name.contains(w.as_str()) || e.shortcodes().any(|c| c.contains(w.as_str()));
+        if wanted.iter().all(has) {
+            if name.starts_with(wanted[0].as_str()) || e.shortcodes().any(|c| c.starts_with(wanted[0].as_str())) { first.push(e) } else { rest.push(e) }
+        }
+    }
+    first.extend(rest);
+    first
+}
 
 /// Which entries are shown: those of the tab that hold every word that was typed.
 pub fn fitting(list: &[Clip], typed: &str, tab: usize) -> Vec<usize> {
@@ -616,6 +649,7 @@ enum Act {
     Pin(usize),
     Drop(usize),
     Tab(usize),
+    Emoji(usize),
     Clear,
 }
 
@@ -644,6 +678,13 @@ struct Panel {
     own: u32,
     tries: u32,
     unsaved: bool,
+    /// The emoji tab: what it shows, and the ones used lately, which come first.
+    emoji: Vec<&'static str>,
+    recent: Vec<String>,
+    /// An emoji that is about to be typed into the window the person was in.
+    typing: Option<String>,
+    /// Where the window stands when it is not moving.
+    home: (i32, i32),
 }
 
 thread_local! {
@@ -755,6 +796,20 @@ impl Panel {
     }
 
     fn filter(&mut self, fresh: bool) {
+        if self.tab == EMOJI {
+            let typed = self.field.text();
+            // With nothing typed, the ones used lately come first.
+            self.emoji = if typed.trim().is_empty() { self.recent.iter().filter_map(|r| emojis::get(r)).map(|e| e.as_str()).collect() } else { Vec::new() };
+            self.emoji.extend(emoji_fitting(&typed).into_iter().map(|e| e.as_str()));
+            self.shown.clear();
+            self.tops.clear();
+            if fresh {
+                (self.chosen, self.scroll) = (0, 0.);
+            }
+            self.chosen = self.chosen.min(self.emoji.len().saturating_sub(1));
+            self.armed = false;
+            return self.redraw();
+        }
         let chosen = self.shown.get(self.chosen).and_then(|&i| self.list.get(i)).cloned();
         self.shown = fitting(&self.list, &self.field.text(), self.tab);
         // The choice stays on the same entry while the list changes under it.
@@ -805,11 +860,56 @@ impl Panel {
         }
     }
 
+    /// For copied files of which the first is a picture, and was not found to be gone: the name its picture is kept by.
+    fn pictured(&self, clip: &Clip) -> Option<String> {
+        let first = clip.text.lines().next().filter(|p| clip.kind == Kind::Files && shows_picture(p))?;
+        let key = format!("file|{first}");
+        (self.thumbs.get(&key) != Some(&None)).then_some(key)
+    }
+
+    /// One square of the emoji tab.
+    fn cell(&self) -> f32 {
+        self.area().w() / ACROSS as f32
+    }
+
+    /// Whether Windows is set to move things at all.
+    fn moves() -> bool {
+        let mut on = BOOL(1);
+        unsafe { _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), Default::default()) }
+        on.as_bool()
+    }
+
+    /// Moves the window between its place and a little below it, one step for every frame of the screen.
+    fn glide(&self, opening: bool) {
+        if !Self::moves() {
+            return;
+        }
+        let (far, time) = (24. * self.canvas.scale(), if opening { 180. } else { 110. });
+        let start = std::time::Instant::now();
+        loop {
+            let t = (start.elapsed().as_secs_f32() * 1000. / time).min(1.);
+            // Arriving it slows down, leaving it speeds up.
+            let below = if opening { (1. - t).powi(3) } else { t * t };
+            unsafe {
+                _ = SetWindowPos(self.hwnd, None, self.home.0, self.home.1 + (far * below).round() as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                if DwmFlush().is_err() {
+                    Sleep(8);
+                }
+            }
+            if t >= 1. {
+                break;
+            }
+        }
+    }
+
     /// How tall the part of a row is that shows the entry itself.
     fn body(&self, clip: &Clip) -> f32 {
         if clip.kind == Kind::Picture {
             let (w, h) = dimensions(&clip.text);
             return (h * (self.room() / w).min(1.)).clamp(24., THUMB);
+        }
+        if self.pictured(clip).is_some() {
+            return THUMB;
         }
         let lines = (self.canvas.measure(&self.words_of(clip), Font::Body) / self.room()).ceil().clamp(1., 3.);
         lines * self.line()
@@ -855,9 +955,15 @@ impl Panel {
             }
             x = x.clamp(area.left + 8, (area.right - w - 8).max(area.left + 8));
             y = y.clamp(area.top + 8, (area.bottom - h - 8).max(area.top + 8));
-            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW);
+            // Drawn before it is seen, a little below its place, so that it arrives with what it holds.
+            self.home = (x, y);
+            let far = if Self::moves() { (24. * s) as i32 } else { 0 };
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y + far, w, h, SWP_NOACTIVATE);
             self.canvas.resize();
             self.filter(true);
+            self.paint();
+            _ = ValidateRect(Some(self.hwnd), None);
+            _ = ShowWindow(self.hwnd, SW_SHOWNA);
             // Windows gives the keyboard only to the program in front. Being asked for by a key is not always enough for it,
             // so this joins the program that is in front for a moment.
             if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
@@ -870,10 +976,14 @@ impl Panel {
             }
             _ = SetFocus(Some(self.hwnd));
         }
+        self.glide(true);
         self.redraw();
     }
 
     fn hide(&mut self) {
+        if self.visible() {
+            self.glide(false);
+        }
         unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
         self.armed = false;
         self.thumbs.clear();
@@ -915,10 +1025,29 @@ impl Panel {
         }
     }
 
-    fn paste(&self) {
+    /// Types the emoji where the person was, without touching the clipboard, and remembers it as used lately.
+    fn type_emoji(&mut self, n: usize) {
+        let Some(&emoji) = self.emoji.get(n) else { return };
+        self.recent.retain(|r| r != emoji);
+        self.recent.insert(0, emoji.to_string());
+        self.recent.truncate(ACROSS * 2);
+        _ = std::fs::write(join(&place(), "emoji.txt"), self.recent.join("\n"));
+        self.typing = Some(emoji.to_string());
+        self.leave();
+        unsafe { _ = SetTimer(Some(self.hwnd), T_PASTE, 90, None) }
+    }
+
+    fn paste(&mut self) {
         unsafe {
             let front = GetForegroundWindow();
+            let typing = self.typing.take();
             if front.is_invalid() || front == self.hwnd {
+                return;
+            }
+            if let Some(emoji) = typing {
+                let letter = |unit: u16, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: unit, dwFlags: KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: MINE, ..Default::default() } } };
+                let keys: Vec<INPUT> = emoji.encode_utf16().flat_map(|u| [letter(u, false), letter(u, true)]).collect();
+                SendInput(&keys, size_of::<INPUT>() as i32);
                 return;
             }
             let mut keys = Vec::new();
@@ -979,6 +1108,7 @@ impl Panel {
                 self.tab = t;
                 self.filter(true);
             }
+            Act::Emoji(n) => self.type_emoji(n),
             Act::Clear => self.clear(),
         }
     }
@@ -987,6 +1117,23 @@ impl Panel {
         let count = self.shown.len();
         let last = count.saturating_sub(1);
         let (control, shift) = (down(VK_CONTROL), down(VK_SHIFT));
+        if self.tab == EMOJI && matches!(key, VK_RETURN | VK_DOWN | VK_UP | VK_LEFT | VK_RIGHT | VK_NEXT | VK_PRIOR | VK_DELETE) {
+            let last = self.emoji.len().saturating_sub(1);
+            let onward = (key == VK_RIGHT) != arabic();
+            match key {
+                VK_RETURN => return self.type_emoji(self.chosen),
+                VK_LEFT | VK_RIGHT if onward => self.chosen = (self.chosen + 1).min(last),
+                VK_LEFT | VK_RIGHT => self.chosen = self.chosen.saturating_sub(1),
+                VK_DOWN => self.chosen = (self.chosen + ACROSS).min(last),
+                VK_UP => self.chosen = self.chosen.saturating_sub(ACROSS),
+                VK_NEXT => self.chosen = (self.chosen + ACROSS * 5).min(last),
+                VK_PRIOR => self.chosen = self.chosen.saturating_sub(ACROSS * 5),
+                _ => {}
+            }
+            let (cell, row) = (self.cell(), (self.chosen / ACROSS) as f32);
+            self.scroll = self.scroll.min(row * cell).max((row + 1.) * cell - self.area().h());
+            return self.redraw();
+        }
         match key {
             VK_ESCAPE if !self.field.is_empty() => {
                 self.field.set("", false);
@@ -1004,7 +1151,7 @@ impl Panel {
                 return self.filter(true);
             }
             VK_DELETE => return self.drop(self.chosen),
-            VK_P if control => return self.pin(self.chosen),
+            VK_P if control && self.tab != EMOJI => return self.pin(self.chosen),
             _ => {
                 if self.field.key(key) {
                     self.filter(true);
@@ -1087,7 +1234,7 @@ impl Panel {
 
         // The entries.
         let area = self.area();
-        let all = self.tops.last().copied().unwrap_or(0.) - GAP;
+        let all = if self.tab == EMOJI { self.emoji.len().div_ceil(ACROSS) as f32 * self.cell() } else { self.tops.last().copied().unwrap_or(0.) - GAP };
         self.scroll = self.scroll.clamp(0., (all - area.h()).max(0.));
         let (room, time) = (self.room(), now());
         let mut pictures = Vec::new();
@@ -1108,10 +1255,13 @@ impl Panel {
             }
             c.stroke(r.inset(0.5, 0.5), if chosen { look.accent } else { look.panel_line }, look.panel_radius, 1.);
             let body = self.body(clip);
+            let file = self.pictured(clip);
             let inside = rect(r.l + 12., r.t + 10., r.l + 12. + room, r.t + 10. + body);
             if clip.kind == Kind::Picture {
                 let (pw, ph) = dimensions(&clip.text);
                 pictures.push((clip.mark.clone(), rect(inside.l, inside.t, inside.l + (pw * body / ph).min(room), inside.b)));
+            } else if let Some(key) = &file {
+                pictures.push((key.clone(), inside));
             } else {
                 c.text_in(&self.words_of(clip), inside, Font::Body, look.text, Align::Left, true);
             }
@@ -1119,6 +1269,11 @@ impl Panel {
             let about = match clip.kind {
                 Kind::Text => tr("Text").to_string(),
                 Kind::Picture => clip.text.clone(),
+                // Under its picture a file is named, as the picture does not say what it is called.
+                Kind::Files if file.is_some() => match (clip.text.lines().next().map_or("", leaf), clip.text.lines().count()) {
+                    (name, 1) => name.to_string(),
+                    (name, many) => format!("{name}  +{}", many - 1),
+                },
                 Kind::Files => match clip.text.lines().count() {
                     1 => tr("File").to_string(),
                     many => trf("{} files", &[&many.to_string()]),
@@ -1144,13 +1299,64 @@ impl Panel {
                 self.zones.push((rect(r.r - 60., r.t + 7., r.r - 34., r.t + 33.), Act::Pin(n)));
             }
         }
+        let mut wanted = Vec::new();
         for (mark, r) in pictures {
-            if let Some(bitmap) = self.thumb(&mark) {
+            if let Some(path) = mark.strip_prefix("file|") {
+                // The picture of a copied file is fetched by Windows, away from the window.
+                match self.thumbs.get(&mark) {
+                    Some(Some(bitmap)) => {
+                        let size = unsafe { bitmap.GetPixelSize() };
+                        let k = (r.w() / size.width.max(1) as f32).min(r.h() / size.height.max(1) as f32).min(1.);
+                        self.canvas.image(bitmap, rect(r.l, r.t, r.l + size.width as f32 * k, r.t + size.height as f32 * k), 1.);
+                    }
+                    Some(None) => {}
+                    None => wanted.push(Wanted { key: mark.clone(), path: path.to_string(), size: (320. * self.canvas.scale()) as i32, thumbnail: true, ..Default::default() }),
+                }
+            } else if let Some(bitmap) = self.thumb(&mark) {
                 self.canvas.image(&bitmap, r, 1.);
             }
         }
+        if !wanted.is_empty() {
+            pictures::want(Win::of(self.hwnd), WM_THUMB, wanted);
+        }
         let c = &self.canvas;
+        if self.tab == EMOJI {
+            let cell = self.cell();
+            for n in (self.scroll / cell) as usize * ACROSS..self.emoji.len() {
+                let top = area.t + (n / ACROSS) as f32 * cell - self.scroll;
+                if top > area.b {
+                    break;
+                }
+                let r = rect(area.l + (n % ACROSS) as f32 * cell, top, area.l + (n % ACROSS + 1) as f32 * cell, top + cell);
+                if n == self.chosen {
+                    c.fill(r.inset(2., 2.), look.selected, look.radius);
+                    c.stroke(r.inset(2.5, 2.5), look.accent, look.radius, 1.);
+                } else if self.hot == Some(Act::Emoji(n)) {
+                    c.fill(r.inset(2., 2.), look.hover, look.radius);
+                }
+                c.text_in(self.emoji[n], r, Font::Title, look.text, Align::Center, false);
+                self.zones.push((rect(r.l, r.t.max(area.t), r.r, r.b.min(area.b)), Act::Emoji(n)));
+            }
+        }
         c.pop();
+        if self.tab == EMOJI {
+            if self.emoji.is_empty() {
+                c.text_in(tr("Nothing here fits"), rect(area.l + 24., area.t + 40., area.r - 24., area.t + 120.), Font::Body, look.dim, Align::Center, true);
+            }
+            // Below: what the emoji under the mouse, or the chosen one, is called.
+            c.line(dot(12., h - 43.5), dot(w - 12., h - 43.5), look.line, 1.);
+            let named = match self.hot {
+                Some(Act::Emoji(n)) => n,
+                _ => self.chosen,
+            };
+            if let Some(e) = self.emoji.get(named).and_then(|e| emojis::get(e)) {
+                c.text(&format!("{}   {}", e.as_str(), e.name()), rect(14., h - 37., w - 14., h - 9.), Font::Small, look.dim);
+            }
+            if !self.canvas.end() {
+                self.redraw();
+            }
+            return;
+        }
         if self.shown.is_empty() {
             let words = if self.list.is_empty() { tr("Nothing copied yet. What you copy from now on shows here.") } else { tr("Nothing here fits") };
             c.text_in(words, rect(area.l + 24., area.t + 40., area.r - 24., area.t + 120.), Font::Body, look.dim, Align::Center, true);
@@ -1159,11 +1365,13 @@ impl Panel {
         // At the far end: everything away. To its side: what the keys do.
         c.line(dot(12., h - 43.5), dot(w - 12., h - 43.5), look.line, 1.);
         let words = if self.armed { tr("Press again") } else { tr("Clear all") };
-        let wide = c.measure(words, Font::Small) + 24.;
+        let wide = c.measure(words, Font::Small) + 42.;
         let r = rect(w - 12. - wide, h - 37., w - 12., h - 9.);
         c.fill(r, if self.armed { look.danger } else if self.hot == Some(Act::Clear) { look.hover } else { look.panel }, 14.);
         c.stroke(r, look.panel_line, 14., 1.);
-        c.text_in(words, r, Font::Small, if self.armed { look.base } else { look.text }, Align::Center, false);
+        let ink = if self.armed { look.base } else { look.text };
+        c.icon(glyph::DELETE, rect(r.l + 8., r.t, r.l + 28., r.b), 11., ink);
+        c.text_in(words, rect(r.l + 22., r.t, r.r, r.b), Font::Small, ink, Align::Center, false);
         self.zones.push((r, Act::Clear));
         c.text(tr("Enter pastes  \u{00B7}  Ctrl+P pins  \u{00B7}  Del removes"), rect(14., h - 37., r.l - 8., h - 9.), Font::Small, look.faint);
         if !self.canvas.end() {
@@ -1176,6 +1384,18 @@ unsafe extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> L
     unsafe {
         match message {
             WM_CLIPBOARDUPDATE => _ = with(|p| p.seen()),
+            WM_THUMB => {
+                let picture = take::<Picture>(l);
+                with(|p| {
+                    let bitmap = p.canvas.bitmap(&picture);
+                    let gone = bitmap.is_none();
+                    p.thumbs.insert(picture.key.clone(), bitmap);
+                    if gone && p.tab != EMOJI {
+                        p.arrange(); // it is named instead, which takes less room
+                    }
+                    p.redraw();
+                });
+            }
             WM_ADDED => {
                 let clip = take::<Clip>(l);
                 with(|p| p.take(*clip));
@@ -1284,7 +1504,7 @@ pub fn run() {
         for mark in trim(&mut list, now()) {
             forget_picture(&mark);
         }
-        let mut panel = Panel { hwnd, canvas, look: Look::default(), text: 1., field: Field::default(), list, shown: Vec::new(), tops: Vec::new(), chosen: 0, scroll: 0., tab: 0, thumbs: HashMap::new(), zones: Vec::new(), hot: None, armed: false, before: HWND::default(), own: 0, tries: 0, unsaved: false };
+        let mut panel = Panel { hwnd, canvas, look: Look::default(), text: 1., field: Field::default(), list, shown: Vec::new(), tops: Vec::new(), chosen: 0, scroll: 0., tab: 0, thumbs: HashMap::new(), zones: Vec::new(), hot: None, armed: false, before: HWND::default(), own: 0, tries: 0, unsaved: false, emoji: Vec::new(), recent: std::fs::read_to_string(join(&place(), "emoji.txt")).map_or(Vec::new(), |t| t.lines().filter(|l| emojis::get(l).is_some()).take(ACROSS * 2).map(String::from).collect()), typing: None, home: (0, 0) };
         panel.refresh();
         THE.with(|p| *p.borrow_mut() = Some(panel));
         PANEL.store(hwnd.0 as isize, Ordering::Relaxed);

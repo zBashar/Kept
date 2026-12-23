@@ -377,4 +377,5 @@ const ARABIC: &[(&str, &str)] = &[
     ("Use a letter, a number or an F key, together with Ctrl or Alt.", "استخدم حرفًا أو رقمًا أو مفتاح F مع Ctrl أو Alt."),
     ("Windows", "Windows"),
     ("About", "حول"),
+    ("Emoji", "إيموجي"),
 ];
