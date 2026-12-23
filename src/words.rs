@@ -118,6 +118,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Open in File Explorer", "فتح في مستكشف الملفات"),
     ("Open in Terminal", "فتح في الطرفية"),
     ("Hidden files", "الملفات المخفية"),
+    ("Folder sizes", "أحجام المجلدات"),
     ("File name extensions", "امتدادات أسماء الملفات"),
     ("Keep a list of this PC for instant search", "الاحتفاظ بقائمة لهذا الحاسوب للبحث الفوري"),
     ("Use Kept in place of File Explorer", "استخدام Kept بدلًا من مستكشف الملفات"),

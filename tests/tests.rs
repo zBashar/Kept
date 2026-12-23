@@ -298,6 +298,20 @@ fn archives(root: &str) {
     let u = job(Kind::Unpack, &[&not], "", &[]);
     check!(u.made.is_empty() && u.stopped && !exists(&join(&f, "not one")));
 }
+fn sizes(root: &str) {
+    let f = join(root, "sizes");
+    make(&f);
+    make(&join(&f, "in"));
+    make(&join(&f, "in\\deeper"));
+    write(&join(&f, "a.txt"), &"a".repeat(1000));
+    write(&join(&f, "in\\b.txt"), &"b".repeat(2000));
+    write(&join(&f, "in\\deeper\\ج.txt"), &"c".repeat(4000));
+    let going = Arc::new(AtomicBool::new(false));
+    check!(folder_size(&f, &mut Vec::new(), &going) == Some(7000) && folder_size(&join(&f, "in"), &mut Vec::new(), &going) == Some(6000));
+    check!(folder_size(&join(&f, "in\\deeper\\nothing"), &mut Vec::new(), &going) == Some(0));
+    check!(folder_size(&f, &mut Vec::new(), &Arc::new(AtomicBool::new(true))).is_none());
+}
+
 fn sounds(root: &str) {
     let f = join(root, "sound");
     make(&f);
@@ -622,6 +636,7 @@ fn main() {
     pictures(&root);
     archives(&root);
     sounds(&root);
+    sizes(&root);
     println!("jobs");
     work(&root);
     println!("background");

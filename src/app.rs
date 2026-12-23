@@ -22,6 +22,7 @@ pub const WM_JOBDONE: u32 = WM_APP + 4; // jobs::Done
 pub const WM_PLACES: u32 = WM_APP + 5; // Vec<Item>, the drives
 pub const WM_UPDATED: u32 = WM_APP + 6; // update::Answer
 pub const WM_OPEN: u32 = WM_APP + 7; // Request
+pub const WM_SIZED: u32 = WM_APP + 8; // files::Sizes
 
 /// Someone wants to see these. "" is This PC.
 #[derive(Default, Clone, Debug)]

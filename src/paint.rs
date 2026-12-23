@@ -687,7 +687,7 @@ impl Window {
         let middle = (r.t + r.b) / 2.;
         self.draw_item(&path, item, rect(r.l + 12., middle - 8., r.l + 28., middle + 8.), 16., false, faded);
         let name = rect(r.l + 36., r.t + 2., x[1], r.b - 2.);
-        for (i, cell) in [date_text(item.modified), item.kind.to_string(), if item.folder() { String::new() } else { size_text(item.size) }].iter().enumerate() {
+        for (i, cell) in [date_text(item.modified), item.kind.to_string(), if item.folder() && item.total == 0 { String::new() } else { size_text(item.size) }].iter().enumerate() {
             c.text_in(cell, rect(x[i + 1] + 8., r.t, x[i + 2] - 10., r.b), Font::Small, dim, if i == 2 { Align::Right } else { Align::Left }, false);
         }
         if self.renaming == path && self.field == Some(Which::Rename) {

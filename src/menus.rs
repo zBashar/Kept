@@ -24,6 +24,7 @@ const HUGE: u32 = 15;
 const PREVIEW: u32 = 16;
 const HIDDEN: u32 = 17;
 const EXTENSIONS: u32 = 18;
+const SIZES_ON: u32 = 19;
 const UNDO: u32 = 20;
 const SELECT_ALL: u32 = 21;
 const COPY_PATH: u32 = 22;
@@ -146,6 +147,7 @@ impl Window {
             check(PREVIEW, &format!("{}\tAlt+P", tr("Preview")), self.preview),
             check(HIDDEN, tr("Hidden files"), a.settings.hidden),
             check(EXTENSIONS, tr("File name extensions"), a.settings.extensions),
+            check(SIZES_ON, tr("Folder sizes"), a.settings.sizes),
         ];
         drop(a);
         let at = self.below(Hot::View);
@@ -244,17 +246,17 @@ impl Window {
             LARGE => self.set_view(176),
             HUGE => self.set_view(256),
             PREVIEW => self.toggle_preview(),
-            HIDDEN | EXTENSIONS => {
+            HIDDEN | EXTENSIONS | SIZES_ON => {
                 {
                     let mut a = app();
                     let s = &mut a.settings;
-                    let which = if id == HIDDEN { &mut s.hidden } else { &mut s.extensions };
+                    let which = if id == HIDDEN { &mut s.hidden } else if id == SIZES_ON { &mut s.sizes } else { &mut s.extensions };
                     *which = !*which;
                     s.save();
                 }
                 self.later(move |_| {
                     each(|w| {
-                        if id == HIDDEN {
+                        if id == HIDDEN || id == SIZES_ON {
                             (0..w.tabs.len()).for_each(|i| w.load(i, true));
                         }
                         w.redraw();

@@ -373,6 +373,51 @@ pub fn list_in_background(window: Win, message: u32, tab: usize, serial: u32, pa
     });
 }
 
+/// How much is in some folders of a listing, as far as it has been counted.
+pub struct Sizes {
+    pub tab: usize,
+    pub serial: u32,
+    /// The name of the folder and the bytes in it.
+    pub sizes: Vec<(String, u64)>,
+}
+
+/// Everything below a folder added up. Links are not followed. None: told to stop.
+pub fn folder_size(path: &str, buffer: &mut Vec<u64>, cancel: &Cancel) -> Option<u64> {
+    let (mut total, mut waiting) = (0u64, vec![path.to_string()]);
+    while let Some(folder) = waiting.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut below = Vec::new();
+        each_entry(&folder, buffer, |e| {
+            if e.attributes & FOLDER == 0 {
+                total += e.size;
+            } else if e.attributes & LINK == 0 {
+                below.push(String::from_utf16_lossy(e.name));
+            }
+            true
+        });
+        waiting.extend(below.iter().map(|n| join(&folder, n)));
+    }
+    Some(total)
+}
+
+/// Counts the folders one after the other, the small answers arriving first as they are ready.
+pub fn sizes_in_background(window: Win, message: u32, tab: usize, serial: u32, folder: String, names: Vec<String>, cancel: Cancel) {
+    std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let (mut sizes, mut sent) = (Vec::new(), crate::base::ticks());
+        for (i, name) in names.iter().enumerate() {
+            let Some(size) = folder_size(&join(&folder, name), &mut buffer, &cancel) else { return };
+            sizes.push((name.clone(), size));
+            if i + 1 == names.len() || crate::base::ticks() - sent > 150 {
+                window.send(message, 0, Sizes { tab, serial, sizes: std::mem::take(&mut sizes) });
+                sent = crate::base::ticks();
+            }
+        }
+    });
+}
+
 const MOST: usize = 20000;
 
 /// Looks below a folder. What the list of all names knows comes at once. Then the disk itself is asked, level by level, so

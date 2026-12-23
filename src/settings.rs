@@ -40,6 +40,8 @@ pub struct Settings {
     pub maximized: bool,
     pub hidden: bool,
     pub extensions: bool,
+    /// Folders show how much is in them, counted in the background.
+    pub sizes: bool,
     pub preview: bool,
     /// Test versions too. On until there is a first real release.
     pub tests: bool,
@@ -87,6 +89,7 @@ impl Settings {
             maximized: false,
             hidden: windows_says(w!("Hidden"), 1),
             extensions: !windows_says(w!("HideFileExt"), 1),
+            sizes: false,
             preview: false,
             tests: true,
             find: true,
@@ -112,6 +115,7 @@ impl Settings {
                 "maximized" => s.maximized = n != 0,
                 "hidden" => s.hidden = n != 0,
                 "extensions" => s.extensions = n != 0,
+                "sizes" => s.sizes = n != 0,
                 "preview" => s.preview = n != 0,
                 "tests" => s.tests = n != 0,
                 "find" => s.find = n != 0,
@@ -170,6 +174,7 @@ impl Settings {
         put("maximized", on(self.maximized));
         put("hidden", on(self.hidden));
         put("extensions", on(self.extensions));
+        put("sizes", on(self.sizes));
         put("preview", on(self.preview));
         put("tests", on(self.tests));
         put("find", on(self.find));

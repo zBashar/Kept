@@ -383,7 +383,7 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 }
                 WM_SIZE => holder.size.set(true),
                 WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
-                WM_LISTED | WM_CHANGED | WM_PICTURE | WM_JOBDONE => _ = PostMessageW(Some(h), message, w, l),
+                WM_LISTED | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED => _ = PostMessageW(Some(h), message, w, l),
                 _ => return usual(),
             }
             return LRESULT(0);
@@ -791,6 +791,10 @@ impl Window {
                     self.listed(*take::<Listing>(l));
                     Some(0)
                 }
+                WM_SIZED => {
+                    self.sized(*take::<Sizes>(l));
+                    Some(0)
+                }
                 WM_JOBDONE => {
                     self.job_done(*take::<jobs::Done>(l));
                     Some(0)
@@ -1062,8 +1066,34 @@ impl Window {
         self.redraw();
     }
 
+    /// Some folders of a listing have been counted.
+    fn sized(&mut self, a: Sizes) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == a.tab && t.serial == a.serial) else { return };
+        let known: std::collections::HashMap<&str, u64> = a.sizes.iter().map(|(n, s)| (n.as_str(), *s)).collect();
+        for item in t.items.iter_mut().filter(|i| i.folder() && i.place.is_empty()) {
+            if let Some(&size) = known.get(item.name.as_str()) {
+                (item.size, item.total) = (size, 1); // `total` marks a folder whose size is known, also when it is empty
+            }
+        }
+        if t.view.sort == Sort::Size {
+            // Put them where their size belongs, and keep what was selected and in focus.
+            let (focused, anchored) = (t.focus.map(|i| t.items[i].name.clone()), t.anchor.map(|i| t.items[i].name.clone()));
+            sort_items(&mut t.items, t.view.sort, t.view.down);
+            t.focus = focused.and_then(|n| t.items.iter().position(|i| i.name == n));
+            t.anchor = anchored.and_then(|n| t.items.iter().position(|i| i.name == n));
+        }
+        self.redraw();
+    }
+
     fn listed(&mut self, mut a: Listing) {
         let Some(index) = self.tabs.iter().position(|t| t.id == a.tab && t.serial == a.serial) else { return };
+        if a.done && !a.search && !a.more && a.error == 0 && app().settings.sizes {
+            let t = &self.tabs[index];
+            let names: Vec<String> = a.items.iter().filter(|i| i.folder() && !i.in_cloud()).map(|i| i.name.clone()).collect();
+            if !t.path.is_empty() && !names.is_empty() {
+                sizes_in_background(Win::of(self.hwnd), WM_SIZED, t.id, t.serial, t.path.clone(), names, t.cancel.clone());
+            }
+        }
         let t = &mut self.tabs[index];
         t.loading = !a.done;
         if a.more {
