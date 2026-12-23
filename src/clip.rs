@@ -1584,8 +1584,12 @@ impl Panel {
 
         // What kind of entries are shown.
         let mut x = 12.;
+        // In a small window they stand closer, so that all of them fit.
+        let words: f32 = TABS.iter().map(|n| c.measure(tr(n), Font::Small)).sum();
+        let count = TABS.len() as f32;
+        let (pad, gap) = if words + count * 22. + (count - 1.) * 6. > w - 24. { (((w - 24. - words - (count - 1.) * 3.) / count).max(6.), 3.) } else { (22., 6.) };
         for (i, name) in TABS.iter().enumerate() {
-            let wide = c.measure(tr(name), Font::Small) + 22.;
+            let wide = c.measure(tr(name), Font::Small) + pad;
             let r = rect(x, 60., x + wide, 90.);
             let round = self.round(15.);
             let (on, over) = (self.tab == i, self.hot == Some(Act::Tab(i)));
@@ -1595,7 +1599,7 @@ impl Panel {
             }
             c.text_in(tr(name), r, Font::Small, if on { look.on_accent } else { look.text }, Align::Center, false);
             self.zones.push((r, Act::Tab(i)));
-            x += wide + 6.;
+            x += wide + gap;
         }
 
         // The entries.
@@ -1743,7 +1747,10 @@ impl Panel {
         c.icon(glyph::DELETE, rect(r.l + 8., r.t, r.l + 28., r.b), 11., ink);
         c.text_in(words, rect(r.l + 22., r.t, r.r, r.b), Font::Small, ink, Align::Center, false);
         self.zones.push((r, Act::Clear));
-        c.text(tr("Enter pastes  \u{00B7}  Ctrl+P pins  \u{00B7}  Del removes"), rect(14., h - 37., r.l - 8., h - 9.), Font::Small, look.faint);
+        let keys = tr("Enter pastes  \u{00B7}  Ctrl+P pins  \u{00B7}  Del removes");
+        if c.measure(keys, Font::Small) <= r.l - 22. {
+            c.text(keys, rect(14., h - 37., r.l - 8., h - 9.), Font::Small, look.faint);
+        }
         if !self.canvas.end() {
             self.redraw();
         }
