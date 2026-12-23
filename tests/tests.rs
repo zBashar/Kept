@@ -794,6 +794,75 @@ fn packing_speed(root: &str) {
     _ = std::fs::remove_dir_all(&f);
 }
 
+fn clipboard() {
+    use kept::clip::*;
+    // What looks like a password, a key or a card number is never kept.
+    for secret in ["Tr0ub4dor&3xyz", "hunter2!Hunter", "4111 1111 1111 1111", "5500-0000-0000-0004", "ghp_16C7e42F292c6912E7710c838347Ae178B4a", "-----BEGIN RSA PRIVATE KEY-----\nabc", "  xK9#mP2$vL5n  "] {
+        check(looks_secret(secret), secret, line!());
+    }
+    for plain in ["Hello there, how are you?", "invoice", "https://example.com/A1b2C3d4?x=Y9", "C:\\Work\\Poster_v2-Final.psd", "bashar@example.com", "Poster_v2-Final.psd", "#D97757", "1234 5678 9012 3456", "مرحبا بالعالم 123!", "12345678", "the quick brown fox", "/usr/local/bin/Tool2"] {
+        check(!looks_secret(plain), plain, line!());
+    }
+    // The list comes back from disk as it was, also with Arabic, line breaks and nothing in it.
+    let clip = |kind, text: &str, time, mark: &str, pinned| Clip { kind, text: text.into(), time, mark: mark.into(), pinned };
+    let list = vec![clip(Kind::Text, "first\nsecond line\n", 5, "", false), clip(Kind::Files, "C:\\Work\\a.png\nC:\\Work\\شعار.ai", 4, "", true), clip(Kind::Picture, "1920 × 1080", 3, "00ff00ff00ff00ff00000010", false), clip(Kind::Text, "", 2, "", false), clip(Kind::Text, "شعار مشيّد", 1, "", false)];
+    check!(read_list(&write_list(&list)) == list && read_list(b"").is_empty() && read_list(b"1\n").is_empty());
+    let mut cut = write_list(&list);
+    cut.truncate(cut.len() - 8);
+    check!(read_list(&cut) == list[..4] && read_list(b"1\nt 5 0 - 999\nshort\n").is_empty() && read_list(b"nonsense without an end").is_empty());
+    // Only this Windows account can read the file, and it is not readable text on disk.
+    let sealed = locked(&write_list(&list), true).unwrap_or_default();
+    check!(!sealed.is_empty() && !sealed.windows(5).any(|w| w == b"first") && locked(&sealed, false).is_some_and(|open| read_list(&open) == list) && locked(b"not ours", false).is_none());
+
+    // The newest first; the same again moves up and keeps its pin.
+    let mut l = Vec::new();
+    for (i, word) in ["one", "two", "three"].into_iter().enumerate() {
+        add(&mut l, clip(Kind::Text, word, 0, "", false), 1000 + i as u64);
+    }
+    l[2].pinned = true;
+    add(&mut l, clip(Kind::Text, "one", 0, "", false), 2000);
+    let order = |l: &Vec<Clip>| l.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" ");
+    check!(order(&l) == "one three two" && l[0].pinned && l[0].time == 2000 && l.len() == 3);
+    // Too many: the oldest go, the pinned stay, and the pictures that go are named so their files can go.
+    for i in 0..MOST + 20 {
+        add(&mut l, clip(Kind::Text, &format!("n{i}"), 0, "", false), 3000 + i as u64);
+    }
+    check!(l.len() == MOST + 1 && l.iter().any(|c| c.text == "one" && c.pinned) && !l.iter().any(|c| c.text == "two" || c.text == "n0") && l[0].text == format!("n{}", MOST + 19));
+    let mut p = Vec::new();
+    let mut gone = Vec::new();
+    for i in 0..MOST_PICTURES + 3 {
+        gone.extend(add(&mut p, clip(Kind::Picture, "10 × 10", 0, &format!("m{i}"), false), 10 + i as u64));
+    }
+    check!(p.len() == MOST_PICTURES && gone == ["m0", "m1", "m2"]);
+    // After thirty days it is forgotten, unless it is pinned.
+    let day = 86_400_000u64;
+    let mut old = vec![clip(Kind::Text, "fresh", 40 * day, "", false), clip(Kind::Picture, "1 × 1", 5 * day, "gone", false), clip(Kind::Text, "kept", day, "", true)];
+    check!(trim(&mut old, 40 * day) == ["gone"] && order(&old) == "fresh kept");
+
+    // Search and the tabs.
+    let found = |typed: &str, tab: usize| fitting(&list, typed, tab).iter().map(|i| i.to_string()).collect::<String>();
+    check!(found("", 0) == "01234" && found("", 1) == "1" && found("", 2) == "034" && found("", 3) == "2" && found("", 4) == "1");
+    check!(found("SECOND", 0) == "0" && found("work png", 0) == "1" && found("شعار", 0) == "14" && found("مشيد", 2) == "4" && found("zzz", 0).is_empty() && found("1920", 3) == "2");
+    check!(preview("  a\r\n\tb   c  ") == "a b c" && preview(&"word ".repeat(500)).len() <= 404 && preview("").is_empty());
+    check!(ago(10 * 60_000, 10 * 60_000 - 5) == "now" && ago(10 * 60_000, 3 * 60_000) == "7 min" && ago(200 * 60_000, 0) == "3 h" && ago(3 * day, 0) == "3 d" && ago(0, 500) == "now");
+    check!(mark_of(b"abc") == mark_of(b"abc") && mark_of(b"abc") != mark_of(b"abd") && mark_of(b"").len() == 24 && mark_of(&[0; 9]) != mark_of(&[0; 10]));
+
+    // A picture as programs put it on the clipboard becomes a file Windows can open, and goes back on white.
+    let mut held = Vec::new();
+    for (number, size) in [(40u32, 4), (2, 4), (1, 4), (1, 2), (32, 2), (0, 4), (8, 4), (0, 4), (0, 4), (0, 4), (0, 4)] {
+        held.extend(&number.to_le_bytes()[..size]);
+    }
+    held.extend([1, 2, 3, 255, 4, 5, 6, 255]);
+    let file = bmp_file(&held);
+    check!(file.len() == 14 + 48 && &file[..2] == b"BM" && file[10] == 54 && file[2] == 62 && bmp_file(&held[..39]).is_empty() && bmp_file(&[0; 64]).is_empty());
+    let pixels = kept::convert::Pixels { width: 1, height: 2, data: vec![10, 20, 30, 255, 0, 0, 0, 0], dpi: 96. };
+    let back = dib(&pixels);
+    check!(back.len() == 48 && back[4] == 1 && back[8] == 2 && back[14] == 32 && back[40..] == [255, 255, 255, 255, 10, 20, 30, 255]);
+    // Files, the way File Explorer lists them.
+    let block = files_block(&["C:\\a", "b"]);
+    check!(block.len() == 20 + 10 + 4 + 2 && block[0] == 20 && block[16] == 1 && block[20] == b'C' && block[block.len() - 4..] == [0; 4]);
+}
+
 fn main() {
     let given: Vec<String> = std::env::args().skip(1).collect();
     if given.first().is_some_and(|w| w == "update") {
@@ -815,6 +884,7 @@ fn main() {
     names();
     own_keys();
     start_menu();
+    clipboard();
     phone(&root);
     println!("packing");
     packing_speed(&root);

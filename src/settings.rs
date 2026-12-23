@@ -49,6 +49,8 @@ pub struct Settings {
     pub find: bool,
     /// The Windows key opens Kept's own Start menu.
     pub start: bool,
+    /// Windows + V opens Kept's clipboard history instead of the one of Windows.
+    pub clipboard: bool,
     /// Windows + E opens Kept, also while File Explorer keeps the folders.
     pub win_e: bool,
     /// Keys that open Kept from anywhere, such as Ctrl+Alt+K. Empty: none.
@@ -100,6 +102,7 @@ impl Settings {
             tests: true,
             find: true,
             start: false,
+            clipboard: true,
             win_e: false,
             hotkey: String::new(),
             language: String::new(),
@@ -130,6 +133,7 @@ impl Settings {
                 "find" => s.find = n != 0,
                 "start" => s.start = n != 0,
                 "wine" => s.win_e = n != 0,
+                "clipboard" => s.clipboard = n != 0,
                 "hotkey" => s.hotkey = value.to_string(),
                 "language" => s.language = value.to_string(),
                 "sidebar" => s.sidebar = n.clamp(140, 480) as f32,
@@ -192,6 +196,7 @@ impl Settings {
         put("find", on(self.find));
         put("start", on(self.start));
         put("wine", on(self.win_e));
+        put("clipboard", on(self.clipboard));
         put("hotkey", &self.hotkey);
         put("language", &self.language);
         put("sidebar", &(self.sidebar as i32).to_string());
