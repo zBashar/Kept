@@ -236,7 +236,8 @@ const ACROSS: usize = 8;
 /// Files that Windows can show as a picture: a copied one is shown, not only named.
 pub fn shows_picture(path: &str) -> bool {
     let kind = extension(path);
-    crate::convert::KINDS.contains(&kind.as_str()) || [".psd", ".psb", ".ai", ".eps", ".pdf", ".svg", ".indd", ".mp4", ".mov", ".mkv", ".webm", ".avi"].contains(&kind.as_str())
+    // Only what Windows has a picture for by itself. For the rest it would hand over a big blank page.
+    crate::convert::KINDS.contains(&kind.as_str()) || [".mp4", ".mov", ".mkv", ".webm", ".avi", ".wmv"].contains(&kind.as_str())
 }
 
 /// Every emoji whose name holds each word that was typed, those that start with it first. The flags of countries are left
@@ -256,6 +257,8 @@ pub fn emoji_fitting(typed: &str) -> Vec<&'static emojis::Emoji> {
             if name.starts_with(wanted[0].as_str()) || e.shortcodes().any(|c| c.starts_with(wanted[0].as_str())) { first.push(e) } else { rest.push(e) }
         }
     }
+    // The one that is called exactly that comes before all others: "fire" before "fire engine".
+    first.sort_by_key(|e| e.name() != wanted.join(" "));
     first.extend(rest);
     first
 }
@@ -987,6 +990,8 @@ impl Panel {
         unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
         self.armed = false;
         self.thumbs.clear();
+        // While it waits unseen it gives back the memory it does not need.
+        unsafe { _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) }
     }
 
     /// Steps aside, and the window the person was in is in front again.
@@ -1215,7 +1220,7 @@ impl Panel {
         c.stroke(search, look.field_line, look.radius + 2., 1.);
         c.fill(rect(search.l + 8., search.b - 2., search.r - 8., search.b), look.accent, 1.);
         c.icon(glyph::SEARCH, rect(search.l + 8., search.t, search.l + 36., search.b), 12., look.dim);
-        self.field.draw(c, &look, rect(search.l + 40., search.t + 8., search.r - 12., search.b - 8.), true, tr("Search what you copied"));
+        self.field.draw(c, &look, rect(search.l + 40., search.t + 8., search.r - 12., search.b - 8.), true, tr(if self.tab == EMOJI { "Search emoji by their English name" } else { "Search what you copied" }));
 
         // What kind of entries are shown.
         let mut x = 12.;

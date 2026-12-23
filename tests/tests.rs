@@ -864,10 +864,10 @@ fn clipboard() {
     // Emoji: by name, those that start with what was typed first, and none that Windows cannot draw.
     let found = |typed: &str| emoji_fitting(typed).iter().map(|e| e.as_str()).collect::<Vec<_>>();
     check!(found("").len() > 1200 && found("")[0] == "\u{1F600}" && found("red heart")[0] == "\u{2764}\u{FE0F}" && found("zzzz").is_empty());
-    check!(found("fire").contains(&"\u{1F525}") && found("FIRE").len() > 1 && found("thumbsup")[0] == "\u{1F44D}" && found("flag").contains(&"\u{1F3C1}") && !found("saudi").contains(&"\u{1F1F8}\u{1F1E6}"));
+    check!(found("fire")[0] == "\u{1F525}" && found("FIRE").len() > 1 && found("thumbsup")[0] == "\u{1F44D}" && found("flag").contains(&"\u{1F3C1}") && !found("saudi").contains(&"\u{1F1F8}\u{1F1E6}"));
     check!(TABS[EMOJI] == "Emoji" && fitting(&list, "", EMOJI).len() == list.len());
     // A copied file that is a picture is shown, others are named.
-    check!(shows_picture("C:\\Work\\Snipt 2026.PNG") && shows_picture("a.psd") && shows_picture("clip.mp4") && !shows_picture("notes.txt") && !shows_picture("C:\\Work\\png"));
+    check!(shows_picture("C:\\Work\\Snipt 2026.PNG") && !shows_picture("a.psd") && shows_picture("clip.mp4") && !shows_picture("notes.txt") && !shows_picture("C:\\Work\\png"));
     // Files, the way File Explorer lists them.
     let block = files_block(&["C:\\a", "b"]);
     check!(block.len() == 20 + 10 + 4 + 2 && block[0] == 20 && block[16] == 1 && block[20] == b'C' && block[block.len() - 4..] == [0; 4]);

@@ -378,4 +378,5 @@ const ARABIC: &[(&str, &str)] = &[
     ("Windows", "Windows"),
     ("About", "حول"),
     ("Emoji", "إيموجي"),
+    ("Search emoji by their English name", "ابحث عن إيموجي باسمه الإنجليزي"),
 ];
