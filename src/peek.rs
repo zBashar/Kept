@@ -240,7 +240,7 @@ impl Window {
         c.fill(button, alpha(look.hover, look.hover.a * warm), look.radius);
         c.icon(if playing { 0xE769 } else { 0xE768 }, button, 15., look.accent);
         self.add(Hot::Play, rect(stage.l, stage.t, stage.r, bar.b), 0, "");
-        let times = format!("{} / {}", clock(at), clock(length));
+        let times = if ours.is_some() && length <= 0. { tr("Opening\u{2026}").to_string() } else { format!("{} / {}", clock(at), clock(length)) };
         let wide = c.measure(&times, Font::Small) + 12.;
         c.text_in(&times, rect(bar.r - wide, bar.t, bar.r - 8., bar.b), Font::Small, look.dim, Align::Right, false);
         let line = rect(bar.l + 44., bar.t + 16., bar.r - wide - 8., bar.t + 20.);
