@@ -3,8 +3,50 @@
 
 use crate::base::*;
 use windows::Win32::Foundation::*;
-use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::Media::MediaFoundation::{
+    IMFMediaType, IMFSinkWriter, IMFSourceReader, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
+    MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_FIRST_AUDIO_STREAM, MF_SOURCE_READERF_ENDOFSTREAM, MF_VERSION, MFAudioFormat_AAC, MFAudioFormat_PCM, MFMediaType_Audio,
+    MFSTARTUP_LITE,
+};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::core::*;
+use std::ffi::c_void;
+
+/// The few doors into Media Foundation that are needed, found when first used: asking for them
+/// in the usual way would load all of it every time Kept starts.
+struct Doors {
+    startup: unsafe extern "system" fn(u32, u32) -> HRESULT,
+    shutdown: unsafe extern "system" fn() -> HRESULT,
+    media_type: unsafe extern "system" fn(*mut *mut c_void) -> HRESULT,
+    reader: unsafe extern "system" fn(PCWSTR, *mut c_void, *mut *mut c_void) -> HRESULT,
+    writer: unsafe extern "system" fn(PCWSTR, *mut c_void, *mut c_void, *mut *mut c_void) -> HRESULT,
+}
+
+fn doors() -> Result<&'static Doors> {
+    static DOORS: std::sync::OnceLock<Option<Doors>> = std::sync::OnceLock::new();
+    DOORS
+        .get_or_init(|| unsafe {
+            let (base, files) = (LoadLibraryW(w!("mfplat.dll")).ok()?, LoadLibraryW(w!("mfreadwrite.dll")).ok()?);
+            Some(Doors {
+                startup: std::mem::transmute(GetProcAddress(base, s!("MFStartup"))?),
+                shutdown: std::mem::transmute(GetProcAddress(base, s!("MFShutdown"))?),
+                media_type: std::mem::transmute(GetProcAddress(base, s!("MFCreateMediaType"))?),
+                reader: std::mem::transmute(GetProcAddress(files, s!("MFCreateSourceReaderFromURL"))?),
+                writer: std::mem::transmute(GetProcAddress(files, s!("MFCreateSinkWriterFromURL"))?),
+            })
+        })
+        .as_ref()
+        .ok_or_else(|| ERROR_NOT_SUPPORTED.into())
+}
+
+#[allow(non_snake_case)]
+unsafe fn MFCreateMediaType() -> Result<IMFMediaType> {
+    unsafe {
+        let mut out = std::ptr::null_mut();
+        (doors()?.media_type)(&mut out).ok()?;
+        Ok(IMFMediaType::from_raw(out))
+    }
+}
 
 /// What Windows can usually read the sound of.
 pub const KINDS: [&str; 12] = [".mp4", ".mov", ".m4v", ".mkv", ".avi", ".wmv", ".webm", ".3gp", ".wav", ".wma", ".mp3", ".flac"];
@@ -16,9 +58,10 @@ pub fn save(from: &str, to: &str, going: impl Fn() -> bool) -> Result<()> {
         return Err(ERROR_FILE_EXISTS.into());
     }
     unsafe {
-        MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
+        let doors = doors()?;
+        (doors.startup)(MF_VERSION, MFSTARTUP_LITE).ok()?;
         let done = work(from, to, &going);
-        _ = MFShutdown();
+        _ = (doors.shutdown)();
         if done.is_err() {
             _ = std::fs::remove_file(long(to).to_string_lossy());
         }
@@ -28,12 +71,17 @@ pub fn save(from: &str, to: &str, going: impl Fn() -> bool) -> Result<()> {
 
 unsafe fn work(from: &str, to: &str, going: &dyn Fn() -> bool) -> Result<()> {
     unsafe {
-        let reader = MFCreateSourceReaderFromURL(&h(from), None)?;
+        let doors = doors()?;
+        let mut out = std::ptr::null_mut();
+        (doors.reader)(PCWSTR(h(from).as_ptr()), std::ptr::null_mut(), &mut out).ok()?;
+        let reader = IMFSourceReader::from_raw(out);
         let audio = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
         reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
         reader.SetStreamSelection(audio, true)?; // fails when there is no sound in it
         let native = reader.GetNativeMediaType(audio, 0)?;
-        let writer = MFCreateSinkWriterFromURL(&h(to), None, None)?;
+        let mut out = std::ptr::null_mut();
+        (doors.writer)(PCWSTR(h(to).as_ptr()), std::ptr::null_mut(), std::ptr::null_mut(), &mut out).ok()?;
+        let writer = IMFSinkWriter::from_raw(out);
         let stream;
         if native.GetGUID(&MF_MT_SUBTYPE)? == MFAudioFormat_AAC {
             // It is the kind an M4A holds already: moved over as it is, so nothing of the quality is lost.
