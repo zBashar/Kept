@@ -212,6 +212,11 @@ const ARABIC: &[(&str, &str)] = &[
     // Jobs
     ("Copying", "جارٍ النسخ"),
     ("Packing", "جارٍ الضغط"),
+    ("Saving the sound", "جارٍ حفظ الصوت"),
+    ("Save the sound as M4A", "حفظ الصوت بصيغة M4A"),
+    ("Made {} sound files", "أُنشئت {} ملفات صوتية"),
+    ("Windows could not read the sound of {}", "تعذّر على Windows قراءة الصوت في {}"),
+    ("Windows could not read the sound of {} files", "تعذّر على Windows قراءة الصوت في {} ملفات"),
     ("Unpacking", "جارٍ فك الضغط"),
     ("{}, {} of {}", "{}، {} من {}"),
     ("Made {}", "أُنشئ {}"),

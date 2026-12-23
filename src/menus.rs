@@ -54,6 +54,7 @@ const PACK: u32 = 134; // two
 const LANGUAGE: u32 = 150; // three
 const TAG: u32 = 140; // the seven, then none
 const UNPACK: u32 = 136;
+const SOUND: u32 = 137;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
 const SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.2, "Larger"), (1.35, "Largest")];
@@ -374,6 +375,9 @@ impl Window {
                 let kinds = ["PNG", "JPG", "WebP", tr("PDF, one page for each")].iter().enumerate().map(|(i, k)| line(CONVERT + i as u32, k)).collect();
                 extras.push(Line { text: tr("Convert to").into(), below: kinds, ..Default::default() });
             }
+            if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::sound::KINDS.contains(&extension(p).as_str()) && !is_folder(p)) {
+                extras.push(line(SOUND, tr("Save the sound as M4A")));
+            }
             if !t.drives() && !paths.is_empty() {
                 if paths.iter().all(|p| crate::archive::KINDS.contains(&extension(p).as_str()) && !is_folder(p)) {
                     extras.push(line(UNPACK, if paths.len() == 1 { tr("Unpack into a folder") } else { tr("Unpack each into a folder") }));
@@ -408,6 +412,7 @@ impl Window {
                 Choice::Nothing => {}
                 Choice::Ours(id) if id >= TOOL => use_tool(h, &actions[(id - TOOL) as usize], &paths),
                 Choice::Ours(id) if (TAG..=TAG + 7).contains(&id) => tag(&paths, (id - TAG) as usize),
+                Choice::Ours(SOUND) => _ = with(h, |w| w.start(crate::jobs::Job { kind: crate::jobs::Kind::Sound, paths, ..Default::default() })),
                 Choice::Ours(id) if (PACK..=UNPACK).contains(&id) => {
                     let kind = if id == UNPACK { crate::jobs::Kind::Unpack } else { crate::jobs::Kind::Pack };
                     let names = vec![if id == PACK { ".zip" } else { ".7z" }.to_string()];

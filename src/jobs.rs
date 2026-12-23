@@ -29,6 +29,8 @@ pub enum Kind {
     Convert,
     /// Into one ZIP or 7z file, the kind named in `names`. Done in archive.rs.
     Pack,
+    /// The sound of every video into an M4A file next to it. Done in sound.rs.
+    Sound,
     /// Every archive into a new folder next to it.
     Unpack,
 }
@@ -221,6 +223,7 @@ pub fn item_at(path: &str) -> Option<IShellItem> {
 pub fn run(job: Job) -> Done {
     match job.kind {
         Kind::Convert => return convert(job),
+        Kind::Sound => return sound(job),
         Kind::Pack | Kind::Unpack => return pack(job),
         _ => {}
     }
@@ -368,6 +371,32 @@ fn convert(job: Job) -> Done {
         ([], n) => trf("Made {} pictures", &[&n.to_string()]),
         ([one], _) => trf("{} could not be read as a picture", &[leaf(one)]),
         (many, _) => trf("{} files could not be read as pictures", &[&many.len().to_string()]),
+    };
+    done.job = job;
+    done
+}
+
+fn sound(job: Job) -> Done {
+    let mut done = Done::default();
+    let mut bad = Vec::new();
+    let work = crate::copy::begin(job.paths.len(), tr("Saving the sound"));
+    for path in &job.paths {
+        let to = free_name(parent(path), stem(leaf(path)), ".m4a");
+        match crate::sound::save(path, &to, || work.going()) {
+            Ok(()) => done.made.push(to),
+            Err(_) => bad.push(path.clone()),
+        }
+        if !work.step() {
+            break;
+        }
+    }
+    done.undo = done.made.iter().map(|path| Step::Remove { path: path.clone() }).collect();
+    done.stopped = !bad.is_empty() || !work.going();
+    done.note = match (&bad[..], done.made.len()) {
+        ([], 1) => trf("Made {}", &[leaf(&done.made[0])]),
+        ([], n) => trf("Made {} sound files", &[&n.to_string()]),
+        ([one], _) => trf("Windows could not read the sound of {}", &[leaf(one)]),
+        (many, _) => trf("Windows could not read the sound of {} files", &[&many.len().to_string()]),
     };
     done.job = job;
     done

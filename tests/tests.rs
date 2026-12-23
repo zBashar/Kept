@@ -296,6 +296,51 @@ fn archives(root: &str) {
     let u = job(Kind::Unpack, &[&not], "", &[]);
     check!(u.made.is_empty() && u.stopped && !exists(&join(&f, "not one")));
 }
+fn sounds(root: &str) {
+    let f = join(root, "sound");
+    make(&f);
+    // One second of a tone, as a WAV file.
+    let (rate, channels) = (44100u32, 2u16);
+    let mut wav = Vec::new();
+    let data = rate * channels as u32 * 2;
+    wav.extend(b"RIFF");
+    wav.extend((36 + data).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(channels.to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * channels as u32 * 2).to_le_bytes());
+    wav.extend((channels * 2).to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(data.to_le_bytes());
+    for i in 0..rate {
+        let v = ((i as f32 * 440. * 6.2832 / rate as f32).sin() * 12000.) as i16;
+        wav.extend(v.to_le_bytes());
+        wav.extend(v.to_le_bytes());
+    }
+    let tone = join(&f, "نغمة tone.wav");
+    std::fs::write(long(&tone).to_string_lossy(), &wav).unwrap();
+    let size = |p: &str| std::fs::metadata(long(p).to_string_lossy()).map(|m| m.len()).unwrap_or(0);
+    let d = job(Kind::Sound, &[&tone], "", &[]);
+    let made = join(&f, "نغمة tone.m4a");
+    println!("sound: {:?} {} {} bytes", d.made, d.note, size(&made));
+    check!(d.made == [made.clone()] && !d.stopped && size(&made) > 2000 && size(&made) < 60000);
+    let head = std::fs::read(long(&made).to_string_lossy()).unwrap_or_default();
+    check!(head.len() > 12 && &head[4..8] == b"ftyp");
+    // From a file that holds this kind of sound already, it is moved over as it is.
+    let d2 = job(Kind::Sound, &[&made], "", &[]);
+    let again = join(&f, "نغمة tone (2).m4a");
+    println!("sound again: {:?} {} {} bytes", d2.made, d2.note, size(&again));
+    check!(d2.made == [again.clone()] && size(&again) > 2000);
+    let not = join(&f, "not a video.mp4");
+    write(&not, "only text");
+    let d3 = job(Kind::Sound, &[&not], "", &[]);
+    check!(d3.made.is_empty() && d3.stopped && d3.note.contains("not a video.mp4") && !exists(&join(&f, "not a video.m4a")));
+    back_all(&[&d2, &d]);
+    check!(!exists(&made) && !exists(&again) && exists(&tone));
+}
 fn back_all(done: &[&Done]) {
     done.iter().for_each(|d| _ = back(d));
 }
@@ -574,6 +619,7 @@ fn main() {
     println!("pictures");
     pictures(&root);
     archives(&root);
+    sounds(&root);
     println!("jobs");
     work(&root);
     println!("background");
