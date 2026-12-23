@@ -708,6 +708,26 @@ fn work(root: &str) {
     back(&d);
     check!(read(&join(&full, "inside.txt")) == "inside" && read(&file) == "one");
 
+    // The Recycle Bin as Kept shows it: what was deleted is found there with its place and size, comes back from
+    // there, and can be deleted for good.
+    use kept::bin;
+    let arabic = join(&a, "محذوف.txt");
+    write(&arabic, "to the bin");
+    job(Kind::Recycle, &[&full, &arabic], "", &[]);
+    let gone = bin::find(&[arabic.clone(), full.clone()]);
+    check!(gone.len() == 2 && same_path(&gone[0].from, &arabic) && gone[0].size == 10 && !gone[0].folder && gone[0].deleted > 0 && gone[1].folder);
+    check!(bin::list().iter().any(|g| same_path(&g.from, &arabic)) && bin::is(bin::BIN) && !bin::is(&a));
+    write(&arabic, "a newer one"); // its place is taken by now: the restored one gets a number
+    let back_at = bin::restore(&gone).unwrap();
+    check!(back_at.len() == 2 && read(&back_at[0]) == "to the bin" && back_at[0] != arabic && read(&arabic) == "a newer one" && read(&join(&full, "inside.txt")) == "inside");
+    check!(bin::find(&[arabic.clone(), full.clone()]).is_empty());
+    job(Kind::Recycle, &[&full, &back_at[0]], "", &[]);
+    let gone = bin::find(&[back_at[0].clone(), full.clone()]);
+    let kept_at: Vec<String> = gone.iter().map(|g| g.kept.clone()).collect();
+    check!(gone.len() == 2 && bin::destroy(&gone).is_ok() && !kept_at.iter().any(|k| exists(k)) && bin::find(&[full.clone()]).is_empty() && !exists(&full));
+    make(&full);
+    write(&join(&full, "inside.txt"), "inside");
+
     let d = job(Kind::NewFolder, &[], &b, &["New folder"]);
     let e = job(Kind::NewFolder, &[], &b, &["New folder"]);
     check!(exists(&join(&b, "New folder")) && e.made.len() == 1 && e.made[0] != join(&b, "New folder"));

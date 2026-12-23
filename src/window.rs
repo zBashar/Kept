@@ -70,10 +70,14 @@ impl Tab {
     pub fn everywhere(&self) -> bool {
         !self.query.is_empty() && (self.whole || self.path.is_empty())
     }
+    /// The Recycle Bin, where every line says where it came from.
+    pub fn bin(&self) -> bool {
+        crate::bin::is(&self.path)
+    }
     pub fn path_of(&self, i: &Item) -> String {
         if self.drives() {
             i.place.clone()
-        } else if self.everywhere() {
+        } else if self.everywhere() || self.bin() {
             join(&i.place, &i.name)
         } else if i.place.is_empty() {
             join(&self.path, &i.name)
@@ -108,6 +112,8 @@ pub enum Hot {
     Tab,
     TabClose,
     TabAdd,
+    BinEmpty,
+    BinRestore,
     Minimize,
     Maximize,
     Close,
@@ -1100,6 +1106,9 @@ impl Window {
         if path.is_empty() {
             return tr("This PC").into();
         }
+        if crate::bin::is(path) {
+            return tr("Recycle Bin").into();
+        }
         if path.len() <= 3
             && let Some(d) = app().drives.iter().find(|d| same_path(&d.place, path))
         {
@@ -1592,7 +1601,9 @@ impl Window {
     /// In a ZIP nothing can be changed. Says so and answers true there.
     pub fn only_reading(&mut self) -> bool {
         let packed = self.tab().packed;
-        if packed && crate::ftp::is(&self.tab().path) {
+        if self.tab().bin() {
+            self.say(tr("In the Recycle Bin a file can be restored or deleted for good. Restore it to work with it."), false);
+        } else if packed && crate::ftp::is(&self.tab().path) {
             self.say(tr("For now a server can only be looked into and copied from."), false);
         } else if packed {
             self.say(tr("A ZIP can only be looked into and copied from. To change what is in it, unpack it first."), false);
@@ -1602,6 +1613,9 @@ impl Window {
 
     /// Brings files out of the ZIP this tab is in, then opens the first or puts them all on the clipboard.
     pub fn take(&mut self, paths: Vec<String>, then: &str) {
+        if self.only_reading_bin() {
+            return;
+        }
         self.start(Job { kind: Kind::Take, paths, folder: shell::fresh_temp(), names: vec![then.into()], ..Default::default() });
     }
 
@@ -1661,11 +1675,69 @@ impl Window {
     }
 
     pub fn delete_files(&mut self, forever: bool) {
+        if self.tab().bin() {
+            return self.bin_destroy();
+        }
         let t = self.tab();
         let paths = if t.drives() { Vec::new() } else { t.selected() };
         if !paths.is_empty() && !self.only_reading() {
             self.start(Job { kind: if forever { Kind::Destroy } else { Kind::Recycle }, paths, ..Default::default() });
         }
+    }
+
+    /// Reads the open folder again.
+    pub fn reload(&mut self) {
+        self.load(self.current, true);
+    }
+
+    fn only_reading_bin(&mut self) -> bool {
+        self.tab().bin() && self.only_reading()
+    }
+
+    /// Puts the selected files of the Recycle Bin back where they were, or all of them when none is selected.
+    pub fn bin_restore(&mut self, all: bool) {
+        let t = self.tab();
+        if !t.bin() {
+            return;
+        }
+        let what = if all { crate::bin::list() } else { crate::bin::find(&t.selected()) };
+        if what.is_empty() {
+            return;
+        }
+        match crate::bin::restore(&what) {
+            Ok(back) if back.len() == 1 => self.say(&trf("Restored to {}", &[parent(&back[0])]), true),
+            Ok(back) => self.say(&trf("Restored: {}", &[&back.len().to_string()]), true),
+            Err(e) => self.say(&format!("{}: {e}", tr("Could not restore")), false),
+        }
+        self.reload();
+    }
+
+    /// Deletes the selected files of the Recycle Bin for good, after asking.
+    pub fn bin_destroy(&mut self) {
+        let paths = self.tab().selected();
+        if !self.tab().bin() || paths.is_empty() {
+            return;
+        }
+        self.later(move |handle| {
+            let question = if paths.len() == 1 { trf("Delete \"{}\" for good? This cannot be undone.", &[leaf(&paths[0])]) } else { trf("Delete these {} for good? This cannot be undone.", &[&paths.len().to_string()]) };
+            if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK {
+                let done = crate::bin::destroy(&crate::bin::find(&paths));
+                with(handle, |w| {
+                    if let Err(e) = done {
+                        w.say(&format!("{}: {e}", tr("Could not delete")), false);
+                    }
+                    w.reload();
+                });
+            }
+        });
+    }
+
+    /// Empties the Recycle Bin. Windows itself asks first.
+    pub fn bin_empty(&mut self) {
+        self.later(|handle| {
+            unsafe { _ = SHEmptyRecycleBinW(Some(handle), None, 0) }
+            with(handle, |w| w.reload());
+        });
     }
 
     pub fn undo(&mut self) {

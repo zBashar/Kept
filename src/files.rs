@@ -369,6 +369,14 @@ pub fn list_in_background(window: Win, message: u32, tab: usize, serial: u32, pa
     std::thread::spawn(move || {
         let _com = Com::start();
         let mut answer = Listing { tab, serial, done: true, ..Default::default() };
+        if crate::bin::is(&path) {
+            answer.packed = true;
+            let mut types = Types::default();
+            answer.items.extend(crate::bin::list().into_iter().map(|g| Item { kind: types.of(leaf(&g.from), g.folder), name: leaf(&g.from).into(), place: parent(&g.from).into(), attributes: if g.folder { FOLDER } else { 0x80 }, size: g.size, modified: g.deleted, ..Default::default() }));
+            sort_items(&mut answer.items, by, down);
+            window.send(message, 0, answer);
+            return;
+        }
         if crate::ftp::is(&path) {
             answer.packed = true;
             let mut types = Types::default();
