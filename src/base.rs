@@ -105,9 +105,11 @@ pub fn parent(path: &str) -> &str {
     }
     let Some(cut) = p.rfind('\\') else { return "" };
     if let Some(rest) = p.strip_prefix("\\\\") {
-        // \\server\share has nothing above it that can be listed as files
-        if rest.split('\\').count() <= 2 {
-            return "";
+        // Above a shared folder is its computer, and above that the network.
+        match rest.split('\\').count() {
+            1 => return crate::net::NETWORK,
+            2 => return &p[..cut],
+            _ => {}
         }
     }
     if cut == 2 { &p[..3] } else { &p[..cut] }

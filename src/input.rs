@@ -834,7 +834,7 @@ impl Window {
                     self.search.set(&path, false);
                     return self.search_changed();
                 }
-                if path.starts_with(':') && !crate::bin::is(&path) { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }
+                if path.starts_with(':') && !crate::bin::is(&path) && !crate::net::is(&path) { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }
             }
             Hot::Column => {
                 let (v, by) = (self.tab().view, Sort::from(z.index as i32));

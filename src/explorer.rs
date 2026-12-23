@@ -120,7 +120,36 @@ fn ours(place: &str) -> Option<String> {
     if crate::bin::is(place) {
         return Some(crate::bin::BIN.to_string());
     }
+    if crate::net::is(place) {
+        return Some(place.to_string());
+    }
+    // Gallery shows the pictures: so does the Pictures folder. The list of libraries is nearest to This PC, and one
+    // library opens as the folder it saves into.
+    if place.eq_ignore_ascii_case("::{E88865EA-0E1C-4E20-9AA6-EDCD0212C87C}") {
+        return crate::shell::resolve("shell:My Pictures", "");
+    }
+    if place.eq_ignore_ascii_case("::{031E4825-7B94-4DC3-B131-E946B44C8DD5}") {
+        return Some(String::new());
+    }
+    if place.to_ascii_lowercase().ends_with(".library-ms") {
+        return library_folder(place);
+    }
+    // A ZIP that File Explorer would show as a folder: Kept shows it as one too.
+    if crate::archive::inside(place).is_some_and(|(zip, within)| within.is_empty() && same_path(&zip, place)) {
+        return Some(place.to_string());
+    }
     (!place.starts_with("::") && is_folder(place)).then(|| place.to_string())
+}
+
+/// The folder a library saves into, such as Documents for the Documents library.
+fn library_folder(library: &str) -> Option<String> {
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&h(library), None).ok()?;
+        let library: IShellLibrary = CoCreateInstance(&ShellLibrary, None, CLSCTX_INPROC_SERVER).ok()?;
+        library.LoadLibraryFromItem(&item, STGM_READ.0).ok()?;
+        let folder: IShellItem = library.GetDefaultSaveFolder(DSFT_DETECT).ok()?;
+        Some(owned(folder.GetDisplayName(SIGDN_FILESYSPATH).ok()?)).filter(|f| is_folder(f))
+    }
 }
 
 fn step(all: &IShellWindows, home: Win) {

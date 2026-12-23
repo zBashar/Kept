@@ -48,6 +48,7 @@ const START: usize = 306;
 const CLIPBOARD: usize = 307;
 const EVERYWHERE: usize = 308;
 const DIALOGS: usize = 309;
+const CLIP_LOOK: usize = 310;
 const TOOLS_FOLDER: usize = 400;
 const KEYS: usize = 401;
 const UPDATE: usize = 500;
@@ -322,6 +323,9 @@ impl Window {
                 );
                 p.toggle(START, tr("Kept's own Start menu"), tr("The Windows key opens Kept's Start menu: type a name, press Enter. The one of Windows comes back when this is off."), settings.start);
                 p.toggle(CLIPBOARD, tr("Clipboard history on Windows + V"), tr("Keeps what you copied lately, so you can paste an earlier thing again. Passwords are left out."), settings.clipboard);
+                if settings.clipboard {
+                    p.action(CLIP_LOOK, tr("Look of the clipboard window"), tr("Its own colours, background, size and place, or the same look as Kept."), tr("Open its settings"));
+                }
                 p.toggle(
                     DIALOGS,
                     tr("Kept for the Open and Save windows of programs"),
@@ -501,6 +505,16 @@ impl Window {
                 change(&|s| (s.dialogs, s.dialogs_chosen) = (!now, true));
                 crate::dialogs::sync(!now);
             }
+            CLIP_LOOK => unsafe {
+                // The clipboard history is a helper of its own: it is asked to show its settings page.
+                use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, PostMessageW, WM_APP};
+                if let Ok(helper) = FindWindowW(windows::core::w!("KeptClip"), None) {
+                    let mut process = 0;
+                    GetWindowThreadProcessId(helper, Some(&mut process));
+                    _ = AllowSetForegroundWindow(process);
+                    _ = PostMessageW(Some(helper), WM_APP + 5, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0));
+                }
+            },
             EVERYWHERE => {
                 let done = explorer::is_on() || explorer::turn_on();
                 crate::dialogs::sync(crate::dialogs::wanted());

@@ -111,7 +111,7 @@ impl Settings {
             extensions: !windows_says(w!("HideFileExt"), 1),
             sizes: false,
             preview: false,
-            tests: true,
+            tests: false,
             find: true,
             start: false,
             motion: true,
@@ -137,6 +137,11 @@ impl Settings {
             tags: BTreeMap::new(),
         };
         let text = std::fs::read(join(&folder(), "settings.txt")).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned());
+        // Test versions: off unless chosen. Up to version 1.0.0 the setting was written as "tests" and was on for
+        // everybody, which was right while there were only test versions. Only a copy that was in use before the
+        // first release (23 December 2026, 23:19 world time) keeps it on from that older line. The age of Kept's
+        // own folder tells: the settings file itself is written anew with every change.
+        let (mut early, mut tests_before) = (None, false);
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             let n: i32 = value.parse().unwrap_or(0);
             let numbers = || value.split(' ').filter_map(|p| p.parse::<i32>().ok()).collect::<Vec<_>>();
@@ -147,7 +152,8 @@ impl Settings {
                 "extensions" => s.extensions = n != 0,
                 "sizes" => s.sizes = n != 0,
                 "preview" => s.preview = n != 0,
-                "tests" => s.tests = n != 0,
+                "tests" => tests_before = n != 0,
+                "early" => early = Some(n != 0),
                 "find" => s.find = n != 0,
                 "start" => s.start = n != 0,
                 "motion" => s.motion = n != 0,
@@ -197,6 +203,8 @@ impl Settings {
                 _ => {}
             }
         }
+        let from_before = std::fs::metadata(folder()).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|d| d.as_secs() < 1_798_067_948);
+        s.tests = early.unwrap_or(tests_before && from_before);
         s
     }
 
@@ -217,7 +225,7 @@ impl Settings {
         put("extensions", on(self.extensions));
         put("sizes", on(self.sizes));
         put("preview", on(self.preview));
-        put("tests", on(self.tests));
+        put("early", on(self.tests));
         put("find", on(self.find));
         put("start", on(self.start));
         put("motion", on(self.motion));

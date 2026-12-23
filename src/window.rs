@@ -77,6 +77,8 @@ impl Tab {
     pub fn path_of(&self, i: &Item) -> String {
         if self.drives() {
             i.place.clone()
+        } else if crate::net::root(&self.path) && self.query.is_empty() {
+            format!("\\\\{}", i.name)
         } else if self.everywhere() || self.bin() {
             join(&i.place, &i.name)
         } else if i.place.is_empty() {
@@ -1109,6 +1111,9 @@ impl Window {
         if crate::bin::is(path) {
             return tr("Recycle Bin").into();
         }
+        if crate::net::root(path) {
+            return tr("Network").into();
+        }
         if path.len() <= 3
             && let Some(d) = app().drives.iter().find(|d| same_path(&d.place, path))
         {
@@ -1487,6 +1492,7 @@ impl Window {
         }
         places.push(line());
         places.push(place(tr("Recycle Bin"), "::{645FF040-5081-101B-9F08-00AA002F954E}"));
+        places.push(place(tr("Network"), crate::net::NETWORK));
         self.places = places;
     }
 
@@ -1601,7 +1607,9 @@ impl Window {
     /// In a ZIP nothing can be changed. Says so and answers true there.
     pub fn only_reading(&mut self) -> bool {
         let packed = self.tab().packed;
-        if self.tab().bin() {
+        if crate::net::is(&self.tab().path) {
+            self.say(tr("Open a shared folder first: files live inside those."), false);
+        } else if self.tab().bin() {
             self.say(tr("In the Recycle Bin a file can be restored or deleted for good. Restore it to work with it."), false);
         } else if packed && crate::ftp::is(&self.tab().path) {
             self.say(tr("For now a server can only be looked into and copied from."), false);

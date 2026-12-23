@@ -306,6 +306,11 @@ const ARABIC: &[(&str, &str)] = &[
     ("Delete \"{}\" for good? This cannot be undone.", "هل تريد حذف «{}» نهائيًا؟ لا يمكن التراجع عن ذلك."),
     ("Delete these {} for good? This cannot be undone.", "هل تريد حذف هذه العناصر ({}) نهائيًا؟ لا يمكن التراجع عن ذلك."),
     ("Kept now opens in place of File Explorer, also with Windows + E. The first switch here turns that off.", "يفتح Kept الآن بدلًا من مستكشف الملفات، وكذلك مع Windows + E. المفتاح الأول هنا يوقف ذلك."),
+    ("Network", "الشبكة"),
+    ("Open a shared folder first: files live inside those.", "افتح مجلدًا مشتركًا أولًا: الملفات موجودة داخل المجلدات المشتركة."),
+    ("Look of the clipboard window", "مظهر نافذة الحافظة"),
+    ("Its own colours, background, size and place, or the same look as Kept.", "ألوانها وخلفيتها وحجمها ومكانها الخاصة، أو مظهر Kept نفسه."),
+    ("Open its settings", "افتح إعداداتها"),
     // The clipboard history
     ("Search what you copied", "ابحث في ما نسخته"),
     ("All", "الكل"),

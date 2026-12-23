@@ -642,7 +642,7 @@ impl Window {
             match shell::context_menu(h, at, "", &paths, &extras) {
                 Choice::Ours(id) => _ = with(h, |w| w.files_command(id, &paths)),
                 Choice::Verb(verb) => match verb.as_str() {
-                    "open" if crate::bin::is(&place.path) => _ = with(h, |w| w.go(&place.path)),
+                    "open" if crate::bin::is(&place.path) || crate::net::is(&place.path) => _ = with(h, |w| w.go(&place.path)),
                     "open" if bin => shell::open_file(h, &place.path),
                     "open" => _ = with(h, |w| w.go(&place.path)),
                     "properties" => shell::properties(h, &paths),
