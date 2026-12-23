@@ -620,7 +620,9 @@ pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -
             return Err(stopped());
         }
     }
-    Ok(out)
+    // In the order they were asked for.
+    let asked: Vec<String> = wanted.iter().filter_map(|w| safe(&w[w.rfind('/').map_or(0, |i| i + 1)..]).map(|p| join(folder, &p[0]))).filter(|top| out.contains(top)).collect();
+    Ok(asked)
 }
 
 fn tar() -> std::process::Command {
