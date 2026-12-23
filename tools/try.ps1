@@ -235,13 +235,17 @@ Check ($titles -like "*chosen in kept*") "the file chosen in Kept opens in Notep
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^o" 4000; Keys "{ESC}" 2000; Shot "pick-back"
 $k.Refresh(); Check (-not ((Get-Process notepad | Select-Object -First 1).MainWindowTitle -like "Open*") -and @(Get-Process notepad).Count -ge 1) "Esc cancels, and Notepad goes on"
 Keys "{ESC}" 1000
-# The Save window: Kept comes, "Use this folder" takes the window there, and the name that was typed stays.
+# The Save window: Kept comes with the name in its own strip, and "Save here" saves without the window of Windows.
 New-Item -ItemType Directory "$work\Fresh\saved here" -Force | Out-Null
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000
 $k.Refresh(); Check ([St]::GetForegroundWindow() -eq $k.MainWindowHandle) "when Notepad wants to save, Kept comes forward"
-Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-pick"; Click 708 638 3000; Shot "save-there"
-Keys "{ENTER}" 3000; Shot "save-done"
+Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-pick"; Click 735 638 4000; Shot "save-done"
 Check (Test-Path "$work\Fresh\saved here\chosen in kept.txt") "the file is saved in the folder chosen in Kept, under its own name: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
+Check (-not (Get-Process notepad | Where-Object { $_.MainWindowTitle -like "Save*" })) "and the window of Windows is gone, not waiting"
+# Under a name typed in Kept: click the name, write another one, Enter.
+Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000
+Click 560 638 800; Keys "^a" 300; Keys "named in kept" 500; Shot "save-name"; Keys "{ENTER}" 4000; Shot "save-named"
+Check (@(Get-ChildItem "$work\Fresh\saved here\named in kept*").Count -eq 1) "a name typed in Kept is the name the file gets: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 "$fails failed"
 if ($fails) { exit 1 }

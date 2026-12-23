@@ -303,7 +303,7 @@ impl Window {
                 match which {
                     Which::Rename => return self.end_rename(false) == (),
                     Which::Search => self.clear_search(),
-                    Which::Address => {}
+                    Which::Address | Which::Save => {}
                 }
                 self.focus(None);
                 return true;
@@ -311,6 +311,7 @@ impl Window {
             VK_RETURN => {
                 match which {
                     Which::Rename => self.end_rename(true),
+                    Which::Save => self.answer_save(),
                     Which::Search => {
                         self.focus(None);
                         if self.tab().chosen() == 0 {
@@ -447,7 +448,7 @@ impl Window {
 
     pub fn char(&mut self, unit: u16) {
         if let Some(which) = self.field {
-            if which == Which::Rename && unit >= 32 && "\\/:*?\"<>|".encode_utf16().any(|c| c == unit) {
+            if matches!(which, Which::Rename | Which::Save) && unit >= 32 && "\\/:*?\"<>|".encode_utf16().any(|c| c == unit) {
                 self.say(tr("A name can't contain  \\ / : * ? \" < > |"), false);
                 return;
             }
@@ -529,6 +530,7 @@ impl Window {
             Hot::Address => self.field == Some(Which::Address),
             Hot::Search | Hot::SearchClear => self.field == Some(Which::Search),
             Hot::Scope => true,
+            Hot::Pick => hot.index == 2 && self.field == Some(Which::Save),
             _ => false,
         };
         if self.field.is_some() && !stays {
@@ -541,6 +543,18 @@ impl Window {
                 self.show(hot.index);
             }
             Hot::Address if self.field != Some(Which::Address) => self.edit_address(),
+            Hot::Pick if hot.index == 2 => {
+                if self.field != Some(Which::Save) {
+                    self.focus(Some(Which::Save));
+                }
+                let canvas = &self.canvas;
+                self.save_name.press(canvas, at, down(VK_SHIFT));
+                if twice {
+                    self.save_name.select_word();
+                } else {
+                    self.hold = Hold::Text;
+                }
+            }
             Hot::Address | Hot::RenameField | Hot::Search => {
                 if hot.hot == Hot::Search && self.field != Some(Which::Search) {
                     self.edit_search();
@@ -550,7 +564,7 @@ impl Window {
                     Some(Which::Address) => &mut self.address,
                     Some(Which::Search) => &mut self.search,
                     Some(Which::Rename) => &mut self.rename,
-                    None => return,
+                    Some(Which::Save) | None => return,
                 };
                 field.press(canvas, at, down(VK_SHIFT));
                 if twice {
@@ -637,6 +651,7 @@ impl Window {
                     Some(Which::Address) => self.address.drag(canvas, at),
                     Some(Which::Search) => self.search.drag(canvas, at),
                     Some(Which::Rename) => self.rename.drag(canvas, at),
+                    Some(Which::Save) => self.save_name.drag(canvas, at),
                     None => {}
                 }
             }
@@ -785,6 +800,8 @@ impl Window {
             Hot::Gear => self.toggle_sheet(),
             Hot::Info => self.toggle_details(),
             Hot::Play => self.play(),
+            Hot::Pick if z.index == 2 => {}
+            Hot::Pick if z.index == 0 && self.pick.as_ref().is_some_and(|p| p.save) => self.answer_save(),
             Hot::Pick if z.index == 0 => {
                 let folder = self.tab().path.clone();
                 self.answer_pick(Some(&folder));

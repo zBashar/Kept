@@ -211,6 +211,8 @@ pub enum Which {
     Address,
     Search,
     Rename,
+    /// The name a program's file is saved under, in the strip at the bottom.
+    Save,
 }
 
 pub struct Cached {
@@ -269,6 +271,7 @@ pub struct Window {
     pub address: Field,
     pub search: Field,
     pub rename: Field,
+    pub save_name: Field,
     pub field: Option<Which>,
     /// The full path of the file being renamed.
     pub renaming: String,
@@ -547,6 +550,7 @@ impl Window {
                 address: Field::default(),
                 search: Field::default(),
                 rename: Field::default(),
+                save_name: Field::default(),
                 field: None,
                 renaming: String::new(),
                 hold: Hold::None,
@@ -863,6 +867,7 @@ impl Window {
                     let shape = match self.hot.hot {
                         Hot::PlaceEdge | Hot::PaneEdge | Hot::ColumnEdge => IDC_SIZEWE,
                         Hot::Search | Hot::RenameField => IDC_IBEAM,
+                        Hot::Pick if self.hot.index == 2 => IDC_IBEAM,
                         Hot::Address if self.field == Some(Which::Address) => IDC_IBEAM,
                         _ => IDC_ARROW,
                     };
@@ -1756,6 +1761,7 @@ impl Window {
             Which::Address => Some(&mut self.address),
             Which::Search => Some(&mut self.search),
             Which::Rename => Some(&mut self.rename),
+            Which::Save => Some(&mut self.save_name),
         }
     }
 

@@ -681,7 +681,7 @@ impl Window {
         }
     }
 
-    fn text_box(&self, r: Rect, on: bool, over: bool) {
+    pub(crate) fn text_box(&self, r: Rect, on: bool, over: bool) {
         let (c, look) = (&self.canvas, &self.look);
         c.fill(r, if on { look.card } else if over { look.hover } else { look.field }, look.radius);
         if look.mac && on {
