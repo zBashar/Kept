@@ -746,7 +746,10 @@ impl Window {
                         a.windows.push(me);
                     }
                     self.redraw();
-                    Some(DefWindowProcW(self.hwnd, message, w, LPARAM(-1)).0) // -1: do not paint the old frame
+                    // Windows takes Mica and glass away from a window it holds for not in use. Told that the window
+                    // is still in use, it leaves them.
+                    let told = if self.look.glass { WPARAM(1) } else { w };
+                    Some(DefWindowProcW(self.hwnd, message, told, LPARAM(-1)).0) // -1: do not paint the old frame
                 }
                 WM_PAINT => {
                     _ = ValidateRect(Some(self.hwnd), None);
