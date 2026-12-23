@@ -48,6 +48,7 @@ const OTHER_FONT: u32 = 91;
 const SIZE: u32 = 95; // five
 const ROOM: u32 = 105; // three
 const COLOR: u32 = 110; // none, the nine, another one
+const CONVERT: u32 = 130; // four
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
 const SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.2, "Larger"), (1.35, "Largest")];
@@ -347,6 +348,10 @@ impl Window {
                 let now = a.settings.colors.get(&key(&paths[0])).copied();
                 extras.push(Line { text: "Folder colour".into(), below: colors(COLOR, "As Windows", now), ..Default::default() });
             }
+            if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::convert::KINDS.contains(&extension(p).as_str()) && !is_folder(p)) {
+                let kinds = ["PNG", "JPG", "WebP", "PDF, one page for each"].iter().enumerate().map(|(i, k)| line(CONVERT + i as u32, k)).collect();
+                extras.push(Line { text: "Convert to".into(), below: kinds, ..Default::default() });
+            }
             if !paths.is_empty() && !t.query.is_empty() {
                 extras.push(line(SHOW_IN_FOLDER, "Show in its folder"));
             }
@@ -368,6 +373,10 @@ impl Window {
             match choice {
                 Choice::Nothing => {}
                 Choice::Ours(id) if id >= TOOL => use_tool(h, &actions[(id - TOOL) as usize], &paths),
+                Choice::Ours(id) if id >= CONVERT => {
+                    let kind = [".png", ".jpg", ".webp", ".pdf"][(id - CONVERT) as usize].to_string();
+                    with(h, |w| w.start(crate::jobs::Job { kind: crate::jobs::Kind::Convert, paths, names: vec![kind], ..Default::default() }));
+                }
                 Choice::Ours(id) if id >= COLOR => color_folders(h, &paths, id - COLOR),
                 Choice::Ours(id) => _ = with(h, |w| w.files_command(id, &paths)),
                 Choice::Verb(verb) => _ = with(h, |w| w.verb(&verb, paths)),

@@ -675,6 +675,13 @@ impl Window {
             Hot::ViewGrid => self.set_view(176),
             Hot::Look => self.looking = false,
             Hot::Restart => self.restart(),
+            Hot::StopWork => crate::copy::stop(),
+            Hot::Swatch => {
+                let hex = format!("#{:06X}", z.index);
+                if shell::put_text(&hex) {
+                    self.say(&format!("{hex} copied"), true);
+                }
+            }
             Hot::Place => {
                 let path = self.places[z.index].path.clone();
                 if path.starts_with(':') { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }

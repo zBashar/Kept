@@ -24,6 +24,8 @@ pub enum Kind {
     Rename,
     NewFolder,
     Undo,
+    /// Pictures into the kind named in `names`. Done in convert.rs.
+    Convert,
 }
 
 /// The place of a file in the Recycle Bin.
@@ -71,6 +73,8 @@ pub struct Done {
     /// New full paths, to select them.
     pub made: Vec<String>,
     pub undo: Vec<Step>,
+    /// Something to tell the person, when the result alone does not say it.
+    pub note: String,
 }
 
 #[derive(Default)]
@@ -210,6 +214,30 @@ pub fn item_at(path: &str) -> Option<IShellItem> {
 
 /// On a thread with COM started.
 pub fn run(job: Job) -> Done {
+    if job.kind == Kind::Convert {
+        return convert(job);
+    }
+    let Some((mut done, left)) = crate::copy::fast(&job) else { return run_with_windows(job) };
+    // Windows tries the ones that failed. It can say why, wait for a file that is in use, or ask for an administrator.
+    let mut folders: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    left.into_iter().for_each(|(path, folder)| folders.entry(folder).or_default().push(path));
+    for (folder, paths) in folders {
+        let more = run_with_windows(Job { kind: Kind::Copy, window: job.window, paths, folder: folder.clone(), quiet: job.quiet, ..Default::default() });
+        done.stopped |= more.stopped;
+        if same_path(&folder, &done.job.folder) {
+            done.made.extend(more.made);
+            done.undo.extend(more.undo);
+        }
+        if more.result.is_err() {
+            done.result = more.result;
+            break;
+        }
+    }
+    done
+}
+
+/// The way Windows does it, with its own questions and progress.
+pub fn run_with_windows(job: Job) -> Done {
     let notes = Arc::new(Mutex::new(Notes { asked: job.paths.iter().map(|p| key(p)).collect(), ..Default::default() }));
     let result = work(&job, &notes);
     let mut n = notes.lock().unwrap();
@@ -217,7 +245,7 @@ pub fn run(job: Job) -> Done {
         Ok(aborted) => (aborted, S_OK),
         Err(e) => (true, e.code()),
     };
-    Done { result: code, stopped: n.stopped || failed, made: std::mem::take(&mut n.made), undo: std::mem::take(&mut n.undo), job }
+    Done { result: code, stopped: n.stopped || failed, made: std::mem::take(&mut n.made), undo: std::mem::take(&mut n.undo), job, ..Default::default() }
 }
 
 fn work(job: &Job, notes: &Arc<Mutex<Notes>>) -> Result<bool> {
@@ -298,6 +326,44 @@ fn work(job: &Job, notes: &Arc<Mutex<Notes>>) -> Result<bool> {
         op.PerformOperations()?;
         Ok(op.GetAnyOperationsAborted().is_ok_and(|b| b.as_bool()))
     }
+}
+
+/// Never over a file that is there: each result gets a name that is free.
+fn convert(job: Job) -> Done {
+    use crate::convert;
+    let mut done = Done::default();
+    let kind = job.names.first().cloned().unwrap_or_default();
+    let mut bad = Vec::new();
+    if kind == ".pdf" {
+        let first = &job.paths[0];
+        let to = free_name(parent(first), if job.paths.len() == 1 { stem(leaf(first)) } else { "Pictures" }, ".pdf");
+        match convert::pdf(&job.paths, &to, || true) {
+            Ok(unread) => {
+                bad = unread;
+                done.made.push(to);
+            }
+            Err(e) => done.result = e.code(),
+        }
+    } else {
+        for path in &job.paths {
+            let to = free_name(parent(path), stem(leaf(path)), &kind);
+            match convert::picture(path, &to) {
+                Ok(()) => done.made.push(to),
+                Err(_) => bad.push(path.clone()),
+            }
+        }
+    }
+    done.made.retain(|p| exists(p));
+    done.undo = done.made.iter().map(|path| Step::Remove { path: path.clone() }).collect();
+    done.stopped = !bad.is_empty();
+    done.note = match (&bad[..], done.made.len()) {
+        ([], 1) => format!("Made {}", leaf(&done.made[0])),
+        ([], n) => format!("Made {n} pictures"),
+        ([one], _) => format!("{} could not be read as a picture", leaf(one)),
+        (many, _) => format!("{} files could not be read as pictures", many.len()),
+    };
+    done.job = job;
+    done
 }
 
 static RUNNING: AtomicUsize = AtomicUsize::new(0);

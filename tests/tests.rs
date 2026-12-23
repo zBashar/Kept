@@ -144,6 +144,56 @@ fn links(root: &str) {
     check!(tools::all().iter().any(|t| t.name == "Kashkool"));
 }
 
+/// A picture of `w` by `h` in one colour, with a square of another in a corner, saved by Windows itself.
+fn pictures(root: &str) {
+    use kept::convert;
+    let f = join(root, "pictures");
+    make(&f);
+    let mut data = Vec::new();
+    for y in 0..40 {
+        for x in 0..60 {
+            data.extend(if x < 10 && y < 10 { [0, 0, 255, 255] } else if x >= 50 { [0, 0, 0, 0] } else { [200, 120, 30, 255] }); // BGRA: red corner, see-through edge, blue
+        }
+    }
+    let first = convert::Pixels { width: 60, height: 40, data, dpi: 96. };
+    let png = join(&f, "شعار one.png");
+    check!(first.save(&png).is_ok());
+    let back = convert::read(&png);
+    check!(back.as_ref().is_ok_and(|p| p.width == 60 && p.height == 40 && p.data == first.data && p.see_through()));
+    for kind in [".jpg", ".webp", ".png"] {
+        let to = join(&f, &format!("out{kind}"));
+        let made = convert::picture(&png, &to);
+        let p = convert::read(&to);
+        let near = |a: &[u8], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) < 14);
+        check(made.is_ok() && p.as_ref().is_ok_and(|p| p.width == 60 && near(&p.data[4 * (60 * 20 + 30)..][..4], [200, 120, 30, 255]) && near(&p.data[..4], [0, 0, 255, 255])), kind, line!());
+        // Where it was see-through, a JPG is white and the others stay see-through.
+        check(p.is_ok_and(|p| if kind == ".jpg" { near(&p.data[4 * 55..][..4], [255, 255, 255, 255]) } else { p.data[4 * 55 + 3] == 0 }), kind, line!());
+        check!(convert::picture(&png, &to).is_err() && exists(&to)); // never over a file that is there
+    }
+    let text = join(&f, "not a picture.png");
+    write(&text, "hello");
+    check!(convert::picture(&text, &join(&f, "never.jpg")).is_err() && !exists(&join(&f, "never.jpg")));
+    let d = job(Kind::Convert, &[&png, &text], "", &[".jpg"]);
+    check!(d.made == [join(&f, "شعار one.jpg")] && d.undo.len() == 1 && d.stopped && d.note.contains("not a picture.png"));
+    let d2 = job(Kind::Convert, &[&png], "", &[".jpg"]);
+    check!(d2.made == [join(&f, "شعار one (2).jpg")] && !d2.stopped);
+    back_all(&[&d, &d2]);
+    check!(!exists(&d.made[0]) && !exists(&d2.made[0]) && exists(&png));
+    let d = job(Kind::Convert, &[&png, &text, &join(&f, "out.jpg")], "", &[".pdf"]);
+    let pdf = std::fs::read(join(&f, "Pictures.pdf")).unwrap_or_default();
+    let has = |what: &str| pdf.windows(what.len()).filter(|w| *w == what.as_bytes()).count();
+    check!(d.made.len() == 1 && has("/Count 2") == 1 && has("/DCTDecode") == 2 && has("/MediaBox[0 0 45.00 30.00]") == 2 && pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
+    // The table at the end points at the start of every object.
+    let table = String::from_utf8_lossy(&pdf[pdf.len() - 400..]).to_string();
+    let starts: Vec<usize> = table.lines().filter(|l| l.ends_with(" 00000 n ")).map(|l| l[..10].parse().unwrap()).collect();
+    check!(starts.len() == 8 && starts.iter().enumerate().all(|(i, &at)| pdf[at..].starts_with(format!("{} 0 obj", i + 1).as_bytes())));
+    let c = convert::colors(&first.data);
+    check!(c.len() == 2 && c[0] == 0x1E78C8 && c[1] == 0xFF0000);
+}
+fn back_all(done: &[&Done]) {
+    done.iter().for_each(|d| _ = back(d));
+}
+
 fn work(root: &str) {
     let (a, b, c) = (join(root, "a"), join(root, "b"), join(root, "c"));
     [&a, &b, &c].iter().for_each(|f| make(f));
@@ -212,6 +262,22 @@ fn work(root: &str) {
     check!(d.undo.len() == 1);
     back(&d);
     check!(!exists(&join(&c, "folder")) && read(&join(&full, "x.txt")) == "x");
+
+    // Many files go the fast way.
+    let many = join(&a, "many");
+    make(&many);
+    make(&join(&many, "صور"));
+    make(&join(&many, "empty"));
+    (0..200).for_each(|i| write(&join(&many, &format!("{}{i}.txt", if i % 2 == 0 { "صور\\" } else { "" })), &i.to_string()));
+    let d = job(Kind::Copy, &[&many, &file], &c, &[]);
+    let there = join(&c, "many");
+    check!(d.result.is_ok() && !d.stopped && d.made.len() == 2 && d.undo.len() == 2);
+    check!(read(&join(&there, "صور\\198.txt")) == "198" && read(&join(&there, "199.txt")) == "199" && is_folder(&join(&there, "empty")));
+    let d2 = job(Kind::Copy, &[&many], &c, &[]); // there already: Windows merges, and nothing is offered to undo
+    check!(d2.undo.is_empty() && read(&join(&there, "199.txt")) == "199");
+    back(&d);
+    check!(!exists(&there) && !exists(&join(&c, "one.txt")) && read(&join(&many, "199.txt")) == "199" && read(&file) == "one");
+    check!(kept::copy::fast(&Job { kind: Kind::Copy, paths: vec![many.clone()], folder: many.clone(), ..Default::default() }).is_none()); // into itself
 
     let d = job(Kind::Destroy, &[&file], "", &[]);
     check!(!exists(&file) && d.undo.is_empty());
@@ -345,9 +411,25 @@ fn speed(folder: &str) {
         count = items.len();
     });
     println!("read and sort {count} files: {time:.0} ms");
+    let small = join(parent(folder), "many small");
+    make(&small);
+    (0..10000).for_each(|i| write(&join(&small, &format!("{i}.txt")), &"x".repeat(4000)));
+    for round in 0..3 {
+        for fast in [true, false] {
+            let to = join(parent(folder), &format!("to {round} {fast}"));
+            make(&to);
+            let t = std::time::Instant::now();
+            if fast {
+                job(Kind::Copy, &[&small], &to, &[]);
+            } else {
+                jobs::run_with_windows(Job { kind: Kind::Copy, paths: vec![small.clone()], folder: to.clone(), quiet: true, ..Default::default() });
+            }
+            println!("copy 10,000 small files, {}: {:.1} s, {} arrived", if fast { "Kept" } else { "Windows" }, t.elapsed().as_secs_f64(), std::fs::read_dir(join(&to, "many small")).map_or(0, |d| d.count()));
+        }
+    }
     let started = std::time::Instant::now();
     index::switch(true);
-    while !index::state().1 && started.elapsed().as_secs() < 300 {
+    while !index::state().1 && started.elapsed().as_secs() < 240 {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     println!("list the whole PC: {} names in {:.1} s", index::state().0, started.elapsed().as_secs_f64());
@@ -383,6 +465,8 @@ fn main() {
     println!("settings");
     settings();
     links(&root);
+    println!("pictures");
+    pictures(&root);
     println!("jobs");
     work(&root);
     println!("background");

@@ -1,0 +1,142 @@
+//! Copying many files faster than Windows does. Windows copies one small file after the other. Here several go at once, which is
+//! what makes the difference with thousands of them. It only does the plain case: nothing with the same name is there, and
+//! there are no links or files in the cloud. Everything else, and every file that could not be copied, goes to Windows.
+use crate::base::*;
+use crate::files::{FOLDER, LINK, each_entry};
+use crate::jobs::{Done, Job, Kind, Step};
+use std::collections::HashSet;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use windows::core::{BOOL, Result};
+use windows::Win32::Storage::FileSystem::*;
+
+/// Fewer than this and Windows is just as good.
+const LEAST: usize = 20;
+
+static COPIED: AtomicUsize = AtomicUsize::new(0);
+static ALL: AtomicUsize = AtomicUsize::new(0);
+/// Windows looks at it too, in the middle of a large file.
+static STOP: AtomicI32 = AtomicI32::new(0);
+/// One at a time, so that two large copies do not fight over the disk.
+static ONE: Mutex<()> = Mutex::new(());
+
+/// How many files are done, and how many there are. None while nothing is copied here.
+pub fn progress() -> Option<(usize, usize)> {
+    let all = ALL.load(Ordering::Relaxed);
+    (all > 0).then(|| (COPIED.load(Ordering::Relaxed), all))
+}
+
+pub fn stop() {
+    STOP.store(1, Ordering::Relaxed);
+}
+
+#[derive(Default)]
+struct Plan {
+    /// From and to, the outer ones first.
+    folders: Vec<(String, String)>,
+    files: Vec<(String, String)>,
+    bytes: u64,
+}
+
+/// None: something in it is better left to Windows.
+fn plan(job: &Job) -> Option<Plan> {
+    let mut p = Plan::default();
+    let mut names = HashSet::new();
+    for path in &job.paths {
+        let to = join(&job.folder, leaf(path));
+        let a = attributes(path)?;
+        if path.len() <= 3 || a & LINK != 0 || exists(&to) || inside(&job.folder, path) || !names.insert(key(&to)) {
+            return None;
+        }
+        if a & FOLDER == 0 {
+            p.bytes += std::fs::metadata(path).ok()?.len();
+            p.files.push((path.clone(), to));
+        } else {
+            p.folders.push((path.clone(), to));
+        }
+    }
+    let (mut at, mut buffer, mut plain) = (0, Vec::new(), true);
+    while at < p.folders.len() && plain {
+        let (from, to) = p.folders[at].clone();
+        let error = each_entry(&from, &mut buffer, |e| {
+            let name = String::from_utf16_lossy(e.name);
+            plain &= e.attributes & (LINK | FILE_ATTRIBUTE_OFFLINE.0 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 | FILE_ATTRIBUTE_RECALL_ON_OPEN.0) == 0;
+            let pair = (join(&from, &name), join(&to, &name));
+            if e.attributes & FOLDER != 0 {
+                p.folders.push(pair);
+            } else {
+                p.bytes += e.size;
+                p.files.push(pair);
+            }
+            plain
+        });
+        plain &= error == 0;
+        at += 1;
+    }
+    (plain && p.files.len() >= LEAST).then_some(p)
+}
+
+fn copy_one(from: &str, to: &str) -> Result<()> {
+    let how = COPYFILE2_EXTENDED_PARAMETERS { dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32, dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS, pfCancel: STOP.as_ptr() as *mut BOOL, ..Default::default() };
+    unsafe { CopyFile2(&long(from), &long(to), Some(&how)) }
+}
+
+/// None: not a job for this, nothing was done. Else what was done, and the files that Windows should try, with their folders.
+pub fn fast(job: &Job) -> Option<(Done, Vec<(String, String)>)> {
+    if job.kind != Kind::Copy || job.paths.first().is_none_or(|p| same_path(parent(p), &job.folder)) {
+        return None;
+    }
+    let plan = plan(job)?;
+    let mut free = 0;
+    unsafe { GetDiskFreeSpaceExW(&long(&job.folder), Some(&mut free), None, None).ok()? }
+    if free < plan.bytes + (64 << 20) {
+        return None; // Windows says best that there is no room
+    }
+    let _one = ONE.lock().unwrap();
+    STOP.store(0, Ordering::Relaxed);
+    let mut done = Done { job: job.clone(), ..Default::default() };
+    for (i, (from, to)) in plan.folders.iter().enumerate() {
+        let made = unsafe { CreateDirectoryExW(&long(from), &long(to), None) };
+        if let Err(e) = made {
+            if i == 0 {
+                return None; // not allowed here: Windows can ask for an administrator
+            }
+            (done.stopped, done.result) = (true, e.code());
+            break;
+        }
+    }
+    COPIED.store(0, Ordering::Relaxed);
+    ALL.store(plan.files.len(), Ordering::Relaxed);
+    // Large files fill the disk's time by themselves.
+    let threads = if plan.bytes / plan.files.len() as u64 > 4 << 20 { 2 } else { 8 };
+    let (next, failed) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    if !done.stopped {
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    while STOP.load(Ordering::Relaxed) == 0 {
+                        let Some((from, to)) = plan.files.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+                        if copy_one(from, to).is_err() {
+                            failed.lock().unwrap().push((from.clone(), parent(to).to_string()));
+                        }
+                        COPIED.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+    }
+    ALL.store(0, Ordering::Relaxed);
+    let mut failed = failed.into_inner().unwrap();
+    if STOP.load(Ordering::Relaxed) != 0 {
+        done.stopped = true;
+        failed.clear();
+    }
+    for path in &job.paths {
+        let to = join(&job.folder, leaf(path));
+        if exists(&to) && !failed.iter().any(|(f, _)| f == path) {
+            done.undo.push(Step::Remove { path: to.clone() });
+            done.made.push(to);
+        }
+    }
+    Some((done, failed))
+}

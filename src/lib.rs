@@ -3,6 +3,8 @@
 
 pub mod app;
 pub mod base;
+pub mod convert;
+pub mod copy;
 pub mod drop;
 pub mod explorer;
 pub mod field;

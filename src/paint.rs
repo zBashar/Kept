@@ -6,7 +6,7 @@ use crate::files::*;
 use crate::look::*;
 use crate::pictures::{self, Wanted};
 use crate::window::*;
-use crate::{index, jobs, shell};
+use crate::{copy, index, jobs, shell};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL;
@@ -739,7 +739,7 @@ impl Window {
         };
         let path = t.path_of(item);
         let side = r.w().min((r.h() - 190.).max(80.));
-        let dimensions = self.paint_large(&path, item, rect(r.l, r.t, r.r, r.t + side), 512.);
+        let (dimensions, colors) = self.paint_large(&path, item, rect(r.l, r.t, r.r, r.t + side), 512.);
         let mut y = r.t + side + 14.;
         c.text_in(shown(item, app().settings.extensions), rect(r.l, y, r.r, y + 40.), Font::Strong, look.text, Align::Left, true);
         y += 46.;
@@ -751,22 +751,32 @@ impl Window {
             c.text(&value, rect(r.l + 88., y, r.r, y + 24.), Font::Small, look.text);
             y += 24.;
         }
+        if !colors.is_empty() {
+            c.text("Colours", rect(r.l, y + 6., r.l + 84., y + 30.), Font::Small, look.dim);
+            for (i, &color) in colors.iter().enumerate() {
+                let at = dot(r.l + 99. + i as f32 * 28., y + 18.);
+                let over = self.is(Hot::Swatch, color as usize);
+                c.circle(at, if over { 12. } else { 10.5 }, look.faint);
+                c.circle(at, if over { 11. } else { 9.5 }, rgb(color, 1.));
+                self.add(Hot::Swatch, rect(at.x - 13., at.y - 13., at.x + 13., at.y + 13.), color as usize, "Click to copy this colour");
+            }
+        }
         c.pop();
     }
 
-    fn paint_large(&self, path: &str, item: &Item, r: Rect, size: f32) -> String {
+    fn paint_large(&self, path: &str, item: &Item, r: Rect, size: f32) -> (String, Vec<u32>) {
         if item.folder()
             && let Some(color) = self.folder_color(path)
         {
             let side = r.w().min(r.h()).min(200.);
             let (x, y) = ((r.l + r.r - side) / 2., (r.t + r.b - side) / 2.);
             self.draw_folder(rect(x, y, x + side, y + side), color, 1.);
-            return String::new();
+            return Default::default();
         }
         let large = self.picture(path, Some(item), size, true, true);
         let shown = large.or_else(|| self.picture(path, Some(item), 96., false, false));
         self.draw_picture(shown.and_then(|p| p.bitmap.as_ref()), r, 1.);
-        large.map_or(String::new(), |p| p.dimensions.clone())
+        large.map_or(Default::default(), |p| (p.dimensions.clone(), p.colors.clone()))
     }
 
     fn paint_status(&self) {
@@ -796,6 +806,16 @@ impl Window {
         }
         let note = !self.notice.is_empty() && ticks() - self.notice_at < 6000;
         let color = if !note { look.dim } else if self.notice_good { look.text } else { look.warn };
+        if let Some((done, all)) = copy::progress() {
+            let (x, middle) = (self.sidebar + 14., y + STATUS / 2.);
+            c.fill(rect(x, middle - 2., x + 180., middle + 2.), look.line, 2.);
+            c.fill(rect(x, middle - 2., x + (180. * done as f32 / all as f32).max(4.), middle + 2.), look.accent, 2.);
+            let words = format!("Copying, {} of {}", count_text(done), count_text(all));
+            let end = x + 194. + c.measure(&words, Font::Small);
+            c.text(&words, rect(x + 192., y, end + 10., self.height), Font::Small, look.text);
+            self.button(Hot::StopWork, glyph::CLOSE, rect(end + 12., y + 3., end + 36., self.height - 3.), "Stop copying", true, false);
+            return;
+        }
         c.text(if note { &self.notice } else { &text }, rect(self.sidebar + 14., y, self.width - 100., self.height), Font::Small, color);
         if app().update.is_some() {
             let words = "Restart to update";
@@ -826,7 +846,7 @@ impl Window {
         c.stroke(card, look.line, look.panel_radius, 1.);
         let r = rect(card.l + 20., card.t + 20., card.r - 20., card.b - 60.);
         let size = (r.w().max(r.h()).clamp(256., 1600.) / 256.).round() * 256.;
-        let dimensions = self.paint_large(&path, item, r, size);
+        let (dimensions, _) = self.paint_large(&path, item, r, size);
         let mut about = item.kind.to_string();
         if !item.folder() {
             about += &format!("     {}", size_text(item.size));

@@ -22,6 +22,8 @@ pub struct Picture {
     pub pixels: Vec<u8>,
     /// "1920 x 1080", only for the preview.
     pub dimensions: String,
+    /// The main colours, only for the preview of a picture.
+    pub colors: Vec<u32>,
 }
 
 #[derive(Clone, Default)]
@@ -139,6 +141,9 @@ fn fetch(want: &Wanted, p: &mut Picture) {
             }
         }
         if !p.pixels.is_empty() {
+            if want.dimensions && want.thumbnail && crate::convert::KINDS.contains(&extension(&want.path).as_str()) {
+                p.colors = crate::convert::colors(&p.pixels);
+            }
             return;
         }
         let small = want.size <= 20;

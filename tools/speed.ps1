@@ -1,7 +1,7 @@
 # Times Kept against File Explorer and, when given, an older Kept. A window counts as ready when its picture stops changing.
 param([string]$Exe = ".\Kept.exe", [string]$Old = "", [int]$Files = 100000)
 $ErrorActionPreference = "Continue"
-Add-Type -ReferencedAssemblies System.Drawing, System.Drawing.Common, System.Drawing.Primitives, System.Collections -TypeDefinition @"
+Add-Type @"
 using System; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text; using System.Threading;
 public static class T {
   delegate bool Each(IntPtr h, IntPtr l);
@@ -57,7 +57,7 @@ foreach ($where in $small, $big) { foreach ($a in $apps) {
 # With Kept waiting in the background, as it does in place of File Explorer.
 $p = Start-Process $apps[1][1] "--wait" -PassThru; Start-Sleep 8
 foreach ($where in $small, $big) {
-  $runs = foreach ($n in 1..5) { $r = [T]::Open($apps[1][1], "`"$where`"", "KeptWindow"); if ($n -eq 1) { $second = [IntPtr]0 }; ,$r; Start-Sleep -Milliseconds 300; Get-Process Kept | Stop-Process -Force; Start-Process $apps[1][1] "--wait"; Start-Sleep 3 }
+  $runs = foreach ($n in 1..5) { $r = [T]::Open($apps[1][1], "`"$where`"", "KeptWindow"); ,$r; Start-Sleep -Milliseconds 300; Get-Process Kept | Stop-Process -Force; Start-Process $apps[1][1] "--wait"; Start-Sleep 3 }
   "SPEED Kept, waiting, $(Split-Path $where -Leaf): window " + (($runs | ForEach-Object { [int]$_[0] }) -join " ") + ", finished " + (($runs | ForEach-Object { [int]$_[1] }) -join " ") + " ms"
 }
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force

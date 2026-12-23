@@ -10,7 +10,7 @@ use crate::jobs::{self, Job, Kind};
 use crate::look::*;
 use crate::pictures::{Picture, Wanted};
 use crate::settings::{View, known_folder};
-use crate::{explorer, paint, shell, update};
+use crate::{copy, explorer, paint, shell, update};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -132,6 +132,9 @@ pub enum Hot {
     RenameField,
     Look,
     Restart,
+    StopWork,
+    /// A colour of the picture in the preview. Its index is the colour.
+    Swatch,
 }
 
 /// Something on screen that answers to the mouse.
@@ -175,6 +178,7 @@ pub struct Cached {
     pub bitmap: Option<ID2D1Bitmap>,
     pub used: Cell<u64>,
     pub dimensions: String,
+    pub colors: Vec<u32>,
 }
 
 pub const T_CHANGED: usize = 1;
@@ -182,6 +186,7 @@ pub const T_BLINK: usize = 2;
 pub const T_MARQUEE: usize = 3;
 pub const T_HOVER: usize = 4;
 pub const T_NOTICE: usize = 5;
+pub const T_WORK: usize = 6;
 
 type Later = Box<dyn FnOnce(HWND)>;
 
@@ -792,7 +797,7 @@ impl Window {
                 WM_PICTURE => {
                     let p = take::<Picture>(l);
                     let bitmap = self.canvas.bitmap(&p);
-                    self.pictures.insert(p.key, Cached { bitmap, used: Cell::new(self.frame), dimensions: p.dimensions });
+                    self.pictures.insert(p.key, Cached { bitmap, used: Cell::new(self.frame), dimensions: p.dimensions, colors: p.colors });
                     self.redraw();
                     Some(0)
                 }
@@ -848,6 +853,14 @@ impl Window {
     fn tick(&mut self, id: usize) {
         match id {
             T_BLINK => self.redraw(),
+            T_WORK => {
+                if jobs::running() == 0 {
+                    self.stop_timer(T_WORK);
+                }
+                if copy::progress().is_some() || jobs::running() == 0 {
+                    self.redraw();
+                }
+            }
             T_MARQUEE => self.drag(self.mouse),
             T_NOTICE => {
                 self.stop_timer(T_NOTICE);
@@ -1281,6 +1294,7 @@ impl Window {
     pub fn start(&mut self, job: Job) {
         let window = self.win();
         jobs::start(Job { window, ..job }, WM_JOBDONE);
+        self.timer(T_WORK, 100);
         self.redraw();
     }
 
@@ -1349,6 +1363,9 @@ impl Window {
                 self.later(|h| _ = unsafe { DestroyWindow(h) });
             }
             return;
+        }
+        if !a.note.is_empty() {
+            self.say(&a.note, !a.stopped);
         }
         let count = a.undo.len();
         if count > 0 {
