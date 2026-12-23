@@ -587,6 +587,58 @@ pub fn duplicates(root: &str, hidden: bool, cancel: &Cancel) -> Vec<Vec<String>>
     groups
 }
 
+/// What is different between two folders, with everything below them: files that are only in one of them, and files
+/// that are in both under the same name but with another size or another time of change. Both of such a pair.
+pub fn differences(one: &str, other: &str, hidden: bool, cancel: &Cancel) -> Vec<String> {
+    let all = |root: &str| {
+        let mut found: std::collections::BTreeMap<String, (String, u64, u64)> = Default::default();
+        let (mut buffer, mut waiting) = (Vec::new(), vec![root.to_string()]);
+        while let Some(folder) = waiting.pop() {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let mut below = Vec::new();
+            each_entry(&folder, &mut buffer, |e| {
+                if e.attributes & LINK != 0 || !seen(e.attributes, hidden) {
+                    return true;
+                }
+                let path = join(&folder, &String::from_utf16_lossy(e.name));
+                if e.attributes & FOLDER != 0 {
+                    below.push(path);
+                } else {
+                    let below = path[root.len()..].trim_start_matches('\\');
+                    found.insert(below.to_lowercase(), (below.to_string(), e.size, e.modified));
+                }
+                true
+            });
+            waiting.append(&mut below);
+        }
+        found
+    };
+    let (a, b) = (all(one), all(other));
+    let mut paths = Vec::new();
+    for (key, (name, size, modified)) in &a {
+        match b.get(key) {
+            None => paths.push(join(one, name)),
+            // Two seconds apart is the same time: some disks keep the time no finer than that.
+            Some((there, s, m)) if s != size || m.abs_diff(*modified) > 20_000_000 => paths.extend([join(one, name), join(other, there)]),
+            _ => {}
+        }
+    }
+    paths.extend(b.iter().filter(|(key, _)| !a.contains_key(*key)).map(|(_, (name, ..))| join(other, name)));
+    paths
+}
+
+pub fn differences_in_background(window: Win, message: u32, tab: usize, serial: u32, one: String, other: String, hidden: bool, cancel: Cancel) {
+    std::thread::spawn(move || {
+        let paths = differences(&one, &other, hidden, &cancel);
+        if !cancel.load(Ordering::Relaxed) {
+            // With no folder given, each result says in full where it is: that tells the two sides apart.
+            paths_in_background(window, message, tab, serial, String::new(), paths, hidden);
+        }
+    });
+}
+
 pub fn duplicates_in_background(window: Win, message: u32, tab: usize, serial: u32, root: String, hidden: bool, cancel: Cancel) {
     std::thread::spawn(move || {
         let paths: Vec<String> = duplicates(&root, hidden, &cancel).into_iter().flatten().collect();

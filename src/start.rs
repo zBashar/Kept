@@ -43,9 +43,29 @@ pub fn is_on() -> bool {
 
 /// Makes the helper run when the settings give it something to do, now and with every sign-in, and end when they do not.
 /// It reads the settings itself, so a change is enough. Answers whether it now is as the settings say.
+/// A number that stands for this version, which the helper carries on its window.
+fn version_mark() -> usize {
+    crate::VERSION.bytes().fold(7usize, |all, b| all.wrapping_mul(31).wrapping_add(b as usize)) | 1
+}
+
 pub fn sync(settings: &Settings) -> bool {
     let wanted = settings.start || settings.win_e || !settings.hotkey.is_empty();
     crate::switch::start_with_windows("KeptStart", wanted.then(|| format!("\"{}\" --start", own_path())).as_deref());
+    // A helper left over from the version before an update makes room for one of this version.
+    unsafe {
+        if wanted
+            && let Ok(window) = FindWindowW(CLASS, None)
+            && GetPropW(window, w!("KeptVersion")).0 as usize != version_mark()
+        {
+            _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+            for _ in 0..40 {
+                if !is_on() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
     if wanted && !is_on() {
         crate::shell::open_with(None, None, own_path(), "--start", "");
     } else if !wanted {
@@ -666,6 +686,7 @@ pub fn run() {
         // Like Kept's own window: with a surface of its own where Windows can, an ordinary one where it cannot.
         for style in [WS_EX_NOREDIRECTIONBITMAP, WINDOW_EX_STYLE(0)] {
             let Ok(hwnd) = CreateWindowExW(style | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, CLASS, w!("Kept Start"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance), None) else { continue };
+            _ = SetPropW(hwnd, w!("KeptVersion"), Some(HANDLE(version_mark() as *mut _)));
             match Canvas::new(hwnd, &settings.theme) {
                 Ok(canvas) => {
                     made = Some((hwnd, canvas));

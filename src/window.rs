@@ -1201,6 +1201,7 @@ impl Window {
         } else if !t.query.is_empty() {
             let root = if t.everywhere() { String::new() } else { t.path.clone() };
             match tagged(&t.query, &root) {
+                _ if t.query.starts_with(COMPARE) && !root.is_empty() => differences_in_background(window, WM_LISTED, t.id, t.serial, root, t.query[COMPARE.len()..].trim().to_string(), hidden, t.cancel.clone()),
                 _ if t.query.trim() == DUPLICATES && !root.is_empty() => duplicates_in_background(window, WM_LISTED, t.id, t.serial, root, hidden, t.cancel.clone()),
                 Some(paths) => paths_in_background(window, WM_LISTED, t.id, t.serial, root, paths, hidden),
                 None => search_in_background(window, WM_LISTED, t.id, t.serial, root, t.query.clone(), hidden, t.cancel.clone()),
@@ -2010,3 +2011,5 @@ fn tagged(query: &str, root: &str) -> Option<Vec<String>> {
 
 /// In the search field, this shows the files below the folder that are there more than once.
 pub const DUPLICATES: &str = "duplicates:";
+/// In the search field, followed by another folder: what is different between this folder and that one.
+pub const COMPARE: &str = "compare:";

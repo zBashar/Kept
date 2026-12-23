@@ -59,6 +59,7 @@ const UNPACK: u32 = 136;
 const SOUND: u32 = 137;
 const FIND_DOUBLES: u32 = 138;
 const CLEAN_UP: u32 = 139;
+const COMPARE: u32 = 140;
 const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
@@ -489,6 +490,9 @@ impl Window {
             if !t.drives() && t.query.is_empty() {
                 extras.push(line(SHARE, if paths.is_empty() { tr("Receive from a phone\u{2026}") } else { tr("Send to a phone\u{2026}") }));
             }
+            if paths.len() == 2 && t.query.is_empty() && !t.packed && paths.iter().all(|p| is_folder(p)) {
+                extras.push(line(COMPARE, tr("Compare these two folders")));
+            }
             if !paths.is_empty() && !t.query.is_empty() {
                 extras.push(line(SHOW_IN_FOLDER, tr("Show in its folder")));
             }
@@ -520,6 +524,13 @@ impl Window {
                 Choice::Ours(FIND_DOUBLES) => {
                     with(h, |w| {
                         w.search.set(crate::window::DUPLICATES, false);
+                        w.search_changed();
+                    });
+                }
+                Choice::Ours(COMPARE) => {
+                    with(h, |w| {
+                        w.go(&paths[0]);
+                        w.search.set(&format!("{}{}", crate::window::COMPARE, paths[1]), false);
                         w.search_changed();
                     });
                 }

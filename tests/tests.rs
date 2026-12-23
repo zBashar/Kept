@@ -440,6 +440,24 @@ fn sizes(root: &str) {
     write(&join(&f, "big other.bin"), &("0123456789".repeat(19999) + "012345678X"));
     let found = duplicates(&f, false, &going);
     check!(found == [vec![join(&f, "big one.bin"), join(&f, "in\\deeper\\big two.bin")], vec![join(&f, "a.txt"), join(&f, "in\\copy of a.txt")]]);
+    // Two folders side by side: one file only here, one only there, one changed, one the same in both.
+    let (one, two) = (join(&f, "one"), join(&f, "two"));
+    for side in [&one, &two] {
+        make(side);
+        make(&join(side, "sub"));
+        write(&join(side, "same.txt"), "the same");
+        write(&join(side, "sub\\مشترك.txt"), "shared");
+    }
+    write(&join(&one, "only here.txt"), "1");
+    write(&join(&two, "sub\\only there.txt"), "2");
+    write(&join(&one, "changed.txt"), "short");
+    write(&join(&two, "changed.txt"), "much longer");
+    let mut found = differences(&one, &two, false, &going);
+    found.sort();
+    let mut wanted = vec![join(&one, "changed.txt"), join(&one, "only here.txt"), join(&two, "changed.txt"), join(&two, "sub\\only there.txt")];
+    wanted.sort();
+    check!(found == wanted);
+    check!(differences(&one, &one, false, &going).is_empty());
 }
 
 fn sounds(root: &str) {
