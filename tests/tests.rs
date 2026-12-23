@@ -55,6 +55,8 @@ fn back(d: &Done) -> Done {
 }
 
 fn names() {
+    check!(patterned("Poster ##", "old", 7).as_deref() == Some("Poster 07") && patterned("* final", "logo", 1).as_deref() == Some("logo final"));
+    check!(patterned("#-*-###", "a", 12).as_deref() == Some("12-a-012") && patterned("plain", "a", 1).is_none());
     check!(join("C:\\", "a") == "C:\\a" && join("C:\\a", "b") == "C:\\a\\b");
     check!(parent("C:\\a\\b") == "C:\\a" && parent("C:\\a") == "C:\\" && parent("C:\\").is_empty());
     check!(parent("\\\\server\\share\\a") == "\\\\server\\share" && parent("\\\\server\\share").is_empty());

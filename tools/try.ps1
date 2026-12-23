@@ -66,6 +66,9 @@ Keys "^z" 1500; Check (Test-Path "$work\Poster 1.png") "Ctrl+Z takes the rename 
 Keys "{DELETE}" 2500; Check (-not (Test-Path "$work\Poster 1.png")) "Delete"
 Shot "deleted"
 Keys "^z" 2000; Check (Test-Path "$work\Poster 1.png") "Ctrl+Z brings it back"
+Keys "poster 1"; Keys "+{DOWN}+{DOWN}+{DOWN}"; Keys "{F2}"; Keys "Shot ##"; Shot "rename-many"; Keys "{ENTER}" 2500
+Check ((Test-Path "$work\Shot 01.png") -and (Test-Path "$work\Shot 04.png") -and -not (Test-Path "$work\Poster 2.png")) "a pattern renames many files at once"
+Keys "^z" 2500; Check ((Test-Path "$work\Poster 1.png") -and (Test-Path "$work\Poster 4.png")) "Ctrl+Z takes all the names back"
 Keys "^+n" 2000; Keys "Fresh{ENTER}" 1500; Check (Test-Path "$work\Fresh") "a new folder gets the name typed"
 Keys "notes"; Keys "^c"; Keys "Fresh" 1200; Keys "{ENTER}" 1200
 $p.Refresh(); Check ($p.MainWindowTitle -eq "Fresh - Kept") "Enter opens the folder: $($p.MainWindowTitle)"

@@ -1492,6 +1492,27 @@ impl Window {
         let t = self.tab();
         let Some(item) = t.items.iter().find(|i| t.path_of(i) == path) else { return };
         let (folder, selected) = (item.folder(), item.selected);
+        if selected && name.contains(['*', '#']) {
+            // A pattern for all of them: "Client * final" or "Poster ##".
+            let typed = if folder || !app().settings.extensions { name.clone() } else { stem(&name).to_string() };
+            let (mut paths, mut names) = (Vec::new(), Vec::new());
+            for (i, p) in t.selected().into_iter().enumerate() {
+                let (was, end) = if is_folder(&p) { (leaf(&p), "") } else { (stem(leaf(&p)), extension_of(leaf(&p))) };
+                let new = format!("{}{end}", patterned(&typed, was, i + 1).unwrap_or_default());
+                if !good_name(&new) {
+                    self.say(tr("A name can't contain  \\ / : * ? \" < > |"), false);
+                    return;
+                }
+                if new != leaf(&p) {
+                    names.push(new);
+                    paths.push(p);
+                }
+            }
+            if !paths.is_empty() {
+                self.start(Job { kind: Kind::Rename, paths, names, ..Default::default() });
+            }
+            return;
+        }
         if !folder && !app().settings.extensions {
             name += extension_of(&old);
         }

@@ -211,6 +211,32 @@ pub fn numbered(stem: &str, number: usize, extension: &str) -> String {
 }
 
 /// A name in this folder that nothing has yet.
+/// Renaming many at once: in the typed name, `*` stands for the name the file has and a run of `#` for its number,
+/// with as many digits as there are signs. None when the typed name has neither.
+pub fn patterned(typed: &str, old: &str, number: usize) -> Option<String> {
+    if !typed.contains(['*', '#']) {
+        return None;
+    }
+    let mut out = String::new();
+    let mut signs = 0;
+    for c in typed.chars().chain(['\0']) {
+        if c == '#' {
+            signs += 1;
+            continue;
+        }
+        if signs > 0 {
+            out += &format!("{number:0signs$}");
+            signs = 0;
+        }
+        match c {
+            '*' => out += old,
+            '\0' => {}
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 pub fn free_name(folder: &str, stem: &str, extension: &str) -> String {
     let mut path = join(folder, &format!("{stem}{extension}"));
     let mut n = 2;
