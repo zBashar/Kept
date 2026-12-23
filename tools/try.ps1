@@ -27,6 +27,8 @@ function Click($x, $y, $wait = 500) { [W]::SetCursorPos($x, $y) | Out-Null; Star
 function DragTo($x, $y, $tx, $ty) {
   [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 200; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 200
   foreach ($i in 1..20) { [W]::SetCursorPos($x + ($tx - $x) * $i / 20, $y + ($ty - $y) * $i / 20) | Out-Null; [W]::mouse_event(1,1,0,0,0); Start-Sleep -Milliseconds 40 }
+  # The first drag takes Windows a moment to start. Rest on the spot, as a hand does, so that it has caught up before the button goes up.
+  Start-Sleep -Milliseconds 600; [W]::SetCursorPos($tx, $ty) | Out-Null; [W]::mouse_event(1,0,1,0,0); Start-Sleep -Milliseconds 300
 }
 function LetGo($wait = 2000) { [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
 function RightClick($x, $y, $wait = 1500) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 80; [W]::mouse_event(8,0,0,0,0); [W]::mouse_event(16,0,0,0,0); Start-Sleep -Milliseconds $wait }
