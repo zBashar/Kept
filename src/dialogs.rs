@@ -37,7 +37,9 @@ fn name_field(dialog: HWND) -> Option<HWND> {
         unsafe {
             let id = GetDlgCtrlID(h);
             let parent = GetParent(h).unwrap_or_default();
-            if class_of(h) == "Edit" && (id == 0x47C || id == 0x480 || (GetDlgCtrlID(parent) == 0x47C && class_of(parent).starts_with("ComboBox"))) {
+            // In a Save window the field sits in a box of its own kind, without a number.
+            let in_box = class_of(parent).starts_with("ComboBox") && (GetDlgCtrlID(parent) == 0x47C || class_of(GetParent(parent).unwrap_or_default()) == "FloatNotifySink");
+            if class_of(h) == "Edit" && (id == 0x47C || id == 0x480 || in_box) {
                 *(found.0 as *mut isize) = h.0 as isize;
                 return false.into();
             }
