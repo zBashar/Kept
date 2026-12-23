@@ -53,6 +53,7 @@ pub fn app() -> RefMut<'static, App> {
 
 const HOME: PCWSTR = w!("KeptHome");
 const T_UPDATE: usize = 1;
+const T_QUIET: usize = 2;
 
 extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -89,12 +90,28 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                         restart(true);
                         return LRESULT(0);
                     }
+                    // With windows open it waits until nobody is at the PC, and looks for that twice a minute.
+                    SetTimer(Some(window), T_QUIET, 30 * 1000, None);
                 }
                 window::each(|w| w.updated(&answer));
                 LRESULT(0)
             }
+            WM_TIMER if w.0 == T_QUIET => {
+                // The new version starts by itself, with the same windows and tabs, once nothing is being copied
+                // and neither mouse nor keyboard was touched for three minutes.
+                let mut last = windows::Win32::UI::Input::KeyboardAndMouse::LASTINPUTINFO { cbSize: 8, dwTime: 0 };
+                let asked = windows::Win32::UI::Input::KeyboardAndMouse::GetLastInputInfo(&mut last).as_bool();
+                let still = windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(last.dwTime);
+                let mut busy = crate::jobs::running() > 0;
+                window::each(|w| busy |= w.pick.is_some() || w.player.borrow().as_ref().is_some_and(|p| p.playing()) || w.sharing.is_some());
+                if asked && still > 3 * 60 * 1000 && !busy {
+                    _ = KillTimer(Some(window), T_QUIET);
+                    restart(app().windows.is_empty());
+                }
+                LRESULT(0)
+            }
             WM_TIMER if w.0 == T_UPDATE => {
-                SetTimer(Some(window), T_UPDATE, 60 * 60 * 1000, None);
+                SetTimer(Some(window), T_UPDATE, 30 * 60 * 1000, None);
                 update::look(Win::of(window), WM_UPDATED, app().settings.tests, false);
                 LRESULT(0)
             }

@@ -155,7 +155,8 @@ pub fn look(window: Win, message: u32, tests: bool, asked: bool) {
         let mut placed = PLACED.lock().unwrap();
         let current = placed.clone().unwrap_or(crate::VERSION.into());
         let mut places = vec![format!("{RELEASES}/latest/download")];
-        if tests {
+        // A copy that is a test version itself goes on getting them, switch or not.
+        if tests || crate::VERSION.contains("-test.") {
             places.push(format!("{RELEASES}/download/test"));
         }
         let (mut what, version) = update_from(&places, own_path(), &current);
