@@ -830,7 +830,12 @@ impl Window {
         c.push(rect(0., TOP, self.sidebar, bottom));
         let left = if look.mac { 14. } else { 8. };
         let mut y = TOP + if look.mac { 8. } else { 4. };
+        let mut rows = Vec::new();
+        let mut mark = None;
         for (i, p) in self.places.iter().enumerate() {
+            if self.slot == Some(i) {
+                mark = Some(y);
+            }
             if p.line {
                 c.line(dot(left + 8., y + 8.), dot(self.sidebar - 12., y + 8.), look.line, 1.);
                 y += 17.;
@@ -861,8 +866,15 @@ impl Window {
                 c.icon(glyph::PIN, rect(r.r - 24., y, r.r - 6., r.b), 10., look.faint);
             }
             self.add(Hot::Place, r, i, "");
+            rows.push((i, r.t, r.b));
             y += look.place;
         }
+        if let Some(y) = mark {
+            // Where the folder that is held would land.
+            c.fill(rect(left + 4., y - 2., self.sidebar - 10., y), look.accent, 1.);
+            c.circle(dot(left + 4., y - 1.), 3., look.accent);
+        }
+        *self.place_rows.borrow_mut() = rows;
         c.pop();
         self.add(Hot::PlaceEdge, rect(self.sidebar - 2., TOP, self.sidebar + 6., bottom), 0, "");
     }

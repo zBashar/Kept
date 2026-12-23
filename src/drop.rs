@@ -60,6 +60,7 @@ impl Target {
         with(self.window, |w| {
             w.dropping = false;
             w.drop_on = None;
+            w.slot = None;
             w.stop_timer(T_HOVER);
             w.redraw();
         });
@@ -75,6 +76,18 @@ impl Target {
             let z = w.hot;
             if z.hot == Hot::Tab && (old.hot != z.hot || old.index != z.index) {
                 w.timer(T_HOVER, 600);
+            }
+            // Folders held between two rows of the sidebar are pinned there. On a row they go into that folder.
+            let slot = if at.x < w.sidebar && !paths.is_empty() && paths.iter().all(|p| is_folder(p)) { w.slot_at(at.y, z.hot == Hot::Place) } else { None };
+            if slot != w.slot {
+                w.slot = slot;
+                w.redraw();
+            }
+            if slot.is_some() {
+                if w.drop_on.take().is_some() {
+                    w.redraw();
+                }
+                return DROPEFFECT_LINK & allowed;
             }
             let folder = match z.hot {
                 Hot::Tab | Hot::TabClose => w.tabs[z.index].path.clone(),
@@ -165,11 +178,17 @@ impl IDropTarget_Impl for Target_Impl {
         unsafe {
             let chosen = self.choose(keys, at, *effect);
             let folder = with(self.window, |w| w.drop_on.clone()).flatten();
+            let slot = with(self.window, |w| w.slot).flatten();
             let paths = self.paths.borrow().clone();
             if let Some(helper) = &self.helper {
                 _ = helper.Drop(data, &POINT { x: at.x, y: at.y }, chosen);
             }
             self.finish();
+            if let Some(slot) = slot {
+                *effect = DROPEFFECT_LINK;
+                with(self.window, |w| w.place_into(&paths, slot));
+                return Ok(());
+            }
             // "Moved" would tell the other program to delete its files, while Windows is still busy moving them. So never say that.
             *effect = if chosen == DROPEFFECT_COPY { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
             let Some(folder) = folder.filter(|_| chosen != DROPEFFECT_NONE) else { return Ok(()) };

@@ -548,6 +548,7 @@ impl Window {
                     self.hold = Hold::Text;
                 }
             }
+            Hot::Place if self.places[hot.index].quick => (self.hold, self.grab) = (Hold::Place, at.y),
             Hot::PlaceEdge => (self.hold, self.grab) = (Hold::Sidebar, at.x - self.sidebar),
             Hot::PaneEdge => (self.hold, self.grab) = (Hold::Pane, at.x + self.pane),
             Hot::ColumnEdge => (self.hold, self.grab) = (Hold::Column, at.x + app().settings.columns[hot.index]),
@@ -626,6 +627,11 @@ impl Window {
                     Some(Which::Search) => self.search.drag(canvas, at),
                     Some(Which::Rename) => self.rename.drag(canvas, at),
                     None => {}
+                }
+            }
+            Hold::Place => {
+                if (at.y - self.grab).abs() > 6. || self.slot.is_some() {
+                    self.slot = self.slot_at(at.y, false);
                 }
             }
             Hold::Sidebar => self.sidebar = (at.x - self.grab).clamp(140., 480f32.min(self.width * 0.5)),
@@ -716,9 +722,18 @@ impl Window {
             (a.settings.sidebar, a.settings.pane) = (self.sidebar, self.pane);
             a.settings.save();
         }
+        if held == Hold::Place
+            && let Some(slot) = self.slot.take()
+        {
+            let path = self.places[was.index].path.clone();
+            if slot != was.index && slot != was.index + 1 {
+                self.place_into(&[path], slot);
+            }
+            return self.redraw();
+        }
         self.hover(at);
         let z = self.zone_at(at);
-        if held == Hold::None && z.hot == was.hot && z.index == was.index {
+        if matches!(held, Hold::None | Hold::Place) && z.hot == was.hot && z.index == was.index {
             self.click(z);
         }
         self.redraw();

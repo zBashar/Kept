@@ -183,6 +183,8 @@ pub struct Place {
     pub path: String,
     pub line: bool,
     pub pinned: bool,
+    /// One of the folders at the top, which can be put in another order by dragging.
+    pub quick: bool,
     /// One of `look::TAGS`: pressing it shows everything that carries the tag.
     pub tag: Option<usize>,
 }
@@ -195,6 +197,8 @@ pub enum Hold {
     Marquee,
     Scroll,
     Sidebar,
+    /// A folder of the sidebar is held, to be put elsewhere in it.
+    Place,
     Pane,
     Column,
     Text,
@@ -280,6 +284,10 @@ pub struct Window {
 
     /// The folder a drag is over.
     pub drop_on: Option<String>,
+    /// Where the rows of the sidebar are: which place, its top and its bottom.
+    pub place_rows: RefCell<Vec<(usize, f32, f32)>>,
+    /// Where in the sidebar a folder would land: before this place.
+    pub slot: Option<usize>,
     pub dropping: bool,
     pub dragging: bool,
 
@@ -537,6 +545,8 @@ impl Window {
                 before: HashSet::new(),
                 jumped: false,
                 grab: 0.,
+                place_rows: Default::default(),
+                slot: None,
                 pressed_index: None,
                 single: false,
                 drop_on: None,
@@ -1413,18 +1423,23 @@ impl Window {
         let place = |name: &str, path: &str| Place { name: name.into(), path: path.into(), ..Default::default() };
         let line = || Place { line: true, ..Default::default() };
         let mut places = vec![place(tr("This PC"), ""), line()];
-        places.extend(a.settings.pins.iter().map(|p| Place { pinned: true, ..place(leaf(p), p) }));
+        let mut quick: Vec<Place> = a.settings.pins.iter().map(|p| Place { pinned: true, ..place(leaf(p), p) }).collect();
         let known = [(&FOLDERID_Desktop, tr("Desktop")), (&FOLDERID_Downloads, tr("Downloads")), (&FOLDERID_Documents, tr("Documents")), (&FOLDERID_Pictures, tr("Pictures")), (&FOLDERID_Music, tr("Music")), (&FOLDERID_Videos, tr("Videos"))];
         for (id, name) in known {
             let path = known_folder(id);
-            if !path.is_empty() {
-                places.push(place(name, &path));
+            if !path.is_empty() && !quick.iter().any(|q| same_path(&q.path, &path)) {
+                quick.push(place(name, &path));
             }
         }
         let cloud = known_folder(&FOLDERID_SkyDrive);
         if !cloud.is_empty() && is_folder(&cloud) {
-            places.push(place("OneDrive", &cloud));
+            quick.push(place("OneDrive", &cloud));
         }
+        // The order they were dragged into. What is not in it yet follows, as it came.
+        let order = &a.settings.order;
+        quick.sort_by_key(|q| order.iter().position(|o| same_path(o, &q.path)).unwrap_or(usize::MAX));
+        quick.iter_mut().for_each(|q| q.quick = true);
+        places.extend(quick);
         self.tools = crate::tools::all();
         places.extend(self.tools.iter().flat_map(|t| t.places.iter()).map(|(name, path)| place(name, path)));
         places.push(line());
@@ -1437,6 +1452,53 @@ impl Window {
         places.push(line());
         places.push(place(tr("Recycle Bin"), "::{645FF040-5081-101B-9F08-00AA002F954E}"));
         self.places = places;
+    }
+
+    /// Before which place of the sidebar a folder dragged to this height would land. Only between the folders at
+    /// the top; over the middle of a row there is none, since that means "into this folder".
+    pub fn slot_at(&self, y: f32, between_only: bool) -> Option<usize> {
+        let rows = self.place_rows.borrow();
+        let quick: Vec<&(usize, f32, f32)> = rows.iter().filter(|r| self.places.get(r.0).is_some_and(|p| p.quick)).collect();
+        let (first, last) = (quick.first()?, quick.last()?);
+        if y < first.1 - 6. || y > last.2 + 12. {
+            return None;
+        }
+        for r in &quick {
+            let edge = if between_only { (r.2 - r.1) * 0.28 } else { (r.2 - r.1) * 0.5 };
+            if y < r.1 + edge {
+                return Some(r.0);
+            }
+            if y < r.2 - edge {
+                return None;
+            }
+        }
+        Some(last.0 + 1)
+    }
+
+    /// Puts folders into the sidebar before the place `slot`: new ones are pinned, and one that is there moves.
+    pub fn place_into(&mut self, paths: &[String], slot: usize) {
+        {
+            let mut order: Vec<String> = self.places.iter().filter(|p| p.quick).map(|p| p.path.clone()).collect();
+            let before = self.places.get(slot).filter(|p| p.quick).map(|p| p.path.clone());
+            order.retain(|o| !paths.iter().any(|p| same_path(p, o)));
+            let at = before.and_then(|b| order.iter().position(|o| same_path(o, &b))).unwrap_or(order.len());
+            order.splice(at..at, paths.iter().cloned());
+            let mut a = app();
+            for p in paths {
+                if !self.places.iter().any(|q| q.quick && same_path(&q.path, p)) {
+                    a.settings.pins.push(p.clone());
+                }
+            }
+            a.settings.order = order;
+            a.settings.save();
+        }
+        self.slot = None;
+        self.later(|_| {
+            each(|w| {
+                w.find_places();
+                w.redraw();
+            })
+        });
     }
 
     pub fn pin(&mut self, path: &str, on: bool) {
