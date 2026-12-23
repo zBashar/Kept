@@ -53,6 +53,10 @@ impl Window {
             }
             return Default::default();
         }
+        if !item.folder() && is_pdf(&item.name) {
+            self.paint_pdf(path, item, r, size);
+            return Default::default();
+        }
         if !item.folder() && is_played(&item.name) && r.h() > 120. {
             self.paint_played(path, item, r, size);
             return Default::default();
@@ -102,6 +106,7 @@ pub struct Player {
     /// Where the picture of a video goes: a small window of its own that lies on the preview.
     screen: Option<HWND>,
     placed: std::cell::Cell<[i32; 4]>,
+    started: u64,
     /// The last frame of the window in which this file was still previewed.
     pub seen: std::cell::Cell<u64>,
 }
@@ -121,8 +126,13 @@ impl Player {
                 }
                 return None;
             }
-            Some(Player { path: path.into(), player: IMFPMediaPlayer::from_raw(out), screen, placed: Default::default(), seen: Default::default() })
+            Some(Player { path: path.into(), player: IMFPMediaPlayer::from_raw(out), screen, placed: Default::default(), started: ticks(), seen: Default::default() })
         }
+    }
+
+    /// Nothing plays and nothing is known about the file, long after it was started.
+    pub fn dead(&self) -> bool {
+        ticks() - self.started > 5000 && !self.playing() && self.length() <= 0.
     }
 
     pub fn playing(&self) -> bool {
@@ -289,5 +299,130 @@ impl Window {
         if player.as_ref().is_some_and(|p| p.seen.get() < self.frame) {
             *player = None;
         }
+    }
+}
+
+// ---------------------------------------------------------------- PDF
+
+use std::sync::Mutex;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+
+/// How many pages of a PDF are shown. The rest is for the program that opens it.
+const PAGES: u32 = 15;
+
+/// The pages of the PDF that is previewed.
+#[derive(Default)]
+pub struct Pdf {
+    /// Which file, and when it was last changed.
+    pub key: String,
+    pub pages: Vec<(ID2D1Bitmap, f32)>, // the picture, and how tall it is for each unit of width
+    pub of: u32,
+    pub scroll: f32,
+    pub tall: f32,
+    pub failed: bool,
+}
+
+/// What the thread that draws the pages has ready: for which file, the pages, and how many there are in all.
+static DRAWN: Mutex<Option<(String, Vec<crate::convert::Pixels>, u32)>> = Mutex::new(None);
+
+fn draw_pdf(path: &str, wide: u32) -> windows::core::Result<(Vec<crate::convert::Pixels>, u32)> {
+    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+    use windows::Storage::StorageFile;
+    use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
+    let file = StorageFile::GetFileFromPathAsync(&windows::core::HSTRING::from(path))?.join()?;
+    let document = PdfDocument::LoadFromFileAsync(&file)?.join()?;
+    let count = document.PageCount()?;
+    let mut pages = Vec::new();
+    let folder = format!("{}Kept", std::env::temp_dir().to_string_lossy());
+    _ = std::fs::create_dir_all(&folder);
+    for i in 0..count.min(PAGES) {
+        let page = document.GetPage(i)?;
+        let options = PdfPageRenderOptions::new()?;
+        options.SetDestinationWidth(wide)?;
+        let stream = InMemoryRandomAccessStream::new()?;
+        page.RenderWithOptionsToStreamAsync(&stream, &options)?.join()?;
+        let size = stream.Size()? as u32;
+        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+        reader.LoadAsync(size)?.join()?;
+        let mut bytes = vec![0u8; size as usize];
+        reader.ReadBytes(&mut bytes)?;
+        // Windows hands the page over as a PNG, which the reader of pictures already knows.
+        let temp = format!("{folder}\\page-{}-{i}.png", std::process::id());
+        _ = std::fs::write(&temp, &bytes);
+        let read = crate::convert::read(&temp);
+        _ = std::fs::remove_file(&temp);
+        pages.push(read?);
+    }
+    Ok((pages, count))
+}
+
+pub fn is_pdf(name: &str) -> bool {
+    extension(name) == ".pdf"
+}
+
+impl Window {
+    pub(crate) fn paint_pdf(&self, path: &str, item: &Item, r: Rect, size: f32) {
+        let (c, look) = (&self.canvas, &self.look);
+        let key = format!("{path}|{}|{}", item.modified, item.size);
+        let mut pdf = self.pdf.borrow_mut();
+        if pdf.key != key {
+            *pdf = Pdf { key: key.clone(), ..Default::default() };
+            let (path, hwnd, wide) = (path.to_string(), self.hwnd.0 as isize, ((r.w() * self.canvas.scale()) as u32).clamp(400, 1600));
+            std::thread::spawn(move || {
+                unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }
+                let (pages, count) = draw_pdf(&path, wide).unwrap_or_default();
+                *DRAWN.lock().unwrap() = Some((key, pages, count));
+                unsafe { _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(HWND(hwnd as *mut _)), None, false) }
+            });
+        }
+        let ready = {
+            let mut drawn = DRAWN.lock().unwrap();
+            if drawn.as_ref().is_some_and(|d| d.0 == pdf.key) { drawn.take() } else { None }
+        };
+        if let Some((_, pages, count)) = ready {
+            pdf.failed = pages.is_empty();
+            pdf.of = count;
+            pdf.pages = pages
+                .iter()
+                .filter_map(|p| {
+                    let picture = crate::pictures::Picture { width: p.width as i32, height: p.height as i32, pixels: p.data.clone(), ..Default::default() };
+                    Some((c.bitmap(&picture)?, p.height as f32 / p.width.max(1) as f32))
+                })
+                .collect();
+        }
+        if pdf.pages.is_empty() {
+            // Until the pages are there, or when Windows cannot read this PDF: the picture of the file.
+            drop(pdf);
+            self.paint_large(path, item, r, size);
+            return;
+        }
+        c.push(r);
+        let wide = r.w() - 8.;
+        pdf.tall = pdf.pages.iter().map(|p| wide * p.1 + 10.).sum::<f32>() + if pdf.of > PAGES { 30. } else { 0. };
+        pdf.scroll = pdf.scroll.clamp(0., (pdf.tall - r.h()).max(0.));
+        let mut y = r.t - pdf.scroll;
+        for (page, shape) in &pdf.pages {
+            let tall = wide * shape;
+            if y + tall > r.t && y < r.b {
+                c.image(page, rect(r.l, y, r.l + wide, y + tall), 1.);
+                c.stroke(rect(r.l, y, r.l + wide, y + tall), look.field_line, 0., 1.);
+            }
+            y += tall + 10.;
+        }
+        if pdf.of > PAGES {
+            c.text_in(&crate::words::trf("The first {} of {} pages", &[&PAGES.to_string(), &pdf.of.to_string()]), rect(r.l, y, r.r, y + 22.), Font::Small, look.dim, Align::Center, false);
+        }
+        c.pop();
+        if pdf.tall > r.h() {
+            let part = r.h() / pdf.tall;
+            let top = r.t + pdf.scroll / pdf.tall * r.h();
+            c.fill(rect(r.r - 4., top, r.r - 1., top + r.h() * part), look.faint, 2.);
+        }
+        self.add(Hot::Pages, r, 0, "");
+    }
+
+    pub fn scroll_pdf(&mut self, by: f32) {
+        self.pdf.borrow_mut().scroll += by;
+        self.redraw();
     }
 }

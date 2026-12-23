@@ -112,8 +112,21 @@ Keys "{ESC}"; Keys "poster 3" 800; Click 575 122 1200; Shot "tools"; Keys "{ESC}
 $ms = New-Object IO.MemoryStream; $bw = New-Object IO.BinaryWriter $ms; $sr = 8000; $n = $sr * 6
 $bw.Write([Text.Encoding]::ASCII.GetBytes("RIFF")); $bw.Write([int](36 + $n)); $bw.Write([Text.Encoding]::ASCII.GetBytes("WAVEfmt ")); $bw.Write([int]16); $bw.Write([int16]1); $bw.Write([int16]1); $bw.Write([int]$sr); $bw.Write([int]$sr); $bw.Write([int16]1); $bw.Write([int16]8)
 $bw.Write([Text.Encoding]::ASCII.GetBytes("data")); $bw.Write([int]$n); foreach ($i in 0..($n - 1)) { $bw.Write([byte](128 + 20 * [Math]::Sin($i / 3.0))) }; [IO.File]::WriteAllBytes("$work\zz tone.wav", $ms.ToArray())
-Start-Sleep 2; Keys "{ESC}"; Keys "notes" 1500; Shot "peek-text"; Keys " " 1500; Shot "look-text"; Keys " " 800
-Keys "zz" 1500; Shot "peek-sound"; Click 845 300 2500; Shot "peek-playing"; Start-Sleep 2; Shot "peek-played"
+# A real PDF of three pages, written by hand: a coloured box and a line of text on each.
+$objs = @("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 >>")
+foreach ($i in 0..2) {
+  $draw = "0.2 0.5 0.9 rg 60 500 300 200 re f BT /F1 36 Tf 60 740 Td (Kept page $($i + 1)) Tj ET"
+  $objs += "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents $(4 + 2 * $i) 0 R /Resources << /Font << /F1 9 0 R >> >> >>"
+  $objs += "<< /Length $($draw.Length) >>`nstream`n$draw`nendstream"
+}
+$objs += "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+$pdf = "%PDF-1.4`n"; $at = @()
+foreach ($i in 0..($objs.Count - 1)) { $at += $pdf.Length; $pdf += "$($i + 1) 0 obj`n$($objs[$i])`nendobj`n" }
+$x = $pdf.Length; $pdf += "xref`n0 $($objs.Count + 1)`n0000000000 65535 f `n"; foreach ($a in $at) { $pdf += ("{0:D10} 00000 n `n" -f $a) }
+$pdf += "trailer`n<< /Size $($objs.Count + 1) /Root 1 0 R >>`nstartxref`n$x`n%%EOF`n"; [IO.File]::WriteAllBytes("$work\zz pages.pdf", [Text.Encoding]::ASCII.GetBytes($pdf))
+Start-Sleep 2; Keys "{ESC}"; Keys "zz p" 3500; Shot "peek-pdf"; [W]::SetCursorPos(845, 300) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -360, 0); Start-Sleep 1; Shot "peek-pdf-down"
+Keys "{ESC}"; Keys "notes" 1500; Shot "peek-text"; Keys " " 1500; Shot "look-text"; Keys " " 800
+Keys "zz t" 1500; Shot "peek-sound"; Click 845 300 2500; Shot "peek-playing"; Start-Sleep 2; Shot "peek-played"
 $p.Refresh(); Check (-not $p.HasExited) "a sound plays in the preview without harm"
 Keys "{ESC}"; Keys "poster 3" 800
 # The settings behind the gear: the sheet opens beside the files, its pages turn, Esc closes it.

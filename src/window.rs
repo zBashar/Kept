@@ -145,6 +145,8 @@ pub enum Hot {
     /// A video or a sound in the preview, and the line that shows how far it is.
     Play,
     Seek,
+    /// The pages of a PDF in the preview, which the wheel moves.
+    Pages,
     Sheet,
     Set,
     List,
@@ -301,6 +303,7 @@ pub struct Window {
     pub peek_words: RefCell<(String, String)>,
     pub player: RefCell<Option<crate::peek::Player>>,
     pub seek_line: Cell<(f32, f32)>,
+    pub pdf: RefCell<crate::peek::Pdf>,
     /// How many arrived files were already told about.
     pub share_told: usize,
     pub active: bool,
@@ -550,6 +553,7 @@ impl Window {
                 peek_words: Default::default(),
                 player: Default::default(),
                 seek_line: Default::default(),
+                pdf: Default::default(),
                 glow: Default::default(),
                 lively: true,
                 share_told: 0,
@@ -804,6 +808,10 @@ impl Window {
                     }
                     let mut lines = 3u32;
                     _ = SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(&mut lines as *mut _ as *mut _), Default::default());
+                    if self.hot.hot == Hot::Pages {
+                        self.scroll_pdf(-notches * 90.);
+                        return Some(0);
+                    }
                     if matches!(self.hot.hot, Hot::Sheet | Hot::Set) && self.sheet.is_some() {
                         self.scroll_sheet(-notches * 60.);
                         return Some(0);
@@ -948,6 +956,12 @@ impl Window {
                 }
             }
             T_PLAY => {
+                // Windows starts a file in the background. When nothing came of it after a while, say so.
+                let dead = self.player.borrow().as_ref().is_some_and(|p| p.dead());
+                if dead {
+                    *self.player.borrow_mut() = None;
+                    self.say(tr("Windows cannot play this file."), false);
+                }
                 if self.player.borrow().is_none() {
                     self.stop_timer(T_PLAY);
                 }

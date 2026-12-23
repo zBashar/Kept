@@ -361,6 +361,7 @@ impl Window {
             return;
         }
         if self.canvas.lost.take() {
+            *self.pdf.borrow_mut() = Default::default();
             self.pictures.clear();
         }
         self.zones.borrow_mut().clear();

@@ -751,7 +751,7 @@ impl Canvas {
                 Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
             });
             if wrap {
-                _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK); // a word longer than the line is broken too
                 _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             }
             t.DrawTextLayout(dot(r.l, r.t), &layout, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);

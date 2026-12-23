@@ -362,6 +362,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("This file is empty", "هذا الملف فارغ"),
     ("Details", "التفاصيل"),
     ("Windows cannot play this file.", "لا يستطيع Windows تشغيل هذا الملف."),
+    ("The first {} of {} pages", "أول {} من {} صفحة"),
     ("Settings", "الإعدادات"),
     ("Kept is now the default wherever Windows allows it.", "صار Kept الافتراضي حيثما يسمح Windows."),
     ("Use a letter, a number or an F key, together with Ctrl or Alt.", "استخدم حرفًا أو رقمًا أو مفتاح F مع Ctrl أو Alt."),
