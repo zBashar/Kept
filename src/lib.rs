@@ -1,0 +1,24 @@
+//! Kept, a file explorer for Windows. The README says what each file does.
+#![allow(clippy::too_many_arguments, clippy::type_complexity)]
+
+pub mod app;
+pub mod base;
+pub mod drop;
+pub mod explorer;
+pub mod field;
+pub mod files;
+pub mod index;
+pub mod input;
+pub mod jobs;
+pub mod look;
+pub mod menus;
+pub mod paint;
+pub mod pictures;
+pub mod settings;
+pub mod shell;
+pub mod switch;
+pub mod update;
+pub mod window;
+
+pub const NAME: &str = "Kept";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

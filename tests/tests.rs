@@ -1,0 +1,377 @@
+//! Tests that work on real files, in a folder of their own below %TEMP%. Run build/tests.exe on Windows.
+//!   tests.exe                                         all of them
+//!   tests.exe update <address> <program> <version>    updates that program from a server of the test
+//!   tests.exe speed <folder>                          how long reading, searching and copying take
+use kept::base::*;
+use kept::files::*;
+use kept::jobs::{Done, Job, Kind, Step};
+use kept::settings::{Settings, View};
+use kept::{index, jobs, shell, update};
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+thread_local! {
+    static PASSED: Cell<usize> = const { Cell::new(0) };
+    static FAILED: Cell<usize> = const { Cell::new(0) };
+    static HEARD: RefCell<Vec<Listing>> = const { RefCell::new(Vec::new()) };
+    static CHANGES: Cell<usize> = const { Cell::new(0) };
+}
+
+fn check(ok: bool, what: &str, line: u32) {
+    if ok {
+        PASSED.set(PASSED.get() + 1);
+    } else {
+        FAILED.set(FAILED.get() + 1);
+        println!("FAILED line {line}: {what}");
+    }
+}
+macro_rules! check {
+    ($x:expr) => {
+        check($x, stringify!($x), line!())
+    };
+}
+
+fn make(path: &str) {
+    _ = std::fs::create_dir(long(path).to_string_lossy());
+}
+fn write(path: &str, text: &str) {
+    std::fs::write(long(path).to_string_lossy(), text).unwrap();
+}
+fn read(path: &str) -> String {
+    std::fs::read_to_string(long(path).to_string_lossy()).unwrap_or("<missing>".into())
+}
+
+fn job(kind: Kind, paths: &[&str], folder: &str, names: &[&str]) -> Done {
+    let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
+    jobs::run(Job { kind, paths: own(paths), folder: folder.into(), names: own(names), quiet: true, ..Default::default() })
+}
+fn back(d: &Done) -> Done {
+    jobs::run(Job { kind: Kind::Undo, undo: d.undo.clone(), quiet: true, ..Default::default() })
+}
+
+fn names() {
+    check!(join("C:\\", "a") == "C:\\a" && join("C:\\a", "b") == "C:\\a\\b");
+    check!(parent("C:\\a\\b") == "C:\\a" && parent("C:\\a") == "C:\\" && parent("C:\\").is_empty());
+    check!(parent("\\\\server\\share\\a") == "\\\\server\\share" && parent("\\\\server\\share").is_empty());
+    check!(leaf("C:\\a\\b.txt") == "b.txt" && leaf("C:\\") == "C:\\");
+    check!(extension("Poster.PNG") == ".png" && extension(".gitignore").is_empty() && extension("v1. final").is_empty());
+    check!(stem("a.b.psd") == "a.b");
+    check!(inside("C:\\Work\\a", "c:\\work") && inside("C:\\Work", "C:\\Work\\") && inside("C:\\Work", "C:\\") && !inside("C:\\Workshop", "C:\\Work"));
+    check!(!good_name("a/b") && !good_name("a.") && !good_name("") && good_name("شعار.ai"));
+    let found = |name: &str, query: &str| matches(&fold(name), &words(query));
+    check!(found("Final Logo v2.ai", "LOGO final") && !found("Final Logo v2.ai", "logo v3") && found("Poster.png", "*.png"));
+    check!(found("أحمد", "احمد")); // with and without hamza
+    check!(words("   ").is_empty());
+    check!(update::newer("1.0.1", "1.0.0") && update::newer("0.10.0", "0.9.0") && !update::newer("1.0.0", "1.0.0"));
+    check!(update::newer("0.1.0-test.10", "0.1.0-test.9") && update::newer("0.1.0", "0.1.0-test.9") && !update::newer("0.1.0-test.9", "0.1.0") && !update::newer("", "0.1.0"));
+    check!(update::newer("0.2.0-test.1", "0.1.0-test.7")); // from the first version of Kept to this one
+    check!(update::sha256(b"abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+fn listing(root: &str) {
+    let f = join(root, "list");
+    make(&f);
+    make(&join(&f, "Zoo"));
+    for (name, text) in [("Invoice 10.txt", "1234567890"), ("Invoice 2.txt", "12"), ("صور.txt", "x"), ("secret.txt", "x")] {
+        write(&join(&f, name), text);
+    }
+    unsafe { _ = windows::Win32::Storage::FileSystem::SetFileAttributesW(&h(&join(&f, "secret.txt")), windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN) }
+    let list = |path: &str, hidden: bool| {
+        let mut items = Vec::new();
+        let error = read_folder(path, hidden, &mut items);
+        (error, items)
+    };
+    let order = |items: &Vec<Item>| items.iter().map(|i| i.name.clone()).collect::<Vec<_>>().join(",");
+    let (error, mut items) = list(&f, false);
+    check!(error == 0 && items.len() == 4);
+    sort_items(&mut items, Sort::Name, false);
+    check!(order(&items) == "Zoo,Invoice 2.txt,Invoice 10.txt,صور.txt");
+    sort_items(&mut items, Sort::Name, true);
+    check!(order(&items) == "Zoo,صور.txt,Invoice 10.txt,Invoice 2.txt");
+    sort_items(&mut items, Sort::Size, true);
+    check!(order(&items).starts_with("Zoo,Invoice 10.txt,Invoice 2.txt"));
+    check!(items[1].size == 10 && items[1].modified > 0 && !items[1].kind.is_empty());
+    check!(list(&f, true).1.len() == 5);
+    check!(list(&join(root, "nothing here"), false).0 == ERROR_PATH_NOT_FOUND.0);
+
+    let mut deep = f.clone();
+    for _ in 0..8 {
+        deep = join(&deep, &"d".repeat(50));
+        make(&deep);
+    }
+    write(&join(&deep, "end.txt"), "far down");
+    check!(deep.len() > 400 && list(&deep, false).1.len() == 1);
+
+    let resolve = |typed: &str, at: &str| shell::resolve(typed, at).unwrap_or_default();
+    check!(same_path(&resolve(&format!(" \"{f}\\\" "), ""), &f));
+    check!(resolve("zoo", &f) == join(&f, "Zoo") && same_path(&resolve("..", &f), root));
+    check!(resolve("no such thing", &f).is_empty() && !resolve("%WINDIR%", &f).is_empty() && resolve("c:", &f) == "C:\\");
+    check!(resolve(&format!("{f}\\zOO"), "") == join(&f, "Zoo"));
+}
+
+fn settings() {
+    let mut s = Settings::load();
+    s.tabs = vec!["C:\\Windows".into(), String::new()];
+    s.pins = vec!["C:\\Users".into()];
+    s.colors.insert(key("C:\\Work"), 0xEE8B3A);
+    s.theme.style = kept::look::Style::Mac;
+    s.theme.dark = Some(true);
+    s.theme.font = "Georgia".into();
+    s.theme.text = 1.1;
+    s.remember("C:\\Work", View { icons: 96, sort: Sort::Size, down: true });
+    s.save();
+    let t = Settings::load();
+    check!(t.tabs == s.tabs && t.pins == s.pins && t.colors == s.colors && t.theme == s.theme);
+    check!(t.view_for("c:\\work") == View { icons: 96, sort: Sort::Size, down: true } && t.view_for("C:\\Other") == View::default());
+}
+
+fn work(root: &str) {
+    let (a, b, c) = (join(root, "a"), join(root, "b"), join(root, "c"));
+    [&a, &b, &c].iter().for_each(|f| make(f));
+    let file = join(&a, "one.txt");
+    let there = join(&b, "one.txt");
+    write(&file, "one");
+
+    let d = job(Kind::Copy, &[&file], &b, &[]);
+    check!(d.result.is_ok() && read(&there) == "one" && read(&file) == "one" && d.made.len() == 1 && d.undo.len() == 1);
+    back(&d);
+    check!(!exists(&there) && read(&file) == "one");
+
+    let d = job(Kind::Copy, &[&file], &a, &[]); // next to itself
+    check!(d.made.len() == 1 && d.made[0] != file && read(&d.made[0]) == "one");
+    back(&d);
+    check!(read(&file) == "one" && !exists(&d.made[0]));
+
+    let d = job(Kind::Move, &[&file], &b, &[]);
+    check!(!exists(&file) && read(&there) == "one");
+    back(&d);
+    check!(read(&file) == "one" && !exists(&there));
+
+    let d = job(Kind::Rename, &[&file], "", &["two.txt"]);
+    check!(!exists(&file) && read(&join(&a, "two.txt")) == "one");
+    back(&d);
+    check!(read(&file) == "one" && !exists(&join(&a, "two.txt")));
+    let d = job(Kind::Rename, &[&file], "", &["ONE.txt"]); // only the capitals
+    let mut items = Vec::new();
+    read_folder(&a, false, &mut items);
+    check!(items.len() == 1 && items[0].name == "ONE.txt" && d.undo.len() == 1);
+    back(&d);
+
+    let d = job(Kind::Recycle, &[&file], "", &[]);
+    check!(!exists(&file) && d.undo.len() == 1 && matches!(d.undo[0], Step::Restore { .. }));
+    back(&d);
+    check!(read(&file) == "one");
+
+    let full = join(&a, "folder");
+    make(&full);
+    write(&join(&full, "inside.txt"), "inside");
+    let d = job(Kind::Recycle, &[&full, &file], "", &[]);
+    check!(!exists(&full) && !exists(&file) && d.undo.len() == 2);
+    back(&d);
+    check!(read(&join(&full, "inside.txt")) == "inside" && read(&file) == "one");
+
+    let d = job(Kind::NewFolder, &[], &b, &["New folder"]);
+    let e = job(Kind::NewFolder, &[], &b, &["New folder"]);
+    check!(exists(&join(&b, "New folder")) && e.made.len() == 1 && e.made[0] != join(&b, "New folder"));
+    back(&e);
+    back(&d);
+    check!(!exists(&join(&b, "New folder")) && !exists(&e.made[0]));
+
+    // Copying into a folder that is there already: undoing must not take the older files away.
+    let older = join(&b, "folder");
+    make(&older);
+    write(&join(&older, "older.txt"), "older");
+    let d = job(Kind::Copy, &[&full], &b, &[]);
+    check!(read(&join(&older, "inside.txt")) == "inside" && read(&join(&older, "older.txt")) == "older" && d.undo.is_empty());
+    let d = job(Kind::Move, &[&full], &b, &[]);
+    check!(d.undo.is_empty() && read(&join(&older, "older.txt")) == "older");
+
+    // A folder with files inside counts as one thing to undo.
+    make(&full);
+    write(&join(&full, "x.txt"), "x");
+    let d = job(Kind::Copy, &[&full], &c, &[]);
+    check!(d.undo.len() == 1);
+    back(&d);
+    check!(!exists(&join(&c, "folder")) && read(&join(&full, "x.txt")) == "x");
+
+    let d = job(Kind::Destroy, &[&file], "", &[]);
+    check!(!exists(&file) && d.undo.is_empty());
+    let d = job(Kind::Copy, &[&file], &b, &[]); // gone
+    check!(d.result.is_err() && d.stopped);
+}
+
+const LISTED: u32 = WM_APP + 1;
+const CHANGED: u32 = WM_APP + 2;
+
+extern "system" fn ear(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match message {
+        LISTED => HEARD.with_borrow_mut(|heard| heard.push(*unsafe { take::<Listing>(l) })),
+        CHANGED => CHANGES.set(CHANGES.get() + 1),
+        _ => return unsafe { DefWindowProcW(window, message, w, l) },
+    }
+    LRESULT(0)
+}
+
+fn pump(seconds: u64, until: impl Fn() -> bool) -> bool {
+    let end = ticks() + seconds * 1000;
+    while !until() && ticks() < end {
+        let mut m = MSG::default();
+        unsafe {
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&m);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    until()
+}
+
+fn listener() -> Win {
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(ear), hInstance: instance, lpszClassName: w!("KeptTestEar"), ..Default::default() });
+        Win::of(CreateWindowExW(Default::default(), w!("KeptTestEar"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(instance), None).unwrap())
+    }
+}
+
+fn search(ear: Win, serial: u32, path: &str, query: &str) -> Vec<Item> {
+    HEARD.with_borrow_mut(|h| h.clear());
+    search_in_background(ear, LISTED, 1, serial, path.into(), query.into(), false, Arc::new(AtomicBool::new(false)));
+    check(pump(20, || HEARD.with_borrow(|h| h.last().is_some_and(|l| l.done))), "the search ends", line!());
+    let mut all = Vec::new();
+    for mut l in HEARD.take() {
+        check(l.serial == serial && l.search, "the answer belongs to the question", line!());
+        if !l.more {
+            all.clear();
+        }
+        all.append(&mut l.items);
+    }
+    all
+}
+
+fn background(root: &str) {
+    let ear = listener();
+    let f = join(root, "search");
+    for below in ["", "\\Clients", "\\Clients\\Logo"] {
+        make(&format!("{f}{below}"));
+    }
+    write(&join(&f, "Clients\\Logo\\poster final.txt"), "x");
+    write(&join(&f, "poster.txt"), "x");
+    let all = search(ear, 7, &f, "poster");
+    check!(all.len() == 2 && all[0].name == "poster.txt" && all[1].place == "Clients\\Logo");
+
+    let mut watcher = Watcher::default();
+    watcher.start(ear, CHANGED, 3, &f);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    write(&join(&f, "new.txt"), "x");
+    check!(pump(5, || CHANGES.get() > 0));
+    watcher.stop();
+
+    // The list of the whole PC, and that it notices what is new and what is gone.
+    let odd = format!("quixotic {} شعار", std::process::id());
+    write(&join(&f, &format!("{odd}.txt")), "x");
+    index::switch(true);
+    let started = ticks();
+    let ready = pump(120, || index::state().1);
+    println!("{} names in {} ms", index::state().0, ticks() - started);
+    check!(ready && index::state().0 > 10000);
+    let seek = |query: &str, under: &str| index::find(&words(query), under, 100);
+    check!(seek(&odd, "") == [join(&f, &format!("{odd}.txt"))]);
+    check!(seek("poster", &f).len() == 2 && seek("poster", &join(&f, "Clients")).len() == 1);
+    let all = search(ear, 8, "", &odd);
+    check!(all.len() == 1 && join(&all[0].place, &all[0].name) == join(&f, &format!("{odd}.txt")));
+    let all = search(ear, 9, &f, "poster");
+    check!(all.len() == 2 && all.iter().any(|i| i.place == "Clients\\Logo") && all.iter().any(|i| i.place.is_empty()));
+    write(&join(&f, "zebrafish 77.txt"), "x");
+    check!(pump(15, || !seek("zebrafish 77", "").is_empty()));
+    _ = std::fs::rename(join(&f, "Clients"), join(&f, "Customers"));
+    check!(pump(15, || seek("poster final", "") == [join(&f, "Customers\\Logo\\poster final.txt")]));
+    _ = std::fs::remove_file(join(&f, "zebrafish 77.txt"));
+    check!(pump(15, || seek("zebrafish 77", "").is_empty()));
+    index::finish();
+    check!(exists(&join(&kept::settings::folder(), "names.bin")));
+    index::switch(false);
+
+    check!(std::fs::remove_dir(join(&f, "Customers\\Logo")).is_err()); // not empty
+    check!(job(Kind::Destroy, &[&f], "", &[]).result.is_ok() && !exists(&f)); // nothing holds on to it
+
+    let g = join(root, "clip");
+    make(&g);
+    let file = join(&g, "ا.txt");
+    write(&file, "x");
+    check!(shell::put_files(std::slice::from_ref(&file), true));
+    let held = shell::clipboard_files();
+    check!(held.is_some_and(|(_, paths, cut)| paths == [file] && cut));
+    check!(shell::clipboard_is_ours() && shell::clipboard_has_files());
+    check!(shell::put_text("text") && shell::clipboard_text() == "text" && !shell::clipboard_is_ours());
+}
+
+/// Prints times in milliseconds. The best of a few, as other programs run too.
+fn speed(folder: &str) {
+    let best = |n: usize, work: &mut dyn FnMut()| {
+        (0..n)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                work();
+                t.elapsed().as_secs_f64() * 1000.
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let mut count = 0;
+    let time = best(5, &mut || {
+        let mut items = Vec::new();
+        read_folder(folder, false, &mut items);
+        sort_items(&mut items, Sort::Name, false);
+        count = items.len();
+    });
+    println!("read and sort {count} files: {time:.0} ms");
+    let started = std::time::Instant::now();
+    index::switch(true);
+    while !index::state().1 && started.elapsed().as_secs() < 300 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    println!("list the whole PC: {} names in {:.1} s", index::state().0, started.elapsed().as_secs_f64());
+    for query in ["notepad", "file 9999", "*.dll", "a"] {
+        let mut found = 0;
+        let time = best(5, &mut || found = index::find(&words(query), "", 3000).len());
+        println!("search the whole PC for \"{query}\": {time:.1} ms, {found} shown");
+    }
+    index::switch(false);
+}
+
+fn main() {
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    if given.first().is_some_and(|w| w == "update") {
+        let (what, version) = update::update_from(&given[1..2], &given[2], &given[3]);
+        println!("{} {version}", what as i32);
+        return;
+    }
+    let root = join(&std::fs::canonicalize(std::env::temp_dir()).unwrap().to_string_lossy().replace("\\\\?\\", ""), &format!("kept-tests-{}", std::process::id()));
+    make(&root);
+    // Never the settings of the person who runs this.
+    unsafe { std::env::set_var("KEPT_FOLDER", join(&root, "own")) }
+    unsafe { _ = windows::Win32::System::Ole::OleInitialize(None) }
+    if given.first().is_some_and(|w| w == "speed") {
+        speed(&given[1]);
+        _ = std::fs::remove_dir_all(&root);
+        return;
+    }
+    println!("names");
+    names();
+    println!("listing");
+    listing(&root);
+    println!("settings");
+    settings();
+    println!("jobs");
+    work(&root);
+    println!("background");
+    background(&root);
+    job(Kind::Destroy, &[&root], "", &[]);
+    println!("{} passed, {} failed", PASSED.get(), FAILED.get());
+    std::process::exit(if FAILED.get() > 0 { 1 } else { 0 });
+}

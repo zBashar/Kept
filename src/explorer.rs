@@ -1,0 +1,227 @@
+//! Kept in place of File Explorer. The switch itself is in switch.rs. This also looks after what does not go through it:
+//! programs that say "show in folder" open a window of File Explorer directly, so its folder is taken over and it is closed.
+use crate::app::{Request, WM_OPEN, app};
+use crate::base::*;
+use crate::settings::folder;
+pub use crate::switch;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+/// The small program that Windows starts for a folder. It passes the folder on, or opens File Explorer when Kept can't.
+static OPENER: &[u8] = include_bytes!(env!("KEPT_OPENER"));
+
+pub fn is_on() -> bool {
+    switch::program().is_some()
+}
+
+pub fn turn_on() -> bool {
+    let opener = join(&folder(), "opener.exe");
+    if OPENER.is_empty() {
+        return false;
+    }
+    if std::fs::read(&opener).ok().as_deref() != Some(OPENER) && std::fs::write(&opener, OPENER).is_err() && !exists(&opener) {
+        return false;
+    }
+    if !switch::on(own_path(), &opener) {
+        return false;
+    }
+    watch();
+    true
+}
+
+pub fn turn_off() -> bool {
+    switch::off()
+}
+
+/// When the program starts. It may have been moved or updated since.
+pub fn start() {
+    if is_on() {
+        turn_on();
+    }
+}
+
+static LET_THROUGH: AtomicU64 = AtomicU64::new(0);
+
+/// Someone asked for File Explorer itself.
+pub fn let_one_through() {
+    LET_THROUGH.store(ticks() + 5000, Ordering::Relaxed);
+}
+
+struct Taken {
+    since: u64,
+    /// When its folder was passed on. After that only the selection is still awaited.
+    passed: u64,
+    places: Vec<String>,
+}
+
+thread_local! {
+    /// Windows of File Explorer that have been seen, with those being taken over.
+    static SEEN: RefCell<HashMap<isize, Option<Taken>>> = RefCell::default();
+}
+
+fn is_explorer(h: HWND) -> bool {
+    let mut name = [0u16; 32];
+    let n = unsafe { GetClassNameW(h, &mut name) } as usize;
+    String::from_utf16_lossy(&name[..n]) == "CabinetWClass"
+}
+
+extern "system" fn shown(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
+    if object != OBJID_WINDOW.0 || h.is_invalid() {
+        return;
+    }
+    let id = h.0 as isize;
+    if event == EVENT_OBJECT_DESTROY {
+        SEEN.with_borrow_mut(|s| s.remove(&id));
+        return;
+    }
+    if event != EVENT_OBJECT_SHOW || SEEN.with_borrow(|s| s.contains_key(&id)) || !is_explorer(h) {
+        return;
+    }
+    if !is_on() || LET_THROUGH.swap(0, Ordering::Relaxed) > ticks() {
+        SEEN.with_borrow_mut(|s| s.insert(id, None));
+        return;
+    }
+    unsafe { _ = ShowWindowAsync(h, SW_HIDE) }
+    SEEN.with_borrow_mut(|s| s.insert(id, Some(Taken { since: ticks(), passed: 0, places: Vec::new() })));
+}
+
+/// The folder a tab of File Explorer shows, and what is selected there.
+fn look_into(browser: &IDispatch) -> Result<(String, Vec<String>)> {
+    unsafe {
+        let shell: IShellBrowser = browser.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+        let view: IFolderView = shell.QueryActiveShellView()?.cast()?;
+        let id = view.GetFolder::<IPersistFolder2>()?.GetCurFolder()?;
+        let name = SHGetNameFromIDList(id, SIGDN_FILESYSPATH).or_else(|_| SHGetNameFromIDList(id, SIGDN_DESKTOPABSOLUTEPARSING));
+        CoTaskMemFree(Some(id as *const _));
+        let mut selected = Vec::new();
+        if let Ok(items) = view.Items::<IShellItemArray>(SVGIO_SELECTION) {
+            for i in 0..items.GetCount().unwrap_or(0).min(500) {
+                selected.extend(items.GetItemAt(i).and_then(|i| i.GetDisplayName(SIGDN_FILESYSPATH)).map(owned));
+            }
+        }
+        Ok((owned(name?), selected))
+    }
+}
+
+/// Home, This PC and Quick access become This PC. Anything else that is not a real folder stays with File Explorer.
+fn ours(place: &str) -> Option<String> {
+    let home = ["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}", "::{679F85CB-0220-4080-B29B-5540CC05AAB6}"];
+    if home.iter().any(|h| place.eq_ignore_ascii_case(h)) {
+        return Some(String::new());
+    }
+    (!place.starts_with("::") && is_folder(place)).then(|| place.to_string())
+}
+
+fn step(all: &IShellWindows, home: Win) {
+    let waiting: Vec<isize> = SEEN.with_borrow(|s| s.iter().filter(|(_, t)| t.is_some()).map(|(&h, _)| h).collect());
+    for id in waiting {
+        let window = HWND(id as *mut _);
+        let mut found = Vec::new();
+        unsafe {
+            for i in 0..all.Count().unwrap_or(0) {
+                let Ok(browser) = all.Item(&VARIANT::from(i)) else { continue };
+                let same = browser.cast::<IWebBrowserApp>().and_then(|b| b.HWND()).is_ok_and(|h| h.0 as isize as i32 == id as i32);
+                if same && let Ok(view) = look_into(&browser) {
+                    found.push(view);
+                }
+            }
+        }
+        // None: not decided yet. True: Kept has it. False: it belongs to File Explorer after all.
+        let mut verdict = None;
+        SEEN.with_borrow_mut(|s| {
+            let Some(Some(t)) = s.get_mut(&id) else { return };
+            let now = ticks();
+            if !found.is_empty() && t.passed == 0 {
+                let places: Option<Vec<String>> = found.iter().map(|(p, _)| ours(p)).collect();
+                match places {
+                    Some(places) => {
+                        t.passed = now;
+                        t.places = places.clone();
+                        home.send(WM_OPEN, 0, Request { window: false, paths: places });
+                    }
+                    None => verdict = Some(false),
+                }
+            } else if t.passed == 0 && now - t.since > 4000 {
+                verdict = Some(false);
+            }
+            if t.passed != 0 {
+                let selected: Vec<String> = found.iter().flat_map(|(_, s)| s.clone()).collect();
+                if !selected.is_empty() {
+                    home.send(WM_OPEN, 0, Request { window: false, paths: selected });
+                    verdict = Some(true);
+                } else if now - t.passed > 900 {
+                    verdict = Some(true);
+                }
+            }
+            if verdict.is_some() {
+                s.insert(id, None);
+            }
+        });
+        unsafe {
+            match verdict {
+                Some(true) => _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)),
+                Some(false) => {
+                    _ = ShowWindowAsync(window, SW_SHOW);
+                    _ = SetForegroundWindow(window);
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+fn watch() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let home = app().home;
+    ONCE.call_once(|| {
+        std::thread::spawn(move || unsafe {
+            _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            // The ones that are open already stay as they are.
+            extern "system" fn note(h: HWND, _: LPARAM) -> BOOL {
+                if is_explorer(h) {
+                    SEEN.with_borrow_mut(|s| s.insert(h.0 as isize, None));
+                }
+                true.into()
+            }
+            _ = EnumWindows(Some(note), LPARAM(0));
+            SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, None, Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            let mut all: Option<IShellWindows> = None;
+            loop {
+                let busy = SEEN.with_borrow(|s| s.values().any(|t| t.is_some()));
+                // Sleeps until File Explorer shows a window. Only then it looks every few moments.
+                MsgWaitForMultipleObjectsEx(None, if busy { 25 } else { u32::MAX }, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+                if SEEN.with_borrow(|s| s.values().any(|t| t.is_some())) {
+                    if all.as_ref().is_none_or(|a| a.Count().is_err()) {
+                        all = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok(); // also after explorer.exe restarted
+                    }
+                    match &all {
+                        Some(all) => step(all, home),
+                        None => give_back(),
+                    }
+                }
+            }
+        });
+    });
+}
+
+/// Without a way to look inside, every hidden window has to come back.
+fn give_back() {
+    SEEN.with_borrow_mut(|s| {
+        for (&id, taken) in s.iter_mut().filter(|(_, t)| t.is_some()) {
+            unsafe { _ = ShowWindowAsync(HWND(id as *mut _), SW_SHOW) }
+            *taken = None;
+        }
+    });
+}

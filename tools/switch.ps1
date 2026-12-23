@@ -1,0 +1,93 @@
+# Turns on "Use Kept in place of File Explorer" as a person would, opens folders in every way Windows knows, and turns it off.
+param([string]$Exe = ".\Kept.exe")
+$ErrorActionPreference = "Continue"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class S {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr ILCreateFromPath(string p);
+  [DllImport("shell32.dll")] static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint n, IntPtr[] items, uint f);
+  [DllImport("ole32.dll")] static extern int CoInitialize(IntPtr p);
+  public static void Reveal(string p) { CoInitialize(IntPtr.Zero); SHOpenFolderAndSelectItems(ILCreateFromPath(p), 0, null, 0); }
+  public static List<KeyValuePair<IntPtr, string>> Of(string wanted) {
+    var all = new List<KeyValuePair<IntPtr, string>>();
+    EnumWindows((h, l) => { var c = new StringBuilder(64); GetClassName(h, c, 64);
+      if (IsWindowVisible(h) && c.ToString() == wanted) { var t = new StringBuilder(300); GetWindowText(h, t, 300); all.Add(new KeyValuePair<IntPtr, string>(h, t.ToString())); } return true; }, IntPtr.Zero);
+    return all;
+  }
+}
+"@
+[S]::SetProcessDPIAware() | Out-Null
+$fails = 0
+function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
+function Titles($class) { [S]::Of($class) | ForEach-Object { $_.Value } }
+function Until($seconds, $test) { $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt $seconds) { if (& $test) { return $w.ElapsedMilliseconds }; Start-Sleep -Milliseconds 20 }; return -1 }
+function Shot($name) {
+  $b = New-Object Drawing.Bitmap 1024, 768; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size)
+  $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Png); "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
+}
+function Keys($k, $wait = 400) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
+function Click($x, $y, $wait = 700) { [S]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 80; [S]::mouse_event(2,0,0,0,0); [S]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
+function In-Kept($title, $what) {
+  $t = Until 8 { (Titles "KeptWindow") -contains "$title - Kept" }
+  Start-Sleep -Milliseconds 1500
+  Check ($t -ge 0) "$what opens in Kept ($t ms; Kept: $((Titles 'KeptWindow') -join ', '))"
+  $left = @(Titles "CabinetWClass").Count
+  Check ($left -eq 0) "no window of File Explorer is left ($left)"
+}
+function Flip {
+  $w = [S]::Of("KeptWindow")[0].Key; [S]::MoveWindow($w, 10, 10, 1000, 690, $true) | Out-Null; [S]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
+  Click 100 32; Click 602 126 900; Shot "more-$args"
+  Keys "{UP 5}"; Keys "{ENTER}" 2500; Shot "switched-$args"
+}
+$work = "C:\Switch"
+New-Item -ItemType Directory -Force "$work\One", "$work\Two", "$work\Three", "$work\Four", "$work\Five", "$work\Six" | Out-Null
+Set-Content "$work\Two\find me.txt" "x"; Set-Content "$work\Two\another.txt" "x"
+$Exe = (Resolve-Path $Exe).Path
+Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
+$p = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 3
+Flip on
+$verb = { (Get-ItemProperty "HKCU:\Software\Classes\Directory\shell" -ErrorAction SilentlyContinue)."(default)" }
+Check ((& $verb) -eq "kept") "the menu turns it on"
+Start-Process "$work\One"; In-Kept "One" "a folder opened by a program"
+explorer.exe "$work\Three"; In-Kept "Three" "explorer.exe with a folder"
+[S]::Reveal("$work\Two\find me.txt"); In-Kept "Two" "show in folder"; Shot "reveal"
+explorer.exe /select,"$work\Two\another.txt"; Start-Sleep 3; Shot "select"
+$before = @(Titles "KeptWindow").Count
+[S]::keybd_event(0x5B,0,0,0); [S]::keybd_event(0x45,0,0,0); [S]::keybd_event(0x45,0,2,0); [S]::keybd_event(0x5B,0,2,0); Start-Sleep 3
+Check (@(Titles "KeptWindow").Count -eq $before + 1 -and @(Titles "CabinetWClass").Count -eq 0) "Windows + E opens another window of Kept ($((Titles 'KeptWindow') -join ', '); explorer $((Titles 'CabinetWClass') -join ', '))"
+foreach ($w in [S]::Of("KeptWindow")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 2
+Check (@(Get-Process Kept -ErrorAction SilentlyContinue).Count -eq 1) "Kept stays ready after its last window closes"
+"memory while waiting " + [int]((Get-Process Kept).WorkingSet64 / 1MB) + " MB, private " + [int]((Get-Process Kept).PrivateMemorySize64 / 1MB) + " MB"
+Start-Process "$work\Four"; In-Kept "Four" "a folder while Kept waits"
+Get-Process Kept | Stop-Process -Force; Start-Sleep 1
+Start-Process "$work\Five"; In-Kept "Five" "a folder while Kept is not running"
+Start-Process "::{645FF040-5081-101B-9F08-00AA002F954E}"; Start-Sleep 5
+Check (@(Titles "CabinetWClass").Count -eq 1) "the Recycle Bin still opens in File Explorer ($((Titles 'CabinetWClass') -join ', '))"
+foreach ($w in [S]::Of("CabinetWClass")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
+Flip off
+Check ($null -eq (& $verb)) "the menu turns it off"
+Check (-not (Test-Path "HKCU:\Software\Kept") -and -not (Test-Path "HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}") -and -not (Test-Path "HKCU:\Software\Classes\Directory\shell\kept")) "nothing is left in the registry"
+Start-Process "$work\Six"; $t = Until 8 { @(Titles "CabinetWClass").Count -eq 1 }
+Check ($t -ge 0) "folders open in File Explorer again"
+foreach ($w in [S]::Of("CabinetWClass")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
+Flip again
+Get-Process Kept | Stop-Process -Force; Start-Sleep 1; Rename-Item $Exe "gone.exe"
+Start-Process "$work\One"; $t = Until 8 { @(Titles "CabinetWClass").Count -eq 1 }
+Check ($t -ge 0) "without Kept.exe a folder opens in File Explorer ($t ms)"
+Check ($null -eq (& $verb)) "and the switch goes off by itself"
+Rename-Item (Join-Path (Split-Path $Exe) "gone.exe") (Split-Path $Exe -Leaf)
+"$fails failed"
+if ($fails) { exit 1 }

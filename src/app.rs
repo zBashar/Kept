@@ -1,0 +1,253 @@
+//! What all windows share: the settings, the drives, what can be undone, and the one hidden window that other copies of the
+//! program and other programs talk to. There is only ever one Kept running, so a second window opens at once.
+use crate::base::*;
+use crate::files::{self, Item};
+use crate::jobs::Step;
+use crate::settings::Settings;
+use crate::window::{self, Window};
+use crate::{explorer, index, update};
+use std::cell::{Cell, RefCell, RefMut};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+// Messages from the background threads. Those with something in them are sent with `Win::send`.
+pub const WM_LISTED: u32 = WM_APP + 1; // Listing
+pub const WM_CHANGED: u32 = WM_APP + 2; // which: the tab whose folder changed on disk
+pub const WM_PICTURE: u32 = WM_APP + 3; // Picture
+pub const WM_JOBDONE: u32 = WM_APP + 4; // jobs::Done
+pub const WM_PLACES: u32 = WM_APP + 5; // Vec<Item>, the drives
+pub const WM_UPDATED: u32 = WM_APP + 6; // update::Answer
+pub const WM_OPEN: u32 = WM_APP + 7; // Request
+
+/// Someone wants to see these. "" is This PC.
+#[derive(Default, Clone, Debug)]
+pub struct Request {
+    pub window: bool,
+    pub paths: Vec<String>,
+}
+
+pub struct App {
+    pub settings: Settings,
+    pub drives: Vec<Item>,
+    pub undo: Vec<Vec<Step>>,
+    /// A newer version that waits for a restart.
+    pub update: Option<String>,
+    pub home: Win,
+    /// The windows, the one used last at the end.
+    pub windows: Vec<Win>,
+}
+
+thread_local! {
+    static APP: Cell<Option<&'static RefCell<App>>> = const { Cell::new(None) };
+}
+
+/// Only on the thread of the windows. Never hold on to it while calling something that may show a window.
+pub fn app() -> RefMut<'static, App> {
+    APP.get().expect("started").borrow_mut()
+}
+
+const HOME: PCWSTR = w!("KeptHome");
+const T_UPDATE: usize = 1;
+
+extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_COPYDATA => {
+                let data = &*(l.0 as *const COPYDATASTRUCT);
+                if data.dwData != 1 || data.cbData > 1 << 20 {
+                    return LRESULT(0);
+                }
+                let text = String::from_utf16_lossy(std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2));
+                let mut lines = text.split('\n');
+                let request = Request { window: lines.next() == Some("window"), paths: lines.map(String::from).collect() };
+                Win::of(window).send(WM_OPEN, 0, request); // the one who asks does not have to wait
+                LRESULT(1)
+            }
+            WM_OPEN => {
+                open(*take::<Request>(l));
+                LRESULT(0)
+            }
+            WM_PLACES => {
+                app().drives = *take::<Vec<Item>>(l);
+                window::each(|w| w.drives_changed());
+                LRESULT(0)
+            }
+            WM_UPDATED => {
+                let answer = take::<update::Answer>(l);
+                if answer.what == update::What::Ready {
+                    app().update = Some(answer.version.clone());
+                    if app().windows.is_empty() {
+                        restart(true);
+                        return LRESULT(0);
+                    }
+                }
+                window::each(|w| w.updated(&answer));
+                LRESULT(0)
+            }
+            WM_TIMER if w.0 == T_UPDATE => {
+                SetTimer(Some(window), T_UPDATE, 60 * 60 * 1000, None);
+                update::look(Win::of(window), WM_UPDATED, app().settings.tests, false);
+                LRESULT(0)
+            }
+            WM_ENDSESSION if w.0 != 0 => {
+                window::each(|w| w.remember());
+                index::finish();
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(window, message, w, l),
+        }
+    }
+}
+
+fn split(path: &str) -> (String, Option<String>) {
+    if path.is_empty() || is_folder(path) { (path.into(), None) } else { (parent(path).into(), Some(path.into())) }
+}
+
+fn open(request: Request) {
+    let paths = if request.paths.is_empty() { vec![String::new()] } else { request.paths };
+    let last = app().windows.last().copied();
+    let mut wanted: Vec<(String, Option<String>)> = Vec::new();
+    for (folder, file) in paths.iter().map(|p| split(p)) {
+        wanted.push((folder, file));
+    }
+    match last {
+        Some(window) if !request.window => {
+            unsafe {
+                if IsIconic(window.hwnd()).as_bool() {
+                    _ = ShowWindow(window.hwnd(), SW_RESTORE);
+                }
+                _ = SetForegroundWindow(window.hwnd());
+            }
+            window::with(window.hwnd(), |w| w.open_tabs(wanted));
+        }
+        _ => _ = Window::create(wanted),
+    }
+}
+
+/// The last window is gone.
+pub fn nobody_left() {
+    if explorer::is_on() {
+        // Folders open in Kept, so it stays and the next one is there at once. It gives back the memory it does not need.
+        unsafe { _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) }
+        if app().update.is_some() {
+            restart(true);
+        }
+        return;
+    }
+    unsafe { PostQuitMessage(0) }
+}
+
+/// Starts the program again, which is how an update comes into use.
+pub fn restart(hidden: bool) {
+    let arguments = format!("--after {}{}", std::process::id(), if hidden { " --wait" } else { "" });
+    if crate::shell::open_with(None, None, own_path(), &arguments, "") {
+        window::each(|w| w.remember());
+        unsafe { PostQuitMessage(0) }
+    }
+}
+
+/// Hands the request to the copy that is running.
+fn hand_over(request: &Request) -> bool {
+    unsafe {
+        for _ in 0..40 {
+            if let Ok(home) = FindWindowW(HOME, None) {
+                let mut process = 0;
+                GetWindowThreadProcessId(home, Some(&mut process));
+                _ = AllowSetForegroundWindow(process);
+                let text: Vec<u16> = [if request.window { "window" } else { "tab" }].into_iter().chain(request.paths.iter().map(|p| p.as_str())).collect::<Vec<_>>().join("\n").encode_utf16().collect();
+                let data = COPYDATASTRUCT { dwData: 1, cbData: text.len() as u32 * 2, lpData: text.as_ptr() as *mut _ };
+                let mut answer = 0;
+                SendMessageTimeoutW(home, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, 3000, Some(&mut answer));
+                return answer == 1;
+            }
+            Sleep(50);
+        }
+    }
+    false
+}
+
+/// Kept.exe                     the tabs from last time, or another window
+/// Kept.exe "C:\folder" ...     these folders. A file opens its folder and is selected there
+/// Kept.exe --window [folder]   in a window of its own
+/// Kept.exe --wait              only gets ready, for folders that will be opened later
+pub fn run() {
+    let mut request = Request::default();
+    let (mut wait, mut after) = (false, None);
+    let mut words = std::env::args().skip(1);
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--wait" => wait = true,
+            "--window" => request.window = true,
+            "--after" => after = words.next().and_then(|p| p.parse::<u32>().ok()),
+            "::pc" => request.paths.push(String::new()),
+            _ => request.paths.extend(crate::shell::resolve(&word, "")),
+        }
+    }
+    unsafe {
+        if let Some(old) = after
+            && let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, old)
+        {
+            WaitForSingleObject(process, 10000);
+            _ = CloseHandle(process);
+        }
+        let _one = CreateMutexW(None, true, w!("Kept.One"));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            if wait {
+                return;
+            }
+            if request.paths.is_empty() {
+                request.window = true;
+            }
+            if hand_over(&request) {
+                return;
+            }
+        }
+        if windows::Win32::System::Ole::OleInitialize(None).is_err() {
+            return;
+        }
+        _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(w!("zBashar.Kept"));
+
+        let instance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(home), hInstance: instance, lpszClassName: HOME, ..Default::default() });
+        let Ok(hidden) = CreateWindowExW(WS_EX_TOOLWINDOW, HOME, w!("Kept"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None) else { return };
+        let settings = Settings::load();
+        let find = settings.find;
+        let state = App { settings, drives: Vec::new(), undo: Vec::new(), update: None, home: Win::of(hidden), windows: Vec::new() };
+        APP.set(Some(Box::leak(Box::new(RefCell::new(state)))));
+        files::drives_in_background(Win::of(hidden), WM_PLACES);
+
+        if !wait {
+            let (tabs, current) = if request.paths.is_empty() {
+                let a = app();
+                (a.settings.tabs.iter().filter(|p| p.is_empty() || is_folder(p)).cloned().collect::<Vec<_>>(), a.settings.tab)
+            } else {
+                (Vec::new(), 0)
+            };
+            let mut wanted: Vec<_> = if request.paths.is_empty() { tabs.into_iter().map(|p| (p, None)).collect() } else { request.paths.iter().map(|p| split(p)).collect() };
+            if wanted.is_empty() {
+                wanted.push((String::new(), None));
+            }
+            let shown = Window::create(wanted);
+            let Some(window) = shown else { std::process::exit(1) };
+            if request.paths.is_empty() {
+                window::with(window.hwnd(), |w| w.show(current));
+            }
+        }
+        index::switch(find);
+        explorer::start();
+        update::sweep_old_versions();
+        SetTimer(Some(hidden), T_UPDATE, 5000, None);
+
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+            _ = TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        index::finish();
+        _ = TerminateProcess(GetCurrentProcess(), 0); // a thumbnail or a sleeping network drive must not keep it alive
+    }
+}

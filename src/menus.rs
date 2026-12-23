@@ -1,0 +1,436 @@
+//! What the menus say and what their lines do.
+use crate::app::*;
+use crate::base::*;
+use crate::files::Sort;
+use crate::field::down;
+use crate::look::*;
+use crate::paint::FOLDER_COLORS;
+use crate::shell::{self, Choice, Line, check, gap, line};
+use crate::window::*;
+use crate::{explorer, index, update};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::Controls::Dialogs::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+const SORT: u32 = 1;
+const UP: u32 = 10;
+const DOWN: u32 = 11;
+const DETAILS: u32 = 12;
+const MEDIUM: u32 = 13;
+const LARGE: u32 = 14;
+const HUGE: u32 = 15;
+const PREVIEW: u32 = 16;
+const HIDDEN: u32 = 17;
+const EXTENSIONS: u32 = 18;
+const UNDO: u32 = 20;
+const SELECT_ALL: u32 = 21;
+const COPY_PATH: u32 = 22;
+const TERMINAL: u32 = 23;
+const UPDATE: u32 = 24;
+const TESTS: u32 = 25;
+const REPLACE: u32 = 26;
+const WINDOWS_OWN: u32 = 27;
+const FIND: u32 = 28;
+const OPEN_TAB: u32 = 30;
+const PIN: u32 = 31;
+const UNPIN: u32 = 32;
+const NEW_FOLDER: u32 = 33;
+const PASTE: u32 = 34;
+const SHOW_IN_FOLDER: u32 = 35;
+const OPEN_WINDOW: u32 = 36;
+const STYLE: u32 = 40; // two
+const LIGHT: u32 = 45; // three
+const PALETTE: u32 = 50; // as many as there are
+const ACCENT: u32 = 70; // as Windows, the nine, another one
+const FONT: u32 = 90;
+const OTHER_FONT: u32 = 91;
+const SIZE: u32 = 95; // five
+const ROOM: u32 = 105; // three
+const COLOR: u32 = 110; // none, the nine, another one
+
+const SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.2, "Larger"), (1.35, "Largest")];
+
+/// The lines are made while the window is ours, the menu shows when it is not, and then the chosen line is carried out.
+fn choose(h: HWND, lines: Vec<Line>, at: POINT) {
+    let id = shell::popup(h, &lines, at);
+    if id != 0 {
+        with(h, |w| w.command(id));
+    }
+}
+
+fn colors(first: u32, none: &str, now: Option<u32>) -> Vec<Line> {
+    let mut lines = vec![check(first, none, now.is_none()), gap()];
+    let known = FOLDER_COLORS.iter().any(|c| Some(c.1) == now);
+    lines.extend(FOLDER_COLORS.iter().enumerate().map(|(i, c)| check(first + 1 + i as u32, c.0, Some(c.1) == now)));
+    lines.extend([gap(), check(first + 10, "Another colour\u{2026}", now.is_some() && !known)]);
+    lines
+}
+
+/// Asks Windows for any colour. None: cancelled.
+fn ask_color(window: HWND, now: u32) -> Option<u32> {
+    let swap = |c: u32| (c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255);
+    let mut own = [COLORREF(0xFFFFFF); 16];
+    let mut ask = CHOOSECOLORW { lStructSize: size_of::<CHOOSECOLORW>() as u32, hwndOwner: window, rgbResult: COLORREF(swap(now)), lpCustColors: own.as_mut_ptr(), Flags: CC_FULLOPEN | CC_RGBINIT, ..Default::default() };
+    unsafe { ChooseColorW(&mut ask) }.as_bool().then(|| swap(ask.rgbResult.0))
+}
+
+fn ask_font(window: HWND, now: &str) -> Option<String> {
+    let mut font = LOGFONTW { lfHeight: -18, lfCharSet: DEFAULT_CHARSET, ..Default::default() };
+    for (to, from) in font.lfFaceName.iter_mut().zip(now.encode_utf16().take(31)) {
+        *to = from;
+    }
+    let mut ask = CHOOSEFONTW { lStructSize: size_of::<CHOOSEFONTW>() as u32, hwndOwner: window, lpLogFont: &mut font, Flags: CF_INITTOLOGFONTSTRUCT | CF_NOVERTFONTS | CF_NOSCRIPTSEL | CF_NOSIZESEL | CF_FORCEFONTEXIST, ..Default::default() };
+    unsafe { ChooseFontW(&mut ask) }.as_bool().then(|| text(&font.lfFaceName))
+}
+
+/// Changes the look of every window.
+fn restyle(change: impl FnOnce(&mut Theme)) {
+    let theme = {
+        let mut a = app();
+        change(&mut a.settings.theme);
+        a.settings.save();
+        a.settings.theme.clone()
+    };
+    each(|w| {
+        _ = w.canvas.set_fonts(&theme);
+        w.dress();
+    });
+}
+
+fn paint_folder(paths: &[String], color: Option<u32>) {
+    {
+        let mut a = app();
+        for p in paths {
+            match color {
+                Some(c) => _ = a.settings.colors.insert(key(p), c),
+                None => _ = a.settings.colors.remove(&key(p)),
+            }
+        }
+        a.settings.save();
+    }
+    each(|w| w.redraw());
+}
+
+impl Window {
+    fn below(&self, what: Hot) -> POINT {
+        let at = self.zones.borrow().iter().find(|z| z.hot == what).map_or(self.mouse, |z| dot(z.area.l, z.area.b + 2.));
+        self.to_screen(at)
+    }
+
+    pub fn sort_menu(&mut self) {
+        let v = self.tab().view;
+        let mut lines: Vec<Line> = ["Name", "Date modified", "Type", "Size"].iter().enumerate().map(|(i, n)| check(SORT + i as u32, n, v.sort as usize == i)).collect();
+        lines.extend([gap(), check(UP, "Ascending", !v.down), check(DOWN, "Descending", v.down)]);
+        let at = self.below(Hot::Sort);
+        self.later(move |h| choose(h, lines, at));
+    }
+
+    pub fn view_menu(&mut self) {
+        let now = self.tab().view.icons;
+        let a = app();
+        let lines = vec![
+            check(HUGE, "Extra large icons\tCtrl+Shift+1", now >= 256),
+            check(LARGE, "Large icons\tCtrl+Shift+2", (128..256).contains(&now)),
+            check(MEDIUM, "Medium icons\tCtrl+Shift+3", (1..128).contains(&now)),
+            check(DETAILS, "Details\tCtrl+Shift+6", now == 0),
+            gap(),
+            check(PREVIEW, "Preview\tAlt+P", self.preview),
+            check(HIDDEN, "Hidden files", a.settings.hidden),
+            check(EXTENSIONS, "File name extensions", a.settings.extensions),
+        ];
+        drop(a);
+        let at = self.below(Hot::View);
+        self.later(move |h| choose(h, lines, at));
+    }
+
+    fn look_lines(&self) -> Vec<Line> {
+        let t = app().settings.theme.clone();
+        let group = |text: &str, below: Vec<Line>| Line { text: text.into(), below, ..Default::default() };
+        let palettes = PALETTES.iter().enumerate().map(|(i, p)| check(PALETTE + i as u32, if i == 0 { "As Windows" } else { p.0 }, t.palette == i)).collect();
+        let sizes = SIZES.iter().enumerate().map(|(i, s)| check(SIZE + i as u32, s.1, (t.text - s.0).abs() < 0.02)).collect();
+        let mut fonts = vec![check(FONT, "As Windows", t.font.is_empty())];
+        if !t.font.is_empty() {
+            fonts.push(check(0, &t.font, true));
+        }
+        fonts.push(line(OTHER_FONT, "Another font\u{2026}"));
+        vec![
+            check(STYLE, "Windows style", t.style == Style::Windows),
+            check(STYLE + 1, "Mac style", t.style == Style::Mac),
+            gap(),
+            check(LIGHT, "Light or dark as Windows", t.dark.is_none()),
+            check(LIGHT + 1, "Always light", t.dark == Some(false)),
+            check(LIGHT + 2, "Always dark", t.dark == Some(true)),
+            gap(),
+            group("Colours", palettes),
+            group("Accent colour", colors(ACCENT, "As the colours say", t.accent)),
+            group("Font", fonts),
+            group("Text size", sizes),
+            group("Spacing", ["Tight", "Normal", "Roomy"].iter().enumerate().map(|(i, n)| check(ROOM + i as u32, n, t.room == i)).collect()),
+        ]
+    }
+
+    pub fn more_menu(&mut self) {
+        let t = self.tab();
+        let (here, folder) = (!t.items.is_empty() || !t.path.is_empty(), !t.path.is_empty());
+        let some = t.chosen() > 0 && !t.drives();
+        let look = self.look_lines();
+        let a = app();
+        let lines = vec![
+            line(UNDO, "Undo\tCtrl+Z").when(!a.undo.is_empty()),
+            line(SELECT_ALL, "Select all\tCtrl+A").when(here),
+            gap(),
+            line(COPY_PATH, if some { "Copy as path\tCtrl+Shift+C" } else { "Copy this folder's path\tCtrl+Shift+C" }).when(folder || some),
+            line(TERMINAL, "Open in Terminal").when(folder),
+            line(WINDOWS_OWN, "Open in File Explorer"),
+            gap(),
+            Line { text: "Look".into(), below: look, ..Default::default() },
+            check(REPLACE, "Use Kept in place of File Explorer", explorer::is_on()),
+            check(FIND, "Keep a list of this PC for instant search", a.settings.find),
+            gap(),
+            line(UPDATE, "Look for updates"),
+            check(TESTS, "Test versions", a.settings.tests),
+            line(0, &format!("{} {}", crate::NAME, crate::VERSION)).when(false),
+        ];
+        drop(a);
+        let at = self.below(Hot::More);
+        self.later(move |h| choose(h, lines, at));
+    }
+
+    /// A line of one of the menus above.
+    fn command(&mut self, id: u32) {
+        let v = self.tab().view;
+        match id {
+            SORT..UP => self.set_sort(Sort::from((id - SORT) as i32), v.down),
+            UP | DOWN => self.set_sort(v.sort, id == DOWN),
+            DETAILS => self.set_view(0),
+            MEDIUM => self.set_view(96),
+            LARGE => self.set_view(176),
+            HUGE => self.set_view(256),
+            PREVIEW => self.toggle_preview(),
+            HIDDEN | EXTENSIONS => {
+                {
+                    let mut a = app();
+                    let s = &mut a.settings;
+                    let which = if id == HIDDEN { &mut s.hidden } else { &mut s.extensions };
+                    *which = !*which;
+                    s.save();
+                }
+                self.later(move |_| {
+                    each(|w| {
+                        if id == HIDDEN {
+                            (0..w.tabs.len()).for_each(|i| w.load(i, true));
+                        }
+                        w.redraw();
+                    })
+                });
+            }
+            UNDO => self.undo(),
+            SELECT_ALL => self.select_all(),
+            COPY_PATH => self.copy_path(),
+            TERMINAL => {
+                let path = self.tab().path.clone();
+                self.later(move |h| {
+                    let place = format!("-d \"{}\"", if path.ends_with('\\') { format!("{path}.") } else { path.clone() });
+                    if !shell::open_with(None, None, "wt.exe", &place, &path) {
+                        shell::open_with(Some(h), None, "powershell.exe", "", &path);
+                    }
+                });
+            }
+            WINDOWS_OWN => {
+                let path = self.tab().path.clone();
+                explorer::let_one_through();
+                self.later(move |h| _ = shell::open_with(Some(h), None, "explorer.exe", &if path.is_empty() { "shell:MyComputerFolder".into() } else { format!("\"{path}\"") }, ""));
+            }
+            REPLACE => {
+                let on = !explorer::is_on();
+                let done = if on { explorer::turn_on() } else { explorer::turn_off() };
+                self.say(
+                    match (done, on) {
+                        (true, true) => "Folders now open in Kept. The same line in this menu turns it off again.",
+                        (true, false) => "Folders open in File Explorer again.",
+                        _ => "Windows did not allow that change, so nothing is different.",
+                    },
+                    done,
+                );
+            }
+            FIND => {
+                let on = {
+                    let mut a = app();
+                    a.settings.find = !a.settings.find;
+                    a.settings.save();
+                    a.settings.find
+                };
+                index::switch(on);
+                self.say(if on { "Reading the names of all files. They stay on this PC." } else { "The list is gone. Searching the whole PC now takes longer." }, true);
+            }
+            UPDATE => {
+                let a = app();
+                update::look(a.home, WM_UPDATED, a.settings.tests, true);
+            }
+            TESTS => {
+                let mut a = app();
+                a.settings.tests = !a.settings.tests;
+                a.settings.save();
+            }
+            OTHER_FONT => self.later(|h| {
+                let now = app().settings.theme.font.clone();
+                if let Some(font) = ask_font(h, if now.is_empty() { "Segoe UI" } else { &now }) {
+                    restyle(|t| t.font = font);
+                }
+            }),
+            _ if id == ACCENT + 10 => self.later(|h| {
+                let now = app().settings.theme.accent.unwrap_or(0x4C8DF0);
+                if let Some(c) = ask_color(h, now) {
+                    restyle(|t| t.accent = Some(c));
+                }
+            }),
+            _ => self.later(move |_| {
+                restyle(|t| match id {
+                    STYLE..LIGHT => t.style = if id == STYLE { Style::Windows } else { Style::Mac },
+                    LIGHT..PALETTE => t.dark = [None, Some(false), Some(true)][(id - LIGHT) as usize],
+                    PALETTE..ACCENT => t.palette = (id - PALETTE) as usize,
+                    ACCENT => t.accent = None,
+                    ACCENT..FONT => t.accent = Some(FOLDER_COLORS[(id - ACCENT - 1) as usize].1),
+                    FONT => t.font.clear(),
+                    SIZE..ROOM => t.text = SIZES[(id - SIZE) as usize].0,
+                    ROOM..COLOR => t.room = (id - ROOM) as usize,
+                    _ => {}
+                })
+            }),
+        }
+    }
+
+    // ------------------------------------------------------------ the right-click menus
+
+    pub fn files_menu(&mut self, at: POINT, on_items: bool) {
+        let t = self.tab();
+        let paths = if on_items { t.selected() } else { Vec::new() };
+        if paths.is_empty() && (t.path.is_empty() || !t.query.is_empty()) {
+            return;
+        }
+        let mut extras = Vec::new();
+        {
+            let a = app();
+            let folders = !t.drives() && !paths.is_empty() && t.items.iter().filter(|i| i.selected).all(|i| i.folder());
+            if let ([one], true) = (&paths[..], folders || t.drives()) {
+                let pinned = a.settings.pins.iter().any(|p| same_path(p, one));
+                extras.extend([line(OPEN_TAB, "Open in new tab"), line(OPEN_WINDOW, "Open in new window")]);
+                extras.push(if pinned { line(UNPIN, "Unpin from sidebar") } else { line(PIN, "Pin to sidebar") });
+            }
+            if folders {
+                let now = a.settings.colors.get(&key(&paths[0])).copied();
+                extras.push(Line { text: "Folder colour".into(), below: colors(COLOR, "As Windows", now), ..Default::default() });
+            }
+            if !paths.is_empty() && !t.query.is_empty() {
+                extras.push(line(SHOW_IN_FOLDER, "Show in its folder"));
+            }
+            if paths.is_empty() {
+                extras.push(line(NEW_FOLDER, "New folder"));
+                if shell::clipboard_has_files() {
+                    extras.push(line(PASTE, "Paste"));
+                }
+                if !a.undo.is_empty() {
+                    extras.push(line(UNDO, "Undo"));
+                }
+            }
+        }
+        let folder = t.path.clone();
+        self.later(move |h| {
+            let choice = shell::context_menu(h, at, &folder, &paths, &extras);
+            match choice {
+                Choice::Nothing => {}
+                Choice::Ours(id) if id >= COLOR => color_folders(h, &paths, id - COLOR),
+                Choice::Ours(id) => _ = with(h, |w| w.files_command(id, &paths)),
+                Choice::Verb(verb) => _ = with(h, |w| w.verb(&verb, paths)),
+            }
+        });
+    }
+
+    fn files_command(&mut self, id: u32, paths: &[String]) {
+        match id {
+            OPEN_TAB => self.add_tab(&paths[0], false),
+            OPEN_WINDOW => {
+                let path = paths[0].clone();
+                self.later(move |_| _ = Window::create(vec![(path, None)]));
+            }
+            PIN | UNPIN => self.pin(&paths[0], id == PIN),
+            SHOW_IN_FOLDER => {
+                self.go(parent(&paths[0]));
+                self.tab_mut().pick = paths.to_vec();
+            }
+            NEW_FOLDER => self.new_folder(),
+            PASTE => self.paste_files(),
+            UNDO => self.undo(),
+            _ => {}
+        }
+    }
+
+    /// Things in the menu of Windows that Kept does itself, so that they can be undone here.
+    fn verb(&mut self, verb: &str, mut paths: Vec<String>) {
+        match verb {
+            "open" => self.open_selected(),
+            "rename" => self.rename_selected(),
+            "delete" => self.delete_files(down(VK_SHIFT)),
+            "cut" | "copy" => self.copy_files(verb == "cut"),
+            "paste" => {
+                if let [one] = &paths[..]
+                    && is_folder(one)
+                {
+                    self.go(&one.clone());
+                }
+                self.paste_files();
+            }
+            "undo" => self.undo(),
+            "properties" => {
+                if paths.is_empty() {
+                    paths.push(self.tab().path.clone());
+                }
+                self.later(move |h| shell::properties(h, &paths));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn place_menu(&mut self, index: usize, at: POINT) {
+        let place = self.places[index].clone();
+        if place.path.is_empty() {
+            return;
+        }
+        let bin = place.path.starts_with(':');
+        let mut extras = Vec::new();
+        if !bin {
+            extras.extend([line(OPEN_TAB, "Open in new tab"), line(OPEN_WINDOW, "Open in new window")]);
+        }
+        if place.pinned {
+            extras.push(line(UNPIN, "Unpin from sidebar"));
+        }
+        self.later(move |h| {
+            let paths = [place.path.clone()];
+            match shell::context_menu(h, at, "", &paths, &extras) {
+                Choice::Ours(id) => _ = with(h, |w| w.files_command(id, &paths)),
+                Choice::Verb(verb) => match verb.as_str() {
+                    "open" if bin => shell::open_file(h, &place.path),
+                    "open" => _ = with(h, |w| w.go(&place.path)),
+                    "properties" => shell::properties(h, &paths),
+                    "copy" => _ = shell::put_files(&paths, false),
+                    _ => {}
+                },
+                Choice::Nothing => {}
+            }
+        });
+    }
+}
+
+fn color_folders(h: HWND, paths: &[String], which: u32) {
+    match which {
+        0 => paint_folder(paths, None),
+        1..=9 => paint_folder(paths, Some(FOLDER_COLORS[which as usize - 1].1)),
+        _ => {
+            let now = app().settings.colors.get(&key(&paths[0])).copied().unwrap_or(0x4C8DF0);
+            if let Some(c) = ask_color(h, now) {
+                paint_folder(paths, Some(c));
+            }
+        }
+    }
+}

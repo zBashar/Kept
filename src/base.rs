@@ -1,0 +1,347 @@
+//! Small things everything else uses: paths, names, and talking to Windows in its own kind of text.
+//!
+//! Names are ordinary Rust text. The very rare name with broken characters in it can be seen but not opened.
+use std::sync::OnceLock;
+use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Time::*;
+use windows::Win32::UI::Shell::StrFormatByteSizeW;
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::core::{HSTRING, PWSTR};
+
+/// A window that another thread may send messages to.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Win(pub isize);
+
+impl Win {
+    pub fn of(h: HWND) -> Win {
+        Win(h.0 as isize)
+    }
+    pub fn hwnd(self) -> HWND {
+        HWND(self.0 as *mut _)
+    }
+    /// Hands `data` to the window. It belongs to whoever handles the message, see `take`.
+    pub fn send<T>(self, message: u32, which: usize, data: T) {
+        let raw = Box::into_raw(Box::new(data));
+        unsafe {
+            if PostMessageW(Some(self.hwnd()), message, WPARAM(which), LPARAM(raw as isize)).is_err() {
+                drop(Box::from_raw(raw));
+            }
+        }
+    }
+    pub fn tell(self, message: u32, which: usize) {
+        unsafe { _ = PostMessageW(Some(self.hwnd()), message, WPARAM(which), LPARAM(0)) }
+    }
+}
+
+/// # Safety
+/// Only for a message that was sent with `Win::send` and the same type.
+pub unsafe fn take<T>(l: LPARAM) -> Box<T> {
+    unsafe { Box::from_raw(l.0 as *mut T) }
+}
+
+pub fn h(text: &str) -> HSTRING {
+    HSTRING::from(text)
+}
+
+pub fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// Text up to the first zero.
+pub fn text(units: &[u16]) -> String {
+    let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..end])
+}
+
+/// Text that Windows allocated for us.
+pub fn owned(p: PWSTR) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    unsafe {
+        let s = String::from_utf16_lossy(p.as_wide());
+        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+        s
+    }
+}
+
+pub fn ticks() -> u64 {
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
+}
+
+// ---------------------------------------------------------------- paths
+
+pub fn join(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        return name.into();
+    }
+    if name.is_empty() {
+        return folder.into();
+    }
+    let mut out = String::with_capacity(folder.len() + name.len() + 1);
+    out.push_str(folder);
+    if !folder.ends_with('\\') {
+        out.push('\\');
+    }
+    out.push_str(name);
+    out
+}
+
+fn trimmed(path: &str) -> &str {
+    let mut p = path;
+    while p.len() > 3 && p.ends_with('\\') {
+        p = &p[..p.len() - 1];
+    }
+    p
+}
+
+/// The folder above, "" above a drive or a network share.
+pub fn parent(path: &str) -> &str {
+    let p = trimmed(path);
+    if p.len() <= 3 {
+        return "";
+    }
+    let Some(cut) = p.rfind('\\') else { return "" };
+    if let Some(rest) = p.strip_prefix("\\\\") {
+        // \\server\share has nothing above it that can be listed as files
+        if rest.split('\\').count() <= 2 {
+            return "";
+        }
+    }
+    if cut == 2 { &p[..3] } else { &p[..cut] }
+}
+
+/// The last part. "C:\" stays "C:\".
+pub fn leaf(path: &str) -> &str {
+    if path.len() <= 3 {
+        return path;
+    }
+    let p = trimmed(path);
+    p.rfind('\\').map_or(p, |cut| &p[cut + 1..])
+}
+
+/// With the dot and in the case it is written in, "" for none.
+pub fn extension_of(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && name.len() - dot >= 2 && !name[dot..].contains(' ') => &name[dot..],
+        _ => "",
+    }
+}
+
+/// Lower case with the dot, "" for none.
+pub fn extension(name: &str) -> String {
+    extension_of(name).to_lowercase()
+}
+
+pub fn stem(name: &str) -> &str {
+    &name[..name.len() - extension_of(name).len()]
+}
+
+/// The form that has no length limit.
+pub fn long(path: &str) -> HSTRING {
+    if path.len() < 240 || path.starts_with("\\\\?\\") {
+        return h(path);
+    }
+    match path.strip_prefix("\\\\") {
+        Some(rest) => h(&format!("\\\\?\\UNC\\{rest}")),
+        None => h(&format!("\\\\?\\{path}")),
+    }
+}
+
+/// Two texts that Windows would call the same name.
+pub fn alike(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
+    let (x, y): (Vec<u16>, Vec<u16>) = (a.encode_utf16().collect(), b.encode_utf16().collect());
+    x.len() == y.len() && unsafe { CompareStringOrdinal(&x, &y, true) == CSTR_EQUAL }
+}
+
+pub fn same_path(a: &str, b: &str) -> bool {
+    alike(trimmed(a), trimmed(b))
+}
+
+/// The same, or somewhere below.
+pub fn inside(path: &str, folder: &str) -> bool {
+    if same_path(path, folder) {
+        return true;
+    }
+    let f = trimmed(folder);
+    if f.is_empty() {
+        return false;
+    }
+    let bare = f.strip_suffix('\\').unwrap_or(f);
+    path.len() > bare.len() + 1 && path.is_char_boundary(bare.len()) && path.as_bytes()[bare.len()] == b'\\' && alike(&path[..bare.len()], bare)
+}
+
+/// One spelling for each path, to look it up.
+pub fn key(path: &str) -> String {
+    trimmed(path).to_lowercase()
+}
+
+pub fn attributes(path: &str) -> Option<u32> {
+    let a = unsafe { GetFileAttributesW(&long(path)) };
+    (a != INVALID_FILE_ATTRIBUTES).then_some(a)
+}
+
+pub fn exists(path: &str) -> bool {
+    attributes(path).is_some()
+}
+
+pub fn is_folder(path: &str) -> bool {
+    attributes(path).is_some_and(|a| a & FILE_ATTRIBUTE_DIRECTORY.0 != 0)
+}
+
+pub fn same_volume(a: &str, b: &str) -> bool {
+    let (mut x, mut y) = ([0u16; 512], [0u16; 512]);
+    unsafe { GetVolumePathNameW(&h(a), &mut x).is_ok() && GetVolumePathNameW(&h(b), &mut y).is_ok() && alike(&text(&x), &text(&y)) }
+}
+
+pub fn good_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.ends_with([' ', '.']) && !name.chars().any(|c| (c as u32) < 32 || "\\/:*?\"<>|".contains(c))
+}
+
+pub fn numbered(stem: &str, number: usize, extension: &str) -> String {
+    format!("{stem} ({number}){extension}")
+}
+
+/// A name in this folder that nothing has yet.
+pub fn free_name(folder: &str, stem: &str, extension: &str) -> String {
+    let mut path = join(folder, &format!("{stem}{extension}"));
+    let mut n = 2;
+    while exists(&path) {
+        path = join(folder, &numbered(stem, n, extension));
+        n += 1;
+    }
+    path
+}
+
+// ---------------------------------------------------------------- searching
+
+fn folded(c: char, out: &mut String) {
+    match c {
+        '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' => {} // vowel marks and the stretching line
+        '\u{0622}' | '\u{0623}' | '\u{0625}' | '\u{0671}' => out.push('\u{0627}'), // every alef is an alef
+        '\u{0649}' => out.push('\u{064A}'),                     // final yeh with or without dots
+        '\u{0629}' => out.push('\u{0647}'),                     // teh marbuta and heh
+        _ => out.extend(c.to_lowercase()),
+    }
+}
+
+/// Puts `text` into `out` without capitals, without Arabic vowel marks and with one form of alef.
+pub fn fold_into(text: &str, out: &mut String) {
+    out.clear();
+    if text.is_ascii() {
+        out.push_str(text);
+        out.make_ascii_lowercase();
+    } else {
+        for c in text.chars() {
+            folded(c, out);
+        }
+    }
+}
+
+pub fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    fold_into(text, &mut out);
+    out
+}
+
+pub fn words(query: &str) -> Vec<String> {
+    fold(query).split_whitespace().map(String::from).collect()
+}
+
+/// * for anything, ? for one letter.
+pub fn wild(name: &[u8], pattern: &[u8]) -> bool {
+    let (mut n, mut p, mut star, mut from) = (0, 0, None, 0);
+    while n < name.len() {
+        if p < pattern.len() && (pattern[p] == b'?' || (pattern[p] == name[n] && pattern[p] != b'*')) {
+            n += 1;
+            p += 1;
+        } else if p < pattern.len() && pattern[p] == b'*' {
+            star = Some(p);
+            from = n;
+            p += 1;
+        } else if let Some(s) = star {
+            p = s + 1;
+            from += 1;
+            n = from;
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|&c| c == b'*')
+}
+
+/// Every word has to be somewhere in the name. Both sides folded.
+pub fn matches(name: &str, words: &[String]) -> bool {
+    !words.is_empty() && words.iter().all(|w| if w.contains(['*', '?']) { wild(name.as_bytes(), w.as_bytes()) } else { name.contains(w.as_str()) })
+}
+
+// ---------------------------------------------------------------- showing sizes and dates
+
+pub fn size_text(bytes: u64) -> String {
+    let mut out = [0u16; 64];
+    unsafe {
+        StrFormatByteSizeW(bytes as i64, &mut out);
+    }
+    text(&out)
+}
+
+pub fn date_text(time: u64) -> String {
+    if time == 0 {
+        return String::new();
+    }
+    let ft = FILETIME { dwLowDateTime: time as u32, dwHighDateTime: (time >> 32) as u32 };
+    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    let (mut date, mut clock) = ([0u16; 64], [0u16; 64]);
+    unsafe {
+        if FileTimeToSystemTime(&ft, &mut utc).is_err() || SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).is_err() {
+            return String::new();
+        }
+        GetDateFormatEx(None, DATE_SHORTDATE, Some(&local), None, Some(&mut date), None);
+        GetTimeFormatEx(None, TIME_NOSECONDS, Some(&local), None, Some(&mut clock));
+    }
+    format!("{}  {}", text(&date), text(&clock))
+}
+
+pub fn count_text(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub fn error_text(code: u32) -> String {
+    use windows::Win32::System::Diagnostics::Debug::*;
+    let mut out = [0u16; 512];
+    unsafe {
+        FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, None, code, 0, windows::core::PWSTR(out.as_mut_ptr()), 512, None);
+    }
+    text(&out).replace(['\r', '\n'], " ").trim().into()
+}
+
+/// The code behind a Windows error, without the wrapping of COM.
+pub fn code_of(e: &windows::core::Error) -> u32 {
+    let hr = e.code().0 as u32;
+    if hr & 0xFFFF0000 == 0x80070000 { hr & 0xFFFF } else { hr }
+}
+
+pub fn own_path() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+}
+
+pub fn cores() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 16)
+}

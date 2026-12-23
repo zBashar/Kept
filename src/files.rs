@@ -1,0 +1,553 @@
+//! Reading folders, searching below them and watching them. Nothing here changes a file.
+use crate::base::*;
+use std::cmp::Ordering as Order;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
+use windows::Win32::System::Com::*;
+use windows::Win32::System::IO::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::PCWSTR;
+
+pub const FOLDER: u32 = FILE_ATTRIBUTE_DIRECTORY.0;
+pub const HIDDEN: u32 = FILE_ATTRIBUTE_HIDDEN.0;
+pub const SYSTEM: u32 = FILE_ATTRIBUTE_SYSTEM.0;
+pub const LINK: u32 = FILE_ATTRIBUTE_REPARSE_POINT.0;
+
+#[derive(Clone, Default, Debug)]
+pub struct Item {
+    /// What is shown, with the extension.
+    pub name: String,
+    /// Search results: the folder below the searched one. Drives: the root, such as C:\.
+    pub place: String,
+    pub attributes: u32,
+    pub size: u64,
+    /// A FILETIME as one number.
+    pub modified: u64,
+    /// "PNG File", as Windows calls it.
+    pub kind: &'static str,
+    /// Drives only: all of it, and what is free.
+    pub total: u64,
+    pub free: u64,
+    pub selected: bool,
+}
+
+impl Item {
+    pub fn folder(&self) -> bool {
+        self.attributes & FOLDER != 0
+    }
+    pub fn hidden(&self) -> bool {
+        self.attributes & HIDDEN != 0
+    }
+    /// The contents live in the cloud: reading them would start a download.
+    pub fn in_cloud(&self) -> bool {
+        self.attributes & (FILE_ATTRIBUTE_OFFLINE.0 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 | FILE_ATTRIBUTE_RECALL_ON_OPEN.0) != 0
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Sort {
+    #[default]
+    Name,
+    Modified,
+    Type,
+    Size,
+}
+
+impl Sort {
+    pub fn from(n: i32) -> Sort {
+        [Sort::Name, Sort::Modified, Sort::Type, Sort::Size][n.clamp(0, 3) as usize]
+    }
+}
+
+/// The answer of a background thread, sent as WM_LISTED.
+#[derive(Default)]
+pub struct Listing {
+    pub tab: usize,
+    /// Answers to an older question are thrown away.
+    pub serial: u32,
+    pub error: u32,
+    pub search: bool,
+    /// Everything has arrived.
+    pub done: bool,
+    /// These come after the ones that arrived before.
+    pub more: bool,
+    pub items: Vec<Item>,
+}
+
+pub type Cancel = Arc<AtomicBool>;
+
+/// Starts COM on this thread and ends it again.
+pub struct Com;
+impl Com {
+    pub fn start() -> Com {
+        unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+        Com
+    }
+}
+impl Drop for Com {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() }
+    }
+}
+
+// ---------------------------------------------------------------- types
+
+/// "PNG File", as Windows calls it. Asked once for each extension.
+pub fn type_name(name: &str, folder: bool) -> &'static str {
+    static KNOWN: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+    let key = if folder { "\\".to_string() } else { extension(name) };
+    if let Some(found) = KNOWN.lock().unwrap().get_or_insert_default().get(&key) {
+        return found;
+    }
+    let mut info = SHFILEINFOW::default();
+    let (sample, attributes) = if folder { ("folder".to_string(), FILE_ATTRIBUTE_DIRECTORY) } else { (format!("file{key}"), FILE_ATTRIBUTE_NORMAL) };
+    unsafe {
+        SHGetFileInfoW(&h(&sample), attributes, Some(&mut info), size_of::<SHFILEINFOW>() as u32, SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES);
+    }
+    let name: &'static str = Box::leak(text(&info.szTypeName).into_boxed_str());
+    KNOWN.lock().unwrap().get_or_insert_default().entry(key).or_insert(name)
+}
+
+/// The same, remembering the last answers without a lock. For long lists.
+#[derive(Default)]
+pub struct Types {
+    known: HashMap<String, &'static str>,
+    folder: Option<&'static str>,
+}
+impl Types {
+    pub fn of(&mut self, name: &str, folder: bool) -> &'static str {
+        if folder {
+            return self.folder.get_or_insert_with(|| type_name(name, true));
+        }
+        let e = extension_of(name);
+        if let Some(found) = self.known.get(e) {
+            return found;
+        }
+        let kind = type_name(name, false);
+        self.known.insert(e.to_string(), kind);
+        kind
+    }
+}
+
+// ---------------------------------------------------------------- one folder
+
+/// One entry as the disk gives it.
+pub struct Entry<'a> {
+    pub name: &'a [u16],
+    pub attributes: u32,
+    pub size: u64,
+    pub modified: u64,
+}
+
+struct Held(HANDLE);
+impl Drop for Held {
+    fn drop(&mut self) {
+        unsafe { _ = CloseHandle(self.0) }
+    }
+}
+
+/// Calls `each` for everything in the folder, until it answers false. The error is one of Windows, 0 for none.
+/// Many entries come with one question, which is what makes large folders open fast.
+pub fn each_entry(path: &str, buffer: &mut Vec<u64>, mut each: impl FnMut(Entry) -> bool) -> u32 {
+    if buffer.is_empty() {
+        buffer.resize(32 * 1024, 0); // 256 KB
+    }
+    let handle = unsafe { CreateFileW(&long(path), FILE_LIST_DIRECTORY.0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) };
+    let handle = match handle {
+        Ok(h) => Held(h),
+        Err(e) => return code_of(&e),
+    };
+    let mut first = true;
+    loop {
+        let got = unsafe { GetFileInformationByHandleEx(handle.0, FileFullDirectoryInfo, buffer.as_mut_ptr() as *mut _, (buffer.len() * 8) as u32) };
+        if let Err(e) = got {
+            return match code_of(&e) {
+                c if c == ERROR_NO_MORE_FILES.0 || c == ERROR_FILE_NOT_FOUND.0 => 0,
+                c if first && (c == ERROR_INVALID_PARAMETER.0 || c == ERROR_NOT_SUPPORTED.0 || c == ERROR_INVALID_FUNCTION.0) => {
+                    drop(handle);
+                    each_entry_slowly(path, each)
+                }
+                c => c,
+            };
+        }
+        first = false;
+        let mut at = buffer.as_ptr() as *const u8;
+        loop {
+            let (next, ok) = unsafe {
+                let info = &*(at as *const FILE_FULL_DIR_INFO);
+                let name = std::slice::from_raw_parts(info.FileName.as_ptr(), info.FileNameLength as usize / 2);
+                let dots = name == [46] || name == [46, 46];
+                let entry = Entry { name, attributes: info.FileAttributes, size: if info.FileAttributes & FOLDER != 0 { 0 } else { info.EndOfFile as u64 }, modified: info.LastWriteTime as u64 };
+                (info.NextEntryOffset as usize, dots || each(entry))
+            };
+            if !ok {
+                return 0;
+            }
+            if next == 0 {
+                break;
+            }
+            at = unsafe { at.add(next) };
+        }
+    }
+}
+
+/// For the few disks and servers that do not know the fast question.
+fn each_entry_slowly(path: &str, mut each: impl FnMut(Entry) -> bool) -> u32 {
+    let mut found = WIN32_FIND_DATAW::default();
+    unsafe {
+        let handle = match FindFirstFileExW(&long(&join(path, "*")), FindExInfoBasic, &mut found as *mut _ as *mut _, FindExSearchNameMatch, None, FIND_FIRST_EX_LARGE_FETCH) {
+            Ok(h) => h,
+            Err(e) => return if code_of(&e) == ERROR_FILE_NOT_FOUND.0 { 0 } else { code_of(&e) },
+        };
+        loop {
+            let end = found.cFileName.iter().position(|&c| c == 0).unwrap_or(0);
+            let name = &found.cFileName[..end];
+            let a = found.dwFileAttributes;
+            let size = if a & FOLDER != 0 { 0 } else { (found.nFileSizeHigh as u64) << 32 | found.nFileSizeLow as u64 };
+            let modified = (found.ftLastWriteTime.dwHighDateTime as u64) << 32 | found.ftLastWriteTime.dwLowDateTime as u64;
+            if name != [46] && name != [46, 46] && !each(Entry { name, attributes: a, size, modified }) {
+                break;
+            }
+            if FindNextFileW(handle, &mut found).is_err() {
+                break;
+            }
+        }
+        _ = FindClose(handle);
+    }
+    0
+}
+
+/// Windows' own files stay out of sight, also when hidden files are shown.
+fn seen(attributes: u32, hidden: bool) -> bool {
+    attributes & HIDDEN == 0 || (hidden && attributes & SYSTEM == 0)
+}
+
+pub fn read_folder(path: &str, hidden: bool, items: &mut Vec<Item>) -> u32 {
+    let mut types = Types::default();
+    let error = each_entry(path, &mut Vec::new(), |e| {
+        if seen(e.attributes, hidden) {
+            let name = String::from_utf16_lossy(e.name);
+            let kind = types.of(&name, e.attributes & FOLDER != 0);
+            items.push(Item { name, attributes: e.attributes, size: e.size, modified: e.modified, kind, ..Default::default() });
+        }
+        true
+    });
+    if error == ERROR_INVALID_PARAMETER.0 { ERROR_DIRECTORY.0 } else { error }
+}
+
+/// A single file, as it is now.
+pub fn read_item(path: &str) -> Option<Item> {
+    let mut a = WIN32_FILE_ATTRIBUTE_DATA::default();
+    unsafe { GetFileAttributesExW(&long(path), GetFileExInfoStandard, &mut a as *mut _ as *mut _).ok()? };
+    let name = leaf(path).to_string();
+    let folder = a.dwFileAttributes & FOLDER != 0;
+    Some(Item {
+        kind: type_name(&name, folder),
+        name,
+        attributes: a.dwFileAttributes,
+        size: if folder { 0 } else { (a.nFileSizeHigh as u64) << 32 | a.nFileSizeLow as u64 },
+        modified: (a.ftLastWriteTime.dwHighDateTime as u64) << 32 | a.ftLastWriteTime.dwLowDateTime as u64,
+        ..Default::default()
+    })
+}
+
+// ---------------------------------------------------------------- the order
+
+/// Bytes that sort the way File Explorer sorts names: "Invoice 2" before "Invoice 10". Made once for each name, so that
+/// sorting only compares bytes.
+fn sort_key(name: &str, units: &mut Vec<u16>, out: &mut Vec<u8>) {
+    units.clear();
+    units.extend(name.encode_utf16());
+    if units.is_empty() {
+        return;
+    }
+    let start = out.len();
+    let flags = LCMAP_SORTKEY | NORM_IGNORECASE.0 | SORT_DIGITSASNUMBERS.0;
+    let mut room = units.len() * 4 + 32;
+    for _ in 0..2 {
+        out.resize(start + room, 0);
+        // The answer is bytes, although the parameter says letters.
+        let got = unsafe { LCMapStringEx(PCWSTR::null(), flags, units, Some(std::slice::from_raw_parts_mut(out.as_mut_ptr().add(start) as *mut u16, room)), None, None, LPARAM(0)) };
+        if got > 0 {
+            out.truncate(start + got as usize);
+            return;
+        }
+        room = units.len() * 24 + 256;
+    }
+    out.truncate(start);
+    out.extend(name.to_lowercase().bytes());
+}
+
+struct Keys {
+    bytes: Vec<u8>,
+    ends: Vec<usize>,
+}
+impl Keys {
+    fn of(names: &[&str]) -> Keys {
+        let mut keys = Keys { bytes: Vec::with_capacity(names.len() * 48), ends: Vec::with_capacity(names.len()) };
+        let mut units = Vec::new();
+        for name in names {
+            sort_key(name, &mut units, &mut keys.bytes);
+            keys.ends.push(keys.bytes.len());
+        }
+        keys
+    }
+    fn at(&self, i: usize) -> &[u8] {
+        &self.bytes[if i == 0 { 0 } else { self.ends[i - 1] }..self.ends[i]]
+    }
+}
+
+pub fn compare_names(a: &str, b: &str) -> Order {
+    let k = Keys::of(&[a, b]);
+    k.at(0).cmp(k.at(1))
+}
+
+pub fn sort_items(items: &mut Vec<Item>, by: Sort, down: bool) {
+    let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+    let part = (names.len() / cores() + 1).max(2000);
+    let keys: Vec<Keys> = if names.len() <= part {
+        vec![Keys::of(&names)]
+    } else {
+        std::thread::scope(|s| names.chunks(part).map(|c| s.spawn(move || Keys::of(c))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect())
+    };
+    // Kinds sort by their name too, so give each its place in the order.
+    let mut kinds: Vec<&'static str> = Vec::new();
+    if by == Sort::Type {
+        kinds = items.iter().map(|i| i.kind).collect::<std::collections::HashSet<_>>().into_iter().collect();
+        kinds.sort_by(|a, b| compare_names(a, b));
+    }
+    struct Row<'a> {
+        file: bool,
+        first: u64,
+        start: u64,
+        key: &'a [u8],
+        index: usize,
+    }
+    let mut rows: Vec<Row> = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let key = keys[index / part].at(index % part);
+        let mut start = [0u8; 8];
+        let n = key.len().min(8);
+        start[..n].copy_from_slice(&key[..n]);
+        let first = match by {
+            Sort::Name => 0,
+            Sort::Modified => item.modified,
+            Sort::Size => item.size,
+            Sort::Type => kinds.iter().position(|k| *k == item.kind).unwrap_or(0) as u64,
+        };
+        rows.push(Row { file: !item.folder(), first: if down { !first } else { first }, start: u64::from_be_bytes(start), key, index });
+    }
+    let reverse = by == Sort::Name && down;
+    rows.sort_unstable_by(|a, b| {
+        let name = || {
+            let o = a.start.cmp(&b.start).then_with(|| a.key.cmp(b.key));
+            if reverse { o.reverse() } else { o }
+        };
+        a.file.cmp(&b.file).then(a.first.cmp(&b.first)).then_with(name).then(a.index.cmp(&b.index))
+    });
+    let order: Vec<usize> = rows.into_iter().map(|r| r.index).collect();
+    let mut old: Vec<Option<Item>> = std::mem::take(items).into_iter().map(Some).collect();
+    items.extend(order.into_iter().filter_map(|i| old[i].take()));
+}
+
+// ---------------------------------------------------------------- in the background
+
+pub fn list_in_background(window: Win, message: u32, tab: usize, serial: u32, path: String, hidden: bool, by: Sort, down: bool) {
+    std::thread::spawn(move || {
+        let _com = Com::start();
+        let mut answer = Listing { tab, serial, done: true, ..Default::default() };
+        answer.error = read_folder(&path, hidden, &mut answer.items);
+        sort_items(&mut answer.items, by, down);
+        window.send(message, 0, answer);
+    });
+}
+
+const MOST: usize = 20000;
+
+/// Looks below a folder. What the list of all names knows comes at once. Then the disk itself is asked, level by level, so
+/// that nothing is missed.
+pub fn search_in_background(window: Win, message: u32, tab: usize, serial: u32, path: String, query: String, hidden: bool, cancel: Cancel) {
+    std::thread::spawn(move || {
+        let _com = Com::start();
+        let words = words(&query);
+        let mut types = Types::default();
+        let mut sent = std::collections::HashSet::new();
+        let answer = |items, done, more| Listing { tab, serial, search: true, done, more, items, ..Default::default() };
+        let stopped = || cancel.load(Ordering::Relaxed);
+
+        let whole = path.is_empty();
+        for part in [60, MOST] {
+            let mut items = Vec::new();
+            for found in crate::index::find(&words, &path, if whole { part.min(3000) } else { part }) {
+                if stopped() {
+                    return;
+                }
+                if sent.contains(&found) {
+                    continue;
+                }
+                let Some(mut item) = read_item(&found).filter(|i| seen(i.attributes, hidden)) else { continue };
+                let above = parent(&found);
+                item.place = if whole { above.into() } else { above.get(path.len()..).unwrap_or("").trim_start_matches('\\').into() };
+                items.push(item);
+                sent.insert(found);
+            }
+            let more = part == MOST;
+            if !items.is_empty() {
+                window.send(message, 0, answer(items, false, more && sent.len() > 60));
+            }
+        }
+        if whole {
+            window.send(message, 0, answer(Vec::new(), true, true));
+            return;
+        }
+
+        let mut any = !sent.is_empty();
+        let mut now = vec![String::new()]; // folders below the searched one, level by level: the nearest results come first
+        let (mut batch, mut buffer, mut folded, mut last) = (Vec::new(), Vec::new(), String::new(), ticks());
+        while !now.is_empty() && !stopped() && sent.len() < MOST {
+            let mut next = Vec::new();
+            for below in &now {
+                if stopped() || sent.len() >= MOST {
+                    break;
+                }
+                let folder = join(&path, below);
+                each_entry(&folder, &mut buffer, |e| {
+                    if !seen(e.attributes, hidden) {
+                        return true;
+                    }
+                    let name = String::from_utf16_lossy(e.name);
+                    let is_folder = e.attributes & FOLDER != 0;
+                    // A link to another folder could lead round in circles.
+                    if is_folder && e.attributes & LINK == 0 {
+                        next.push(join(below, &name));
+                    }
+                    fold_into(&name, &mut folded);
+                    if matches(&folded, &words) {
+                        let whole = join(&folder, &name);
+                        if sent.insert(whole) {
+                            let kind = types.of(&name, is_folder);
+                            batch.push(Item { name, place: below.clone(), attributes: e.attributes, size: e.size, modified: e.modified, kind, ..Default::default() });
+                        }
+                    }
+                    !stopped()
+                });
+                if !batch.is_empty() && ticks() - last > 80 {
+                    window.send(message, 0, answer(std::mem::take(&mut batch), false, any));
+                    any = true;
+                    last = ticks();
+                }
+            }
+            now = next;
+        }
+        window.send(message, 0, answer(batch, true, any));
+    });
+}
+
+pub fn drives_in_background(window: Win, message: u32) {
+    std::thread::spawn(move || {
+        let _com = Com::start();
+        unsafe { _ = SetThreadErrorMode(SEM_FAILCRITICALERRORS, None) } // no "insert a disk" box for an empty card reader
+        let mask = unsafe { GetLogicalDrives() };
+        let mut drives = Vec::new();
+        for i in 0..26u8 {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            let root = format!("{}:\\", (b'A' + i) as char);
+            let mut info = SHFILEINFOW::default();
+            let mut item = Item { attributes: FOLDER, ..Default::default() };
+            unsafe {
+                SHGetFileInfoW(&h(&root), Default::default(), Some(&mut info), size_of::<SHFILEINFOW>() as u32, SHGFI_DISPLAYNAME);
+                _ = GetDiskFreeSpaceExW(&h(&root), Some(&mut item.free), Some(&mut item.total), None);
+            }
+            item.name = text(&info.szDisplayName);
+            if item.name.is_empty() {
+                item.name = root.clone();
+            }
+            item.place = root;
+            drives.push(item);
+        }
+        window.send(message, 0, drives);
+    });
+}
+
+// ---------------------------------------------------------------- watching
+
+/// Tells the window when something in a folder changes.
+#[derive(Default)]
+pub struct Watcher {
+    thread: Option<std::thread::JoinHandle<()>>,
+    stop: Win,
+    /// So a USB drive can still be ejected while it is open here.
+    pub notify: isize,
+}
+
+impl Watcher {
+    pub fn start(&mut self, window: Win, message: u32, tab: usize, path: &str) {
+        self.stop();
+        unsafe {
+            let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+            let Ok(folder) = CreateFileW(&long(path), FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, None) else { return };
+            let filter = DEV_BROADCAST_HANDLE { dbch_size: size_of::<DEV_BROADCAST_HANDLE>() as u32, dbch_devicetype: DBT_DEVTYP_HANDLE.0, dbch_handle: folder, ..Default::default() };
+            self.notify = RegisterDeviceNotificationW(HANDLE(window.hwnd().0), &filter as *const _ as *const _, DEVICE_NOTIFY_WINDOW_HANDLE).map_or(0, |n| n.0 as isize);
+            let Ok(stop) = CreateEventW(None, true, false, None) else {
+                _ = CloseHandle(folder);
+                return;
+            };
+            self.stop = Win(stop.0 as isize);
+            let (folder, stop) = (folder.0 as isize, stop.0 as isize);
+            self.thread = Some(std::thread::spawn(move || {
+                let (folder, stop) = (Held(HANDLE(folder as *mut _)), HANDLE(stop as *mut _));
+                let Ok(event) = CreateEventW(None, true, false, None).map(Held) else { return };
+                let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+                let mut buffer = [0u32; 1024]; // the details do not matter, only that something changed
+                loop {
+                    let mut wait = OVERLAPPED { hEvent: event.0, ..Default::default() };
+                    let mut got = 0;
+                    _ = ResetEvent(event.0);
+                    if ReadDirectoryChangesW(folder.0, buffer.as_mut_ptr() as *mut _, 4096, false, what, None, Some(&mut wait), None).is_err() {
+                        break;
+                    }
+                    if WaitForMultipleObjects(&[stop, event.0], false, INFINITE) == WAIT_OBJECT_0 {
+                        _ = CancelIoEx(folder.0, Some(&wait));
+                        _ = GetOverlappedResult(folder.0, &wait, &mut got, true);
+                        break;
+                    }
+                    let ok = GetOverlappedResult(folder.0, &wait, &mut got, false).is_ok();
+                    window.tell(message, tab);
+                    if !ok {
+                        break; // the folder itself is gone
+                    }
+                }
+            }));
+        }
+    }
+
+    pub fn stop(&mut self) {
+        unsafe {
+            if self.notify != 0 {
+                _ = UnregisterDeviceNotification(HDEVNOTIFY(self.notify as *mut _));
+                self.notify = 0;
+            }
+            if let Some(thread) = self.thread.take() {
+                let stop = HANDLE(self.stop.0 as *mut _);
+                _ = SetEvent(stop);
+                _ = thread.join();
+                _ = CloseHandle(stop);
+            }
+        }
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

@@ -1,0 +1,205 @@
+//! Settings: one small text file. Unknown lines are ignored, so an older version can read a newer file.
+use crate::base::*;
+use crate::files::Sort;
+use crate::look::{Style, Theme};
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::System::Registry::*;
+use windows::Win32::UI::Shell::*;
+use windows::core::*;
+
+pub fn known_folder(id: &GUID) -> String {
+    unsafe { SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None) }.map_or(String::new(), owned)
+}
+
+/// Where Kept keeps its own files.
+pub fn folder() -> String {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        // Only the tests set this, so that they never touch someone's own settings.
+        let path = std::env::var("KEPT_FOLDER").unwrap_or_else(|_| join(&known_folder(&FOLDERID_LocalAppData), crate::NAME));
+        _ = std::fs::create_dir_all(&path);
+        path
+    })
+    .clone()
+}
+
+/// How one folder is shown.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub struct View {
+    /// 0: the details list.
+    pub icons: i32,
+    pub sort: Sort,
+    pub down: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub place: Option<[i32; 4]>,
+    pub maximized: bool,
+    pub hidden: bool,
+    pub extensions: bool,
+    pub preview: bool,
+    /// Test versions too. On until there is a first real release.
+    pub tests: bool,
+    /// The list of all names on this PC.
+    pub find: bool,
+    pub sidebar: f32,
+    pub pane: f32,
+    /// Modified, type, size.
+    pub columns: [f32; 3],
+    /// For folders that have none of their own.
+    pub view: View,
+    pub theme: Theme,
+    pub pins: Vec<String>,
+    pub tabs: Vec<String>,
+    pub tab: usize,
+    pub folders: BTreeMap<String, View>,
+    /// Folders with a colour of their own.
+    pub colors: BTreeMap<String, u32>,
+}
+
+/// What the person chose in Windows' own explorer.
+fn windows_says(name: PCWSTR, value: u32) -> bool {
+    let (mut v, mut size) = (0u32, 4u32);
+    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut size)) == ERROR_SUCCESS && v == value }
+}
+
+fn view_text(v: &View) -> String {
+    format!("{}\t{}\t{}", v.icons, v.sort as i32, v.down as i32)
+}
+fn read_view(text: &str) -> View {
+    let n: Vec<i32> = text.split('\t').map(|p| p.parse().unwrap_or(0)).collect();
+    let at = |i: usize| n.get(i).copied().unwrap_or(0);
+    View { icons: if at(0) == 0 { 0 } else { at(0).clamp(48, 256) }, sort: Sort::from(at(1)), down: at(2) != 0 }
+}
+
+impl Settings {
+    pub fn load() -> Settings {
+        let mut s = Settings {
+            place: None,
+            maximized: false,
+            hidden: windows_says(w!("Hidden"), 1),
+            extensions: !windows_says(w!("HideFileExt"), 1),
+            preview: false,
+            tests: true,
+            find: true,
+            sidebar: 220.,
+            pane: 300.,
+            columns: [150., 140., 90.],
+            view: View::default(),
+            theme: Theme::default(),
+            pins: Vec::new(),
+            tabs: Vec::new(),
+            tab: 0,
+            folders: BTreeMap::new(),
+            colors: BTreeMap::new(),
+        };
+        let text = std::fs::read(join(&folder(), "settings.txt")).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned());
+        for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
+            let n: i32 = value.parse().unwrap_or(0);
+            let numbers = || value.split(' ').filter_map(|p| p.parse::<i32>().ok()).collect::<Vec<_>>();
+            match key {
+                "window" => s.place = numbers().try_into().ok(),
+                "maximized" => s.maximized = n != 0,
+                "hidden" => s.hidden = n != 0,
+                "extensions" => s.extensions = n != 0,
+                "preview" => s.preview = n != 0,
+                "tests" => s.tests = n != 0,
+                "find" => s.find = n != 0,
+                "sidebar" => s.sidebar = n.clamp(140, 480) as f32,
+                "pane" => s.pane = n.clamp(200, 640) as f32,
+                "columns" => {
+                    for (i, c) in numbers().into_iter().take(3).enumerate() {
+                        s.columns[i] = c.clamp(60, 400) as f32;
+                    }
+                }
+                "view" => s.view = read_view(value),
+                "style" => s.theme.style = if n == 1 { Style::Mac } else { Style::Windows },
+                "dark" => s.theme.dark = Some(n != 0),
+                "palette" => s.theme.palette = n.clamp(0, crate::look::PALETTES.len() as i32 - 1) as usize,
+                "accent" => s.theme.accent = u32::from_str_radix(value, 16).ok(),
+                "font" => s.theme.font = value.into(),
+                "text" => s.theme.text = n.clamp(85, 150) as f32 / 100.,
+                "room" => s.theme.room = n.clamp(0, 2) as usize,
+                "pin" => s.pins.push(value.into()),
+                "tab" => s.tabs.push(value.into()),
+                "current" => s.tab = n.max(0) as usize,
+                "folder" => {
+                    if let Some((path, view)) = value.split_once('\t') {
+                        s.folders.insert(path.into(), read_view(view));
+                    }
+                }
+                "color" => {
+                    if let Some((color, path)) = value.split_once(' ') {
+                        s.colors.extend(u32::from_str_radix(color, 16).ok().map(|c| (path.to_string(), c)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        s
+    }
+
+    pub fn save(&self) {
+        let mut out = String::new();
+        let mut put = |key: &str, value: &str| {
+            out.push_str(key);
+            out.push('=');
+            out.push_str(value);
+            out.push('\n');
+        };
+        let on = |b: bool| if b { "1" } else { "0" };
+        if let Some([x, y, w, h]) = self.place {
+            put("window", &format!("{x} {y} {w} {h}"));
+        }
+        put("maximized", on(self.maximized));
+        put("hidden", on(self.hidden));
+        put("extensions", on(self.extensions));
+        put("preview", on(self.preview));
+        put("tests", on(self.tests));
+        put("find", on(self.find));
+        put("sidebar", &(self.sidebar as i32).to_string());
+        put("pane", &(self.pane as i32).to_string());
+        put("columns", &self.columns.map(|c| (c as i32).to_string()).join(" "));
+        put("view", &view_text(&self.view));
+        let t = &self.theme;
+        put("style", on(t.style == Style::Mac));
+        if let Some(d) = t.dark {
+            put("dark", on(d));
+        }
+        put("palette", &t.palette.to_string());
+        if let Some(a) = t.accent {
+            put("accent", &format!("{a:06X}"));
+        }
+        if !t.font.is_empty() {
+            put("font", &t.font);
+        }
+        put("text", &((t.text * 100.).round() as i32).to_string());
+        put("room", &t.room.to_string());
+        self.pins.iter().for_each(|p| put("pin", p));
+        self.tabs.iter().for_each(|p| put("tab", p));
+        put("current", &self.tab.to_string());
+        self.folders.iter().for_each(|(p, v)| put("folder", &format!("{p}\t{}", view_text(v))));
+        self.colors.iter().for_each(|(p, c)| put("color", &format!("{c:06X} {p}")));
+        // Written beside the old file first, so a power cut can not leave half a file.
+        let file = join(&folder(), "settings.txt");
+        let fresh = format!("{file}.new");
+        if std::fs::write(&fresh, out).is_ok() {
+            _ = std::fs::rename(&fresh, &file);
+        }
+    }
+
+    pub fn view_for(&self, path: &str) -> View {
+        self.folders.get(&key(path)).copied().unwrap_or(self.view)
+    }
+
+    pub fn remember(&mut self, path: &str, view: View) {
+        if self.folders.len() > 1000 {
+            self.folders.pop_first();
+        }
+        self.folders.insert(key(path), view);
+    }
+}

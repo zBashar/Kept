@@ -1,0 +1,174 @@
+//! Dragging files in and out of a window.
+use crate::base::*;
+use crate::jobs::{Job, Kind};
+use crate::shell;
+use crate::window::*;
+use std::cell::RefCell;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Ole::*;
+use windows::Win32::System::SystemServices::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+use windows::core::*;
+
+impl Window {
+    pub fn drag_out(&mut self) {
+        let paths = self.tab().selected();
+        self.later(move |h| {
+            let Some(data) = shell::data_for(&paths) else { return };
+            with(h, |w| w.dragging = true);
+            // Whoever receives the files moves or copies them. Nothing is deleted here, whatever the answer is.
+            unsafe { _ = SHDoDragDrop(Some(h), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK) }
+            with(h, |w| w.dragging = false);
+        });
+    }
+}
+
+#[implement(IDropTarget, Agile = false)]
+pub struct Target {
+    window: HWND,
+    helper: Option<IDropTargetHelper>,
+    paths: RefCell<Vec<String>>,
+    /// The folder last looked at, and whether it is on the disk the files are on.
+    checked: RefCell<(String, bool)>,
+}
+
+// SAFETY: Windows calls a drop target only on the thread that registered it.
+unsafe impl Send for Target {}
+unsafe impl Sync for Target {}
+
+impl Target {
+    pub fn new(window: HWND) -> Target {
+        let helper = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok() };
+        Target { window, helper, paths: RefCell::default(), checked: RefCell::default() }
+    }
+
+    fn finish(&self) {
+        self.paths.borrow_mut().clear();
+        with(self.window, |w| {
+            w.dropping = false;
+            w.drop_on = None;
+            w.stop_timer(T_HOVER);
+            w.redraw();
+        });
+    }
+
+    /// Which folder is under the mouse, and what letting go there would do.
+    fn choose(&self, keys: MODIFIERKEYS_FLAGS, screen: &POINTL, allowed: DROPEFFECT) -> DROPEFFECT {
+        let paths = self.paths.borrow();
+        with(self.window, |w| {
+            let at = w.to_window(POINT { x: screen.x, y: screen.y });
+            let old = w.hot;
+            w.hover(at);
+            let z = w.hot;
+            if z.hot == Hot::Tab && (old.hot != z.hot || old.index != z.index) {
+                w.timer(T_HOVER, 600);
+            }
+            let folder = match z.hot {
+                Hot::Tab | Hot::TabClose => w.tabs[z.index].path.clone(),
+                Hot::Crumb => w.crumbs.borrow().get(z.index).cloned().unwrap_or_default(),
+                Hot::Place => Some(w.places[z.index].path.clone()).filter(|p| !p.starts_with(':')).unwrap_or_default(),
+                Hot::List => {
+                    let area = w.grid(w.tab()).area;
+                    if at.y < area.t + 24. {
+                        w.scroll_by(-14.);
+                    }
+                    if at.y > area.b - 24. {
+                        w.scroll_by(14.);
+                    }
+                    let t = w.tab();
+                    match w.index_at(at).map(|i| &t.items[i]) {
+                        Some(i) if i.folder() && !(w.dragging && i.selected) => t.path_of(i),
+                        _ if t.query.is_empty() => t.path.clone(),
+                        _ => String::new(),
+                    }
+                }
+                _ => String::new(),
+            };
+            let mut effect = if folder.is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_COPY };
+            if effect != DROPEFFECT_NONE && !paths.is_empty() {
+                let (control, shift) = (keys.contains(MK_CONTROL), keys.contains(MK_SHIFT));
+                let mut checked = self.checked.borrow_mut();
+                if checked.0 != folder {
+                    *checked = (folder.clone(), same_volume(&paths[0], &folder));
+                }
+                if !control && (shift || checked.1) && allowed.contains(DROPEFFECT_MOVE) {
+                    effect = DROPEFFECT_MOVE;
+                }
+                let there = effect == DROPEFFECT_MOVE && same_path(parent(&paths[0]), &folder);
+                if there || paths.iter().any(|p| inside(&folder, p)) {
+                    effect = DROPEFFECT_NONE; // it is there already, or a folder would go into itself
+                }
+            }
+            if (effect & allowed) == DROPEFFECT_NONE {
+                effect = DROPEFFECT_NONE;
+            }
+            let on = (effect != DROPEFFECT_NONE).then_some(folder);
+            if on != w.drop_on {
+                w.drop_on = on;
+                w.redraw();
+            }
+            effect
+        })
+        .unwrap_or(DROPEFFECT_NONE)
+    }
+}
+
+impl IDropTarget_Impl for Target_Impl {
+    fn DragEnter(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let data = data.ok()?;
+        *self.paths.borrow_mut() = shell::paths_from(data);
+        *self.checked.borrow_mut() = Default::default();
+        with(self.window, |w| w.dropping = true);
+        unsafe {
+            *effect = self.choose(keys, at, *effect);
+            if let Some(helper) = &self.helper {
+                _ = helper.DragEnter(self.window, data, &POINT { x: at.x, y: at.y }, *effect);
+            }
+        }
+        Ok(())
+    }
+
+    fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        unsafe {
+            *effect = self.choose(keys, at, *effect);
+            if let Some(helper) = &self.helper {
+                _ = helper.DragOver(&POINT { x: at.x, y: at.y }, *effect);
+            }
+        }
+        Ok(())
+    }
+
+    fn DragLeave(&self) -> Result<()> {
+        if let Some(helper) = &self.helper {
+            unsafe { _ = helper.DragLeave() }
+        }
+        self.finish();
+        Ok(())
+    }
+
+    fn Drop(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let data = data.ok()?;
+        unsafe {
+            let chosen = self.choose(keys, at, *effect);
+            let folder = with(self.window, |w| w.drop_on.clone()).flatten();
+            let paths = self.paths.borrow().clone();
+            if let Some(helper) = &self.helper {
+                _ = helper.Drop(data, &POINT { x: at.x, y: at.y }, chosen);
+            }
+            self.finish();
+            // "Moved" would tell the other program to delete its files, while Windows is still busy moving them. So never say that.
+            *effect = if chosen == DROPEFFECT_COPY { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+            let Some(folder) = folder.filter(|_| chosen != DROPEFFECT_NONE) else { return Ok(()) };
+            _ = SetForegroundWindow(self.window);
+            if paths.is_empty() {
+                shell::drop_with_windows(self.window, data, &folder);
+                return Ok(());
+            }
+            let kind = if chosen == DROPEFFECT_MOVE { Kind::Move } else { Kind::Copy };
+            with(self.window, |w| w.start(Job { kind, paths, folder, ..Default::default() }));
+        }
+        Ok(())
+    }
+}

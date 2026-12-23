@@ -1,0 +1,1575 @@
+//! One window: its tabs and folders. Keys and mouse are in input.rs, menus in menus.rs, painting in paint.rs.
+//!
+//! Windows can call a window again while it is still busy, for example when a menu opens. So nothing that shows something of
+//! its own runs while the window is in use: it is put aside with `later` and runs right after.
+use crate::app::*;
+use crate::base::*;
+use crate::field::Field;
+use crate::files::*;
+use crate::jobs::{self, Job, Kind};
+use crate::look::*;
+use crate::pictures::{Picture, Wanted};
+use crate::settings::{View, known_folder};
+use crate::{explorer, paint, shell, update};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::System::Ole::*;
+use windows::Win32::UI::Controls::*;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+#[derive(Default)]
+pub struct Tab {
+    pub id: usize,
+    /// Empty: This PC.
+    pub path: String,
+    pub back: Vec<String>,
+    pub next: Vec<String>,
+    pub items: Vec<Item>,
+    pub focus: Option<usize>,
+    pub anchor: Option<usize>,
+    pub scroll: f32,
+    pub scroll_to: f32,
+    pub view: View,
+    pub error: u32,
+    pub loading: bool,
+    pub dirty: bool,
+    pub serial: u32,
+    pub asked: u64,
+    pub query: String,
+    /// Search the whole PC, not only this folder.
+    pub whole: bool,
+    pub cancel: Cancel,
+    pub watcher: Watcher,
+    /// Select these once they are listed.
+    pub pick: Vec<String>,
+    /// And start renaming this one.
+    pub rename_next: String,
+}
+
+impl Tab {
+    /// The list shows the drives.
+    pub fn drives(&self) -> bool {
+        self.path.is_empty() && self.query.is_empty()
+    }
+    pub fn everywhere(&self) -> bool {
+        !self.query.is_empty() && (self.whole || self.path.is_empty())
+    }
+    pub fn path_of(&self, i: &Item) -> String {
+        if self.drives() {
+            i.place.clone()
+        } else if self.everywhere() {
+            join(&i.place, &i.name)
+        } else if i.place.is_empty() {
+            join(&self.path, &i.name)
+        } else {
+            join(&join(&self.path, &i.place), &i.name)
+        }
+    }
+    pub fn path_at(&self, i: usize) -> String {
+        self.items.get(i).map_or(String::new(), |i| self.path_of(i))
+    }
+    pub fn chosen(&self) -> usize {
+        self.items.iter().filter(|i| i.selected).count()
+    }
+    pub fn selected(&self) -> Vec<String> {
+        self.items.iter().filter(|i| i.selected).map(|i| self.path_of(i)).collect()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Hot {
+    #[default]
+    None,
+    Drag,
+    Tab,
+    TabClose,
+    TabAdd,
+    Minimize,
+    Maximize,
+    Close,
+    Back,
+    Forward,
+    Up,
+    Refresh,
+    Address,
+    Crumb,
+    Search,
+    SearchClear,
+    Scope,
+    New,
+    Cut,
+    Copy,
+    Paste,
+    Rename,
+    Delete,
+    Sort,
+    View,
+    More,
+    Preview,
+    Place,
+    PlaceEdge,
+    List,
+    Column,
+    ColumnEdge,
+    Scroll,
+    PaneEdge,
+    ViewList,
+    ViewGrid,
+    RenameField,
+    Look,
+    Restart,
+}
+
+/// Something on screen that answers to the mouse.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Zone {
+    pub hot: Hot,
+    pub index: usize,
+    pub area: Rect,
+    pub tip: &'static str,
+}
+
+#[derive(Clone, Default)]
+pub struct Place {
+    pub name: String,
+    pub path: String,
+    pub line: bool,
+    pub pinned: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hold {
+    #[default]
+    None,
+    Item,
+    Marquee,
+    Scroll,
+    Sidebar,
+    Pane,
+    Column,
+    Text,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Which {
+    Address,
+    Search,
+    Rename,
+}
+
+pub struct Cached {
+    pub bitmap: Option<ID2D1Bitmap>,
+    pub used: Cell<u64>,
+    pub dimensions: String,
+}
+
+pub const T_CHANGED: usize = 1;
+pub const T_BLINK: usize = 2;
+pub const T_MARQUEE: usize = 3;
+pub const T_HOVER: usize = 4;
+pub const T_NOTICE: usize = 5;
+
+type Later = Box<dyn FnOnce(HWND)>;
+
+pub struct Window {
+    pub hwnd: HWND,
+    pub tips: HWND,
+    pub canvas: Canvas,
+    pub look: Look,
+    pub tabs: Vec<Tab>,
+    pub closed: Vec<String>,
+    pub current: usize,
+    last_tab: usize,
+    pub width: f32,
+    pub height: f32,
+    pub sidebar: f32,
+    pub pane: f32,
+    pub preview: bool,
+
+    // Filled while painting.
+    pub zones: RefCell<Vec<Zone>>,
+    pub crumbs: RefCell<Vec<String>>,
+    pub wanted: RefCell<Vec<Wanted>>,
+    pub moving: Cell<bool>,
+    pub rename_box: Cell<Rect>,
+
+    pub hot: Zone,
+    pub pressed_zone: Zone,
+    pub mouse: Dot,
+    pub pressed: Dot,
+    pub places: Vec<Place>,
+
+    pub address: Field,
+    pub search: Field,
+    pub rename: Field,
+    pub field: Option<Which>,
+    /// The full path of the file being renamed.
+    pub renaming: String,
+
+    pub hold: Hold,
+    /// In the list's own coordinates.
+    pub marquee: Rect,
+    /// Selected when the marquee started.
+    pub before: HashSet<usize>,
+    pub jumped: bool,
+    pub grab: f32,
+    pub pressed_index: Option<usize>,
+    /// A click on one of several selected files selects only it, but not before the button is up.
+    pub single: bool,
+
+    /// The folder a drag is over.
+    pub drop_on: Option<String>,
+    pub dropping: bool,
+    pub dragging: bool,
+
+    pub pictures: HashMap<String, Cached>,
+    pub frame: u64,
+    pub painted: u64,
+
+    pub cut: HashSet<String>,
+    /// The clipboard as it was when a cut was pasted.
+    pub pasted: u32,
+    pub notice: String,
+    pub notice_at: u64,
+    pub notice_good: bool,
+    pub typed: String,
+    pub typed_at: u64,
+    /// The space bar: the selected file, large.
+    pub looking: bool,
+    pub active: bool,
+    pub closing: bool,
+
+    after: Vec<Later>,
+}
+
+/// What the window handle points to.
+struct Holder {
+    window: RefCell<Option<Window>>,
+    /// Asked for while it was busy.
+    paint: Cell<bool>,
+    size: Cell<bool>,
+}
+
+const CLASS: PCWSTR = w!("KeptWindow");
+
+fn holder(h: HWND) -> Option<Rc<Holder>> {
+    unsafe {
+        let raw = GetWindowLongPtrW(h, GWLP_USERDATA) as *const Holder;
+        if raw.is_null() {
+            return None;
+        }
+        Rc::increment_strong_count(raw);
+        Some(Rc::from_raw(raw))
+    }
+}
+
+/// Uses a window, then runs what was put aside meanwhile.
+pub fn with<R>(h: HWND, use_it: impl FnOnce(&mut Window) -> R) -> Option<R> {
+    let holder = holder(h)?;
+    let (result, after) = {
+        let mut slot = holder.window.try_borrow_mut().ok()?;
+        let window = slot.as_mut()?;
+        let result = use_it(window);
+        if holder.size.take() {
+            window.canvas.resize();
+            holder.paint.set(true);
+        }
+        (result, std::mem::take(&mut window.after))
+    };
+    if holder.paint.take() {
+        unsafe { _ = InvalidateRect(Some(h), None, false) }
+    }
+    for work in after {
+        work(h);
+    }
+    Some(result)
+}
+
+pub fn each(mut use_it: impl FnMut(&mut Window)) {
+    let all = app().windows.clone();
+    for w in all {
+        with(w.hwnd(), &mut use_it);
+    }
+}
+
+fn frame_top(h: HWND) -> i32 {
+    unsafe {
+        let dpi = GetDpiForWindow(h);
+        GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    }
+}
+
+extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        let usual = || DefWindowProcW(h, message, w, l);
+        match message {
+            WM_NCCREATE => {
+                let about = &*(l.0 as *const CREATESTRUCTW);
+                SetWindowLongPtrW(h, GWLP_USERDATA, about.lpCreateParams as isize);
+                return usual();
+            }
+            WM_NCCALCSIZE if w.0 != 0 => {
+                let r = &mut (*(l.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+                let top = r.top;
+                usual(); // keeps the invisible borders for resizing
+                let r = &mut (*(l.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+                r.top = top + if IsZoomed(h).as_bool() { frame_top(h) } else { 0 };
+                return LRESULT(0);
+            }
+            WM_GETMINMAXINFO => {
+                let s = GetDpiForWindow(h) as f32 / 96.;
+                (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (620. * s) as i32, y: (400. * s) as i32 };
+                return LRESULT(0);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_NCDESTROY => {
+                let raw = SetWindowLongPtrW(h, GWLP_USERDATA, 0) as *const Holder;
+                if !raw.is_null() {
+                    let holder = Rc::from_raw(raw);
+                    if let Ok(mut slot) = holder.window.try_borrow_mut() {
+                        drop(slot.take());
+                    }
+                }
+                return usual();
+            }
+            WM_DESTROY => {
+                let known = app().windows.contains(&Win::of(h));
+                if known {
+                    _ = RevokeDragDrop(h);
+                    _ = RemoveClipboardFormatListener(h);
+                    if shell::clipboard_is_ours() {
+                        _ = OleFlushClipboard(); // so it can still be pasted after this closes
+                    }
+                    app().windows.retain(|w| *w != Win::of(h));
+                    if app().windows.is_empty() {
+                        nobody_left();
+                    }
+                }
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        if let Some(answer) = shell::menu_message(message, w, l) {
+            return answer;
+        }
+        let Some(holder) = holder(h) else { return usual() };
+        if holder.window.try_borrow_mut().is_err() {
+            match message {
+                WM_PAINT => {
+                    _ = ValidateRect(Some(h), None);
+                    holder.paint.set(true);
+                }
+                WM_SIZE => holder.size.set(true),
+                WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
+                WM_LISTED | WM_CHANGED | WM_PICTURE | WM_JOBDONE => _ = PostMessageW(Some(h), message, w, l),
+                _ => return usual(),
+            }
+            return LRESULT(0);
+        }
+        match with(h, |window| window.message(message, w, l)).flatten() {
+            Some(answer) => LRESULT(answer),
+            None => usual(),
+        }
+    }
+}
+
+fn low(l: LPARAM) -> i32 {
+    (l.0 & 0xFFFF) as i16 as i32
+}
+fn high(l: LPARAM) -> i32 {
+    (l.0 >> 16 & 0xFFFF) as i16 as i32
+}
+
+impl Window {
+    // ------------------------------------------------------------ the window itself
+
+    /// Each with the file to select in it.
+    pub fn create(open: Vec<(String, Option<String>)>) -> Option<Win> {
+        unsafe {
+            let instance: HINSTANCE = GetModuleHandleW(None).ok()?.into();
+            let about = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                style: CS_DBLCLKS,
+                lpfnWndProc: Some(proc),
+                hInstance: instance,
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                hIcon: LoadIconW(Some(instance), PCWSTR(1 as *const u16)).unwrap_or_default(),
+                lpszClassName: CLASS,
+                ..Default::default()
+            };
+            RegisterClassExW(&about);
+            let theme = app().settings.theme.clone();
+            let mut made = None;
+            // Without a surface of its own the window can let Mica through. Where that is not possible, it is an ordinary one.
+            for style in [WS_EX_NOREDIRECTIONBITMAP, WINDOW_EX_STYLE(0)] {
+                let holder = Rc::new(Holder { window: RefCell::new(None), paint: Cell::new(false), size: Cell::new(false) });
+                let raw = Rc::into_raw(holder.clone());
+                let h = CreateWindowExW(style | WS_EX_APPWINDOW, CLASS, w!("Kept"), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760, None, None, Some(instance), Some(raw as *const _)).ok()?;
+                let canvas = Canvas::new(h, &theme).ok()?;
+                if style.0 == 0 || canvas.glass() {
+                    made = Some((h, canvas, holder));
+                    break;
+                }
+                drop(canvas);
+                _ = DestroyWindow(h);
+            }
+            let (h, canvas, holder) = made?;
+            let scale = canvas.scale();
+            let (sidebar, pane, preview, mut place, maximized, others) = {
+                let a = app();
+                (a.settings.sidebar, a.settings.pane, a.settings.preview, a.settings.place, a.settings.maximized, a.windows.len())
+            };
+            if others > 0 {
+                place = place.map(|[x, y, w, h]| [x + 28 * others as i32, y + 28 * others as i32, w, h]);
+            }
+            let tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX), 0, 0, 0, 0, Some(h), None, Some(instance), None).unwrap_or_default();
+            let tool = TTTOOLINFOW { cbSize: size_of::<TTTOOLINFOW>() as u32, uFlags: TTF_SUBCLASS, hwnd: h, uId: 1, rect: RECT { left: 0, top: 0, right: 32000, bottom: 32000 }, lpszText: PWSTR(-1isize as *mut u16), ..Default::default() };
+            SendMessageW(tips, TTM_ADDTOOLW, None, Some(LPARAM(&tool as *const _ as isize)));
+
+            let mut window = Window {
+                hwnd: h,
+                tips,
+                canvas,
+                look: Look::default(),
+                tabs: Vec::new(),
+                closed: Vec::new(),
+                current: 0,
+                last_tab: 0,
+                width: 0.,
+                height: 0.,
+                sidebar,
+                pane,
+                preview,
+                zones: RefCell::default(),
+                crumbs: RefCell::default(),
+                wanted: RefCell::default(),
+                moving: Cell::new(false),
+                rename_box: Cell::default(),
+                hot: Zone::default(),
+                pressed_zone: Zone::default(),
+                mouse: dot(-1., -1.),
+                pressed: dot(0., 0.),
+                places: Vec::new(),
+                address: Field::default(),
+                search: Field::default(),
+                rename: Field::default(),
+                field: None,
+                renaming: String::new(),
+                hold: Hold::None,
+                marquee: Rect::default(),
+                before: HashSet::new(),
+                jumped: false,
+                grab: 0.,
+                pressed_index: None,
+                single: false,
+                drop_on: None,
+                dropping: false,
+                dragging: false,
+                pictures: HashMap::new(),
+                frame: 0,
+                painted: 0,
+                cut: HashSet::new(),
+                pasted: 0,
+                notice: String::new(),
+                notice_at: 0,
+                notice_good: false,
+                typed: String::new(),
+                typed_at: 0,
+                looking: false,
+                active: true,
+                closing: false,
+                after: Vec::new(),
+            };
+            window.dress();
+            window.find_places();
+            window.open_tabs(open);
+            let look = window.look;
+            *holder.window.borrow_mut() = Some(window);
+            app().windows.push(Win::of(h));
+
+            let kept = place.map(|[x, y, w, t]| RECT { left: x, top: y, right: x + w, bottom: y + t }).filter(|r| r.right - r.left >= 400 && r.bottom - r.top >= 300 && !MonitorFromRect(r, MONITOR_DEFAULTTONULL).is_invalid());
+            let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+            _ = match kept {
+                Some(r) => SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags),
+                None => SetWindowPos(h, None, 0, 0, (1180. * scale) as i32, (760. * scale) as i32, flags | SWP_NOMOVE),
+            };
+            if look.dark {
+                _ = SetWindowTheme(tips, w!("DarkMode_Explorer"), None);
+            }
+            _ = AddClipboardFormatListener(h);
+            let target: IDropTarget = crate::drop::Target::new(h).into();
+            _ = RegisterDragDrop(h, &target);
+            _ = ShowWindow(h, if maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL });
+            _ = SetForegroundWindow(h);
+            Some(Win::of(h))
+        }
+    }
+
+    /// Runs as soon as this window is not in use any more. For everything that shows a menu, a question or another program.
+    pub fn later(&mut self, work: impl FnOnce(HWND) + 'static) {
+        self.after.push(Box::new(work));
+    }
+
+    pub fn redraw(&self) {
+        unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
+    }
+    pub fn timer(&self, id: usize, ms: u32) {
+        unsafe { SetTimer(Some(self.hwnd), id, ms, None) };
+    }
+    pub fn stop_timer(&self, id: usize) {
+        unsafe { _ = KillTimer(Some(self.hwnd), id) }
+    }
+    pub fn win(&self) -> Win {
+        Win::of(self.hwnd)
+    }
+
+    /// Colours, frame and Mica.
+    pub fn dress(&mut self) {
+        let theme = app().settings.theme.clone();
+        self.look = Look::read(&theme);
+        unsafe {
+            let dark = BOOL::from(self.look.dark);
+            _ = DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
+            let mica = if self.look.glass { DWMSBT_MAINWINDOW } else { DWMSBT_NONE };
+            let got = DwmSetWindowAttribute(self.hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &mica as *const _ as *const _, 4).is_ok();
+            if !(got && self.canvas.glass()) {
+                self.look.solid();
+            }
+            if self.look.glass {
+                // Up from the bottom: extended from the top, Windows would draw its own three buttons under ours.
+                _ = DwmExtendFrameIntoClientArea(self.hwnd, &MARGINS { cyBottomHeight: 32000, ..Default::default() });
+            }
+            // The menus of Windows follow light or dark only when asked to, through two functions without a name.
+            if let Ok(library) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
+                && let (Some(allow), Some(flush)) = (GetProcAddress(library, PCSTR(135 as *const u8)), GetProcAddress(library, PCSTR(136 as *const u8)))
+            {
+                let allow: extern "system" fn(i32) -> i32 = std::mem::transmute(allow);
+                let flush: extern "system" fn() = std::mem::transmute(flush);
+                allow(match theme.dark {
+                    None => 1,
+                    Some(true) => 2,
+                    Some(false) => 3,
+                });
+                flush();
+            }
+        }
+        self.redraw();
+    }
+
+    fn from_screen(&self, l: LPARAM) -> Dot {
+        self.to_window(POINT { x: low(l), y: high(l) })
+    }
+    pub fn to_window(&self, mut p: POINT) -> Dot {
+        unsafe { _ = ScreenToClient(self.hwnd, &mut p) }
+        dot(p.x as f32 / self.canvas.scale(), p.y as f32 / self.canvas.scale())
+    }
+    pub fn to_screen(&self, at: Dot) -> POINT {
+        let mut p = POINT { x: (at.x * self.canvas.scale()) as i32, y: (at.y * self.canvas.scale()) as i32 };
+        unsafe { _ = ClientToScreen(self.hwnd, &mut p) }
+        p
+    }
+    pub fn zone_at(&self, p: Dot) -> Zone {
+        self.zones.borrow().iter().rev().find(|z| z.area.has(p)).copied().unwrap_or_default()
+    }
+    pub fn zoomed(&self) -> bool {
+        unsafe { IsZoomed(self.hwnd).as_bool() }
+    }
+    fn track(&self, flags: TRACKMOUSEEVENT_FLAGS) {
+        let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: flags, hwndTrack: self.hwnd, dwHoverTime: 0 };
+        unsafe { _ = TrackMouseEvent(&mut t) }
+    }
+    pub fn captured(&self) -> bool {
+        unsafe { GetCapture() == self.hwnd }
+    }
+
+    /// None: Windows should do what it always does.
+    fn message(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Option<isize> {
+        let at = dot(low(l) as f32 / self.canvas.scale(), high(l) as f32 / self.canvas.scale());
+        let caption = |w: WPARAM| matches!(w.0 as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE);
+        unsafe {
+            match message {
+                WM_NCHITTEST => {
+                    let edge = DefWindowProcW(self.hwnd, message, w, l).0;
+                    if !matches!(edge as u32, HTCLIENT | HTCAPTION | HTSYSMENU | HTMINBUTTON | HTMAXBUTTON | HTCLOSE) {
+                        return Some(edge);
+                    }
+                    if self.looking {
+                        return Some(HTCLIENT as isize);
+                    }
+                    let p = self.from_screen(l);
+                    let hot = self.zone_at(p).hot;
+                    Some(match hot {
+                        Hot::Minimize => HTMINBUTTON,
+                        Hot::Maximize => HTMAXBUTTON, // Windows 11 shows its snap layouts for this answer
+                        Hot::Close => HTCLOSE,
+                        _ if p.y < 5. && !self.zoomed() => HTTOP,
+                        Hot::Drag => HTCAPTION,
+                        _ => HTCLIENT,
+                    } as isize)
+                }
+                WM_NCMOUSEMOVE => {
+                    self.hover(self.from_screen(l));
+                    self.track(TME_LEAVE | TME_NONCLIENT);
+                    caption(w).then_some(0)
+                }
+                WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+                    if self.field.is_some() {
+                        self.focus(None);
+                    }
+                    if !caption(w) {
+                        return None;
+                    }
+                    self.pressed_zone = self.zone_at(self.from_screen(l));
+                    Some(0)
+                }
+                WM_NCLBUTTONUP if caption(w) => {
+                    let was = std::mem::take(&mut self.pressed_zone).hot;
+                    let zoomed = self.zoomed();
+                    match (w.0 as u32, was) {
+                        (HTMINBUTTON, Hot::Minimize) => self.later(|h| _ = ShowWindow(h, SW_MINIMIZE)),
+                        (HTMAXBUTTON, Hot::Maximize) => self.later(move |h| _ = ShowWindow(h, if zoomed { SW_RESTORE } else { SW_MAXIMIZE })),
+                        (HTCLOSE, Hot::Close) => self.close(),
+                        _ => {}
+                    }
+                    Some(0)
+                }
+                WM_NCACTIVATE => {
+                    self.active = w.0 != 0;
+                    if self.active {
+                        let me = self.win();
+                        let mut a = app();
+                        a.windows.retain(|w| *w != me);
+                        a.windows.push(me);
+                    }
+                    self.redraw();
+                    Some(DefWindowProcW(self.hwnd, message, w, LPARAM(-1)).0) // -1: do not paint the old frame
+                }
+                WM_PAINT => {
+                    _ = ValidateRect(Some(self.hwnd), None);
+                    self.paint();
+                    Some(0)
+                }
+                WM_SIZE => {
+                    if w.0 as u32 != SIZE_MINIMIZED {
+                        self.canvas.resize();
+                        self.paint();
+                    }
+                    Some(0)
+                }
+                WM_DPICHANGED => {
+                    let r = *(l.0 as *const RECT);
+                    self.later(move |h| {
+                        _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                        with(h, |w| {
+                            w.canvas.resize();
+                            w.redraw()
+                        });
+                    });
+                    Some(0)
+                }
+                WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
+                    self.dress();
+                    None
+                }
+
+                WM_MOUSEMOVE => {
+                    self.track(TME_LEAVE);
+                    if self.captured() { self.drag(at) } else { self.hover(at) }
+                    Some(0)
+                }
+                WM_MOUSELEAVE | WM_NCMOUSELEAVE => {
+                    if !self.captured() {
+                        self.hot = Zone::default();
+                        self.mouse = dot(-1., -1.);
+                        self.redraw();
+                    }
+                    Some(0)
+                }
+                WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                    self.press(at, message == WM_LBUTTONDBLCLK);
+                    Some(0)
+                }
+                WM_LBUTTONUP => {
+                    if self.captured() {
+                        self.let_go(at);
+                    }
+                    Some(0)
+                }
+                WM_CAPTURECHANGED => {
+                    self.release();
+                    Some(0)
+                }
+                WM_RBUTTONUP => {
+                    self.right_click(at);
+                    Some(0)
+                }
+                WM_MBUTTONUP => {
+                    self.middle_click(at);
+                    Some(0)
+                }
+                WM_XBUTTONUP => {
+                    self.step(w.0 >> 16 & 0xFFFF == 1);
+                    Some(1)
+                }
+                WM_MOUSEWHEEL => {
+                    let notches = (w.0 >> 16 & 0xFFFF) as i16 as f32 / 120.;
+                    if w.0 & 8 != 0 {
+                        if notches.abs() >= 1. {
+                            self.zoom(if notches > 0. { 1 } else { -1 });
+                        }
+                        return Some(0);
+                    }
+                    let mut lines = 3u32;
+                    _ = SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(&mut lines as *mut _ as *mut _), Default::default());
+                    self.scroll_by(-notches * if lines == u32::MAX { self.height * 0.7 } else { lines as f32 * 34. });
+                    Some(0)
+                }
+                WM_SETCURSOR => {
+                    if l.0 as u32 & 0xFFFF != HTCLIENT {
+                        return None;
+                    }
+                    let shape = match self.hot.hot {
+                        Hot::PlaceEdge | Hot::PaneEdge | Hot::ColumnEdge => IDC_SIZEWE,
+                        Hot::Search | Hot::RenameField => IDC_IBEAM,
+                        Hot::Address if self.field == Some(Which::Address) => IDC_IBEAM,
+                        _ => IDC_ARROW,
+                    };
+                    SetCursor(LoadCursorW(None, shape).ok());
+                    Some(1)
+                }
+
+                WM_KEYDOWN | WM_SYSKEYDOWN => self.key(VIRTUAL_KEY(w.0 as u16)).then_some(0),
+                WM_CHAR => {
+                    self.char(w.0 as u16);
+                    Some(0)
+                }
+                WM_SYSCHAR => (w.0 != 32).then_some(0), // no beep for Alt+D and the like
+                WM_SETFOCUS => {
+                    self.redraw();
+                    Some(0)
+                }
+                WM_KILLFOCUS => {
+                    if self.field == Some(Which::Rename) {
+                        self.end_rename(true);
+                    }
+                    self.redraw();
+                    Some(0)
+                }
+                WM_TIMER => {
+                    self.tick(w.0);
+                    Some(0)
+                }
+
+                WM_LISTED => {
+                    self.listed(*take::<Listing>(l));
+                    Some(0)
+                }
+                WM_JOBDONE => {
+                    self.job_done(*take::<jobs::Done>(l));
+                    Some(0)
+                }
+                WM_CHANGED => {
+                    if let Some(t) = self.tabs.iter_mut().find(|t| t.id == w.0) {
+                        t.dirty = true;
+                        self.timer(T_CHANGED, 150);
+                    }
+                    Some(0)
+                }
+                WM_PICTURE => {
+                    let p = take::<Picture>(l);
+                    let bitmap = self.canvas.bitmap(&p);
+                    self.pictures.insert(p.key, Cached { bitmap, used: Cell::new(self.frame), dimensions: p.dimensions });
+                    self.redraw();
+                    Some(0)
+                }
+                WM_CLIPBOARDUPDATE => {
+                    if !shell::clipboard_is_ours() {
+                        self.cut.clear();
+                    }
+                    self.redraw();
+                    Some(0)
+                }
+                WM_DEVICECHANGE => {
+                    let what = w.0 as u32;
+                    if what == DBT_DEVICEQUERYREMOVE && l.0 != 0 && (*(l.0 as *const DEV_BROADCAST_HDR)).dbch_devicetype == DBT_DEVTYP_HANDLE {
+                        let which = (*(l.0 as *const DEV_BROADCAST_HANDLE)).dbch_hdevnotify.0 as isize;
+                        self.tabs.iter_mut().filter(|t| t.watcher.notify == which).for_each(|t| t.watcher.stop()); // let the drive go
+                    }
+                    if matches!(what, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE | DBT_DEVNODES_CHANGED) {
+                        self.ask_drives();
+                    }
+                    Some(1)
+                }
+                WM_NOTIFY => {
+                    if (*(l.0 as *const NMHDR)).code != TTN_GETDISPINFOW {
+                        return None;
+                    }
+                    let info = &mut *(l.0 as *mut NMTTDISPINFOW);
+                    let tip = if self.captured() { "" } else { self.hot.tip };
+                    for (to, from) in info.szText.iter_mut().zip(tip.encode_utf16().take(79).chain([0])) {
+                        *to = from;
+                    }
+                    info.lpszText = PWSTR(info.szText.as_mut_ptr());
+                    Some(0)
+                }
+                WM_CLOSE => {
+                    if self.field == Some(Which::Rename) {
+                        self.end_rename(true);
+                    }
+                    self.remember();
+                    if jobs::running() > 0 {
+                        // Files are still being copied: go out of sight, but finish the work.
+                        self.closing = true;
+                        self.later(|h| _ = ShowWindow(h, SW_HIDE));
+                    } else {
+                        self.later(|h| _ = DestroyWindow(h));
+                    }
+                    Some(0)
+                }
+                _ => None,
+            }
+        }
+    }
+
+    fn tick(&mut self, id: usize) {
+        match id {
+            T_BLINK => self.redraw(),
+            T_MARQUEE => self.drag(self.mouse),
+            T_NOTICE => {
+                self.stop_timer(T_NOTICE);
+                self.redraw();
+            }
+            T_CHANGED => {
+                self.stop_timer(T_CHANGED);
+                for i in 0..self.tabs.len() {
+                    if std::mem::take(&mut self.tabs[i].dirty) && self.tabs[i].query.is_empty() {
+                        self.load(i, true);
+                    }
+                }
+            }
+            T_HOVER => {
+                // A drag rests on a tab: show it.
+                self.stop_timer(T_HOVER);
+                if self.dropping && self.hot.hot == Hot::Tab && self.hot.index != self.current {
+                    self.show(self.hot.index);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.win().tell(WM_CLOSE, 0);
+    }
+
+    pub fn restart(&mut self) {
+        if jobs::running() > 0 {
+            self.say("Files are still being copied. Try again when that is done.", false);
+            return;
+        }
+        self.later(|_| restart(false));
+    }
+
+    pub fn remember(&mut self) {
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let mut a = app();
+        unsafe {
+            _ = GetWindowPlacement(self.hwnd, &mut p);
+            a.settings.maximized = p.showCmd == SW_SHOWMAXIMIZED.0 as u32;
+            if !a.settings.maximized && !IsIconic(self.hwnd).as_bool() {
+                _ = GetWindowRect(self.hwnd, &mut p.rcNormalPosition);
+            }
+        }
+        let r = p.rcNormalPosition;
+        a.settings.place = Some([r.left, r.top, r.right - r.left, r.bottom - r.top]);
+        a.settings.tabs = self.tabs.iter().map(|t| t.path.clone()).collect();
+        a.settings.tab = self.current;
+        (a.settings.sidebar, a.settings.pane, a.settings.preview) = (self.sidebar, self.pane, self.preview);
+        a.settings.save();
+    }
+
+    pub fn updated(&mut self, a: &update::Answer) {
+        if a.asked {
+            match a.what {
+                update::What::Ready => self.say(&format!("Version {} is ready", a.version), true),
+                update::What::Latest => self.say("This is the newest version", true),
+                update::What::Unreachable => self.say("Couldn't reach the updates. Try again later.", false),
+                update::What::Refused => self.say("The update was damaged on the way, so it was not used.", false),
+                update::What::Blocked => self.say("Windows did not let the update replace Kept.exe in its folder.", false),
+            }
+        }
+        self.redraw();
+    }
+
+    // ------------------------------------------------------------ folders and tabs
+
+    pub fn tab(&self) -> &Tab {
+        &self.tabs[self.current]
+    }
+    pub fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.current]
+    }
+
+    pub fn title_of(&self, path: &str) -> String {
+        if path.is_empty() {
+            return "This PC".into();
+        }
+        if path.len() <= 3
+            && let Some(d) = app().drives.iter().find(|d| same_path(&d.place, path))
+        {
+            return d.name.clone();
+        }
+        leaf(path).into()
+    }
+
+    fn set_title(&self) {
+        unsafe { _ = SetWindowTextW(self.hwnd, &h(&format!("{} - Kept", self.title_of(&self.tab().path)))) }
+    }
+
+    pub fn go(&mut self, path: &str) {
+        self.go_to(path, true);
+    }
+
+    fn go_to(&mut self, path: &str, remember: bool) {
+        if self.field == Some(Which::Rename) {
+            self.end_rename(true);
+        }
+        let view = app().settings.view_for(path);
+        let window = self.win();
+        self.search.set("", false);
+        self.field = None;
+        self.stop_timer(T_BLINK);
+        let t = self.tab_mut();
+        let from = std::mem::replace(&mut t.path, path.into());
+        if remember && !same_path(path, &from) {
+            t.back.push(from.clone());
+            t.next.clear();
+        }
+        t.query.clear();
+        t.whole = false;
+        t.view = view;
+        t.items.clear();
+        (t.focus, t.anchor, t.scroll, t.scroll_to) = (None, None, 0., 0.);
+        t.pick.clear();
+        // Going up: point out where we came from.
+        if !from.is_empty() && !same_path(&from, path) && (path.is_empty() || inside(&from, path)) {
+            let mut child = from.as_str();
+            while !parent(child).is_empty() && !same_path(parent(child), path) {
+                child = parent(child);
+            }
+            t.pick.push(child.into());
+        }
+        t.watcher.stop();
+        if !path.is_empty() {
+            t.watcher.start(window, WM_CHANGED, t.id, path);
+        }
+        self.typed.clear();
+        self.looking = false;
+        self.set_title();
+        self.load(self.current, false);
+    }
+
+    pub fn step(&mut self, back: bool) {
+        let t = self.tab_mut();
+        let Some(path) = (if back { t.back.pop() } else { t.next.pop() }) else { return };
+        let here = t.path.clone();
+        if back { t.next.push(here) } else { t.back.push(here) }
+        self.go_to(&path, false);
+    }
+
+    pub fn go_up(&mut self) {
+        let path = self.tab().path.clone();
+        if !path.is_empty() {
+            self.go(parent(&path));
+        }
+    }
+
+    pub fn ask_drives(&self) {
+        drives_in_background(app().home, WM_PLACES);
+    }
+
+    pub fn load(&mut self, index: usize, keep: bool) {
+        let window = self.win();
+        let (hidden, drives) = {
+            let a = app();
+            (a.settings.hidden, a.drives.clone())
+        };
+        let t = &mut self.tabs[index];
+        t.serial += 1;
+        t.loading = true;
+        t.asked = ticks();
+        t.cancel.store(true, Ordering::Relaxed);
+        t.cancel = Arc::new(AtomicBool::new(false));
+        if !keep {
+            t.error = 0;
+        }
+        if t.drives() {
+            t.loading = drives.is_empty();
+            t.items = drives;
+            for (i, item) in t.items.iter_mut().enumerate() {
+                if t.pick.iter().any(|p| same_path(&item.place, p)) {
+                    item.selected = true;
+                    (t.focus, t.anchor) = (Some(i), Some(i));
+                }
+            }
+            t.pick.clear();
+            self.ask_drives();
+        } else if !t.query.is_empty() {
+            let root = if t.everywhere() { String::new() } else { t.path.clone() };
+            search_in_background(window, WM_LISTED, t.id, t.serial, root, t.query.clone(), hidden, t.cancel.clone());
+        } else {
+            list_in_background(window, WM_LISTED, t.id, t.serial, t.path.clone(), hidden, t.view.sort, t.view.down);
+        }
+        self.timer(T_NOTICE, 300); // "Opening" shows only when it takes that long
+        self.redraw();
+    }
+
+    fn listed(&mut self, mut a: Listing) {
+        let Some(index) = self.tabs.iter().position(|t| t.id == a.tab && t.serial == a.serial) else { return };
+        let t = &mut self.tabs[index];
+        t.loading = !a.done;
+        if a.more {
+            t.items.append(&mut a.items);
+            self.redraw();
+            return;
+        }
+        // What is selected stays selected. Only looked at when there is something to keep, as folders can be long.
+        let chosen: HashSet<String> = t.items.iter().filter(|i| i.selected).map(|i| t.path_of(i)).collect();
+        let focused = t.focus.map(|i| t.path_at(i));
+        let anchored = t.anchor.map(|i| t.path_at(i));
+        let was = t.focus;
+        t.error = a.error;
+        t.items = a.items;
+        let pick: HashSet<String> = std::mem::take(&mut t.pick).iter().map(|p| key(p)).collect();
+        let pick_names: HashSet<String> = pick.iter().map(|p| leaf(p).to_string()).collect();
+        let picking = !pick.is_empty();
+        (t.focus, t.anchor) = (None, None);
+        if picking || !chosen.is_empty() || focused.is_some() {
+            for i in 0..t.items.len() {
+                if picking && !pick_names.contains(&t.items[i].name.to_lowercase()) {
+                    continue;
+                }
+                let path = t.path_at(i);
+                if picking {
+                    if pick.contains(&key(&path)) {
+                        t.items[i].selected = true;
+                        if t.focus.is_none() {
+                            (t.focus, t.anchor) = (Some(i), Some(i));
+                        }
+                    }
+                } else {
+                    t.items[i].selected = chosen.contains(&path);
+                    if focused.as_ref() == Some(&path) {
+                        t.focus = Some(i);
+                    }
+                    if anchored.as_ref() == Some(&path) {
+                        t.anchor = Some(i);
+                    }
+                }
+            }
+        }
+        if t.focus.is_none() && !t.items.is_empty() {
+            t.focus = was.map(|w| w.min(t.items.len() - 1)); // what had the focus is gone: stay near it
+        }
+        if index == self.current {
+            let t = &mut self.tabs[index];
+            let focus = t.focus;
+            let next = focus.is_some_and(|f| !t.rename_next.is_empty() && same_path(&t.path_at(f), &t.rename_next));
+            if next {
+                t.rename_next.clear();
+            }
+            if let Some(f) = focus.filter(|_| picking) {
+                self.reveal(f);
+            }
+            if self.field == Some(Which::Rename) && !self.tab().items.iter().any(|i| self.tab().path_of(i) == self.renaming) {
+                self.end_rename(false);
+            }
+            if next {
+                self.start_rename(focus.unwrap());
+            }
+        }
+        self.redraw();
+    }
+
+    /// Sorts again, keeping selection and focus.
+    fn arrange(&mut self) {
+        let t = self.tab_mut();
+        let focused = t.focus.map(|i| t.path_at(i));
+        sort_items(&mut t.items, t.view.sort, t.view.down);
+        t.focus = focused.and_then(|f| (0..t.items.len()).find(|&i| t.path_at(i) == f));
+        t.anchor = t.focus;
+        if let Some(f) = t.focus {
+            self.reveal(f);
+        }
+        self.redraw();
+    }
+
+    pub fn add_tab(&mut self, path: &str, show: bool) {
+        self.last_tab += 1;
+        let mut t = Tab { id: self.last_tab, path: path.into(), view: app().settings.view_for(path), ..Default::default() };
+        if !path.is_empty() {
+            t.watcher.start(self.win(), WM_CHANGED, t.id, path);
+        }
+        self.tabs.push(t);
+        self.load(self.tabs.len() - 1, false);
+        if show {
+            self.show(self.tabs.len() - 1);
+        }
+    }
+
+    pub fn open_tabs(&mut self, wanted: Vec<(String, Option<String>)>) {
+        let first = self.tabs.len();
+        for (folder, file) in wanted {
+            // It is open already: show that tab.
+            if let Some(i) = self.tabs.iter().position(|t| t.query.is_empty() && same_path(&t.path, &folder)).filter(|_| first > 0) {
+                if let Some(f) = &file {
+                    self.tabs[i].pick = vec![f.clone()];
+                    self.load(i, true);
+                }
+                self.show(i);
+                continue;
+            }
+            self.add_tab(&folder, false);
+            let t = self.tabs.last_mut().unwrap();
+            t.pick.extend(file);
+            if first > 0 {
+                self.show(self.tabs.len() - 1);
+            }
+        }
+        if first == 0 {
+            self.show(0);
+        }
+    }
+
+    pub fn close_tab(&mut self, index: usize) {
+        if self.tabs.len() == 1 {
+            self.close();
+            return;
+        }
+        if self.field == Some(Which::Rename) {
+            self.end_rename(true);
+        }
+        let t = self.tabs.remove(index);
+        t.cancel.store(true, Ordering::Relaxed);
+        self.closed.push(t.path.clone());
+        let next = if index < self.current || self.current == self.tabs.len() { self.current - 1 } else { self.current };
+        self.show(next);
+    }
+
+    pub fn show(&mut self, index: usize) {
+        if self.field == Some(Which::Rename) {
+            self.end_rename(true);
+        }
+        self.current = index.min(self.tabs.len() - 1);
+        self.field = None;
+        self.looking = false;
+        self.typed.clear();
+        let query = self.tab().query.clone();
+        self.search.set(&query, false);
+        self.set_title();
+        self.redraw();
+    }
+
+    pub fn open(&mut self, index: usize, new_tab: bool) {
+        let t = self.tab();
+        let Some(item) = t.items.get(index) else { return };
+        let path = t.path_of(item);
+        let target = if item.folder() { Some(path.clone()) } else { shell::link_target(&path) };
+        match target {
+            None => self.later(move |h| shell::open_file(h, &path)),
+            Some(target) if new_tab => self.add_tab(&target, false),
+            Some(target) => self.go(&target),
+        }
+    }
+
+    pub fn open_selected(&mut self) {
+        let which: Vec<usize> = self.tab().items.iter().enumerate().filter(|(_, i)| i.selected).map(|(i, _)| i).collect();
+        if let [one] = which[..] {
+            return self.open(one, false);
+        }
+        if which.len() <= 15 {
+            which.into_iter().for_each(|i| self.open(i, true));
+            return;
+        }
+        self.later(move |handle| {
+            let question = format!("Open all {} items?", which.len());
+            if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONQUESTION) } == IDOK {
+                with(handle, |w| which.into_iter().for_each(|i| w.open(i, true)));
+            }
+        });
+    }
+
+    pub fn drives_changed(&mut self) {
+        self.find_places();
+        let drives = app().drives.clone();
+        for t in self.tabs.iter_mut().filter(|t| t.drives()) {
+            let chosen: Vec<String> = t.items.iter().filter(|i| i.selected).map(|i| i.place.clone()).collect();
+            t.items = drives.clone();
+            t.items.iter_mut().for_each(|i| i.selected = chosen.contains(&i.place));
+            t.focus = t.focus.filter(|_| !t.items.is_empty()).map(|f| f.min(t.items.len() - 1));
+            t.loading = false;
+        }
+        self.redraw();
+    }
+
+    pub fn find_places(&mut self) {
+        let a = app();
+        let place = |name: &str, path: &str| Place { name: name.into(), path: path.into(), ..Default::default() };
+        let line = || Place { line: true, ..Default::default() };
+        let mut places = vec![place("This PC", ""), line()];
+        places.extend(a.settings.pins.iter().map(|p| Place { pinned: true, ..place(leaf(p), p) }));
+        let known = [(&FOLDERID_Desktop, "Desktop"), (&FOLDERID_Downloads, "Downloads"), (&FOLDERID_Documents, "Documents"), (&FOLDERID_Pictures, "Pictures"), (&FOLDERID_Music, "Music"), (&FOLDERID_Videos, "Videos")];
+        for (id, name) in known {
+            let path = known_folder(id);
+            if !path.is_empty() {
+                places.push(place(name, &path));
+            }
+        }
+        let cloud = known_folder(&FOLDERID_SkyDrive);
+        if !cloud.is_empty() && is_folder(&cloud) {
+            places.push(place("OneDrive", &cloud));
+        }
+        places.push(line());
+        places.extend(a.drives.iter().map(|d| place(&d.name, &d.place)));
+        places.push(line());
+        places.push(place("Recycle Bin", "::{645FF040-5081-101B-9F08-00AA002F954E}"));
+        self.places = places;
+    }
+
+    pub fn pin(&mut self, path: &str, on: bool) {
+        {
+            let mut a = app();
+            a.settings.pins.retain(|p| !same_path(p, path));
+            if on {
+                a.settings.pins.push(path.into());
+            }
+            a.settings.save();
+        }
+        self.later(|_| {
+            each(|w| {
+                w.find_places();
+                w.redraw();
+            })
+        });
+    }
+
+    // ------------------------------------------------------------ changing files
+
+    pub fn say(&mut self, text: &str, good: bool) {
+        self.notice = text.into();
+        self.notice_good = good;
+        self.notice_at = ticks();
+        self.timer(T_NOTICE, 6100);
+        self.redraw();
+    }
+
+    pub fn start(&mut self, job: Job) {
+        let window = self.win();
+        jobs::start(Job { window, ..job }, WM_JOBDONE);
+        self.redraw();
+    }
+
+    pub fn new_folder(&mut self) {
+        let t = self.tab();
+        if t.path.is_empty() || !t.query.is_empty() {
+            return;
+        }
+        let folder = t.path.clone();
+        self.start(Job { kind: Kind::NewFolder, folder, names: vec!["New folder".into()], ..Default::default() });
+    }
+
+    pub fn copy_files(&mut self, cut: bool) {
+        let t = self.tab();
+        let paths = if t.drives() { Vec::new() } else { t.selected() };
+        if paths.is_empty() {
+            return;
+        }
+        self.cut.clear();
+        if !shell::put_files(&paths, cut) {
+            self.say("The clipboard is in use by another program. Try again.", false);
+            return;
+        }
+        if cut {
+            self.cut.extend(paths);
+        }
+        self.redraw();
+    }
+
+    pub fn paste_files(&mut self) {
+        let folder = self.tab().path.clone();
+        if folder.is_empty() || !self.tab().query.is_empty() {
+            return;
+        }
+        let Some((data, paths, cut)) = shell::clipboard_files() else { return };
+        if paths.is_empty() {
+            self.later(move |h| _ = shell::drop_with_windows(h, &data, &folder));
+            return;
+        }
+        if cut && same_path(parent(&paths[0]), &folder) {
+            return; // cut and pasted in the same place
+        }
+        self.pasted = if cut { unsafe { GetClipboardSequenceNumber() } } else { 0 };
+        self.start(Job { kind: if cut { Kind::Move } else { Kind::Copy }, paths, folder, ..Default::default() });
+    }
+
+    pub fn delete_files(&mut self, forever: bool) {
+        let t = self.tab();
+        let paths = if t.drives() { Vec::new() } else { t.selected() };
+        if !paths.is_empty() {
+            self.start(Job { kind: if forever { Kind::Destroy } else { Kind::Recycle }, paths, ..Default::default() });
+        }
+    }
+
+    pub fn undo(&mut self) {
+        let last = app().undo.pop();
+        match last {
+            Some(undo) => self.start(Job { kind: Kind::Undo, undo, ..Default::default() }),
+            None => self.say("Nothing to undo", true),
+        }
+    }
+
+    fn job_done(&mut self, a: jobs::Done) {
+        if self.closing {
+            if jobs::running() == 0 {
+                self.later(|h| _ = unsafe { DestroyWindow(h) });
+            }
+            return;
+        }
+        let count = a.undo.len();
+        if count > 0 {
+            app().undo.push(a.undo);
+        }
+        let failed = a.result.is_err();
+        let cancelled = matches!(a.result.0 as u32, 0x800704C7 | 0x80270000);
+        if a.job.kind == Kind::Undo {
+            let good = !a.stopped && !failed;
+            self.say(if good { "Undone" } else { "Not everything could be undone" }, good);
+        } else if failed && !cancelled {
+            let text = error_text(a.result.0 as u32);
+            self.say(if text.is_empty() { "Windows could not do that" } else { &text }, false);
+        } else if a.job.kind == Kind::Recycle && count > 0 {
+            let (items, them) = if count == 1 { ("item", "it") } else { ("items", "them") };
+            self.say(&format!("{count} {items} moved to the Recycle Bin. Ctrl+Z brings {them} back."), true);
+        }
+        if a.job.kind == Kind::Move {
+            // A cut is pasted once.
+            unsafe {
+                if self.pasted != 0 && !failed && !a.stopped && self.pasted == GetClipboardSequenceNumber() {
+                    _ = OleSetClipboard(None);
+                }
+            }
+            self.pasted = 0;
+        }
+        for i in 0..self.tabs.len() {
+            let t = &mut self.tabs[i];
+            if t.path.is_empty() {
+                continue;
+            }
+            let here: Vec<String> = a.made.iter().filter(|p| same_path(parent(p), &t.path)).cloned().collect();
+            if !here.is_empty() && t.query.is_empty() {
+                if a.job.kind == Kind::NewFolder && i == self.current {
+                    t.rename_next = here[0].clone();
+                }
+                t.pick = here;
+            }
+            self.load(i, true);
+        }
+        self.ask_drives();
+    }
+
+    // ------------------------------------------------------------ renaming and searching
+
+    pub fn focus(&mut self, which: Option<Which>) {
+        if self.field == Some(Which::Rename) && which != self.field {
+            self.end_rename(true);
+        }
+        self.field = which;
+        let blink = unsafe { GetCaretBlinkTime() };
+        if which.is_some() && blink != 0 && blink != u32::MAX { self.timer(T_BLINK, blink) } else { self.stop_timer(T_BLINK) }
+        self.redraw();
+    }
+
+    pub fn field_mut(&mut self) -> Option<&mut Field> {
+        match self.field? {
+            Which::Address => Some(&mut self.address),
+            Which::Search => Some(&mut self.search),
+            Which::Rename => Some(&mut self.rename),
+        }
+    }
+
+    pub fn edit_address(&mut self) {
+        let path = self.tab().path.clone();
+        self.address.set(&path, true);
+        self.focus(Some(Which::Address));
+    }
+    pub fn edit_search(&mut self) {
+        self.search.select_all();
+        self.focus(Some(Which::Search));
+    }
+
+    pub fn start_rename(&mut self, index: usize) {
+        let t = self.tab();
+        let Some(item) = t.items.get(index).filter(|_| !t.drives()) else { return };
+        let extensions = app().settings.extensions;
+        let stem = if item.folder() { item.name.as_str() } else { stem(&item.name) };
+        let text = if item.folder() || extensions { item.name.clone() } else { stem.into() };
+        let length = stem.encode_utf16().count();
+        let path = t.path_of(item);
+        self.rename.use_font(if self.tab().view.icons > 0 && self.tab().query.is_empty() { Font::Small } else { Font::Body });
+        self.rename.set(&text, false);
+        self.rename.select(0, length); // the extension stays unless someone means to change it
+        self.renaming = path;
+        self.reveal(index);
+        self.focus(Some(Which::Rename));
+    }
+
+    pub fn end_rename(&mut self, keep: bool) {
+        if self.field != Some(Which::Rename) {
+            return;
+        }
+        self.field = None;
+        self.stop_timer(T_BLINK);
+        self.redraw();
+        let path = std::mem::take(&mut self.renaming);
+        let old = leaf(&path).to_string();
+        let mut name = self.rename.text().trim_end_matches([' ', '.']).trim_start_matches(' ').to_string();
+        if !keep || name.is_empty() {
+            return;
+        }
+        let t = self.tab();
+        let Some(item) = t.items.iter().find(|i| t.path_of(i) == path) else { return };
+        let (folder, selected) = (item.folder(), item.selected);
+        if !folder && !app().settings.extensions {
+            name += extension_of(&old);
+        }
+        if name == old {
+            return;
+        }
+        if !good_name(&name) {
+            self.say("A name can't contain  \\ / : * ? \" < > |", false);
+            return;
+        }
+        let (mut paths, mut names) = (vec![path.clone()], vec![name.clone()]);
+        if selected {
+            // The others get the same name with a number, as in Windows.
+            let start = if folder { name.as_str() } else { stem(&name) };
+            for (i, p) in t.selected().into_iter().filter(|p| *p != path).enumerate() {
+                names.push(numbered(start, i + 1, if is_folder(&p) { "" } else { extension_of(leaf(&p)) }));
+                paths.push(p);
+            }
+        }
+        self.start(Job { kind: Kind::Rename, paths, names, ..Default::default() });
+    }
+
+    pub fn search_changed(&mut self) {
+        let mut query = self.search.text();
+        if words(&query).is_empty() {
+            query.clear();
+        }
+        let current = self.current;
+        let t = self.tab_mut();
+        if t.query == query {
+            return;
+        }
+        let selected = t.selected();
+        t.query = query;
+        (t.scroll, t.scroll_to, t.focus, t.anchor) = (0., 0., None, None);
+        if t.query.is_empty() {
+            t.pick = selected; // back in the folder, keep what was found
+            t.whole = false;
+            t.items.clear();
+        } else {
+            t.items.iter_mut().for_each(|i| i.selected = false);
+        }
+        self.load(current, false);
+    }
+
+    /// This folder, or the whole PC.
+    pub fn set_scope(&mut self, whole: bool) {
+        let current = self.current;
+        let t = self.tab_mut();
+        if t.whole == whole {
+            return;
+        }
+        t.whole = whole;
+        if !t.query.is_empty() {
+            (t.focus, t.anchor, t.scroll, t.scroll_to) = (None, None, 0., 0.);
+            t.items.clear();
+            self.load(current, false);
+        }
+        self.redraw();
+    }
+
+    // ------------------------------------------------------------ views
+
+    pub fn set_view(&mut self, icons: i32) {
+        let t = self.tab_mut();
+        if t.path.is_empty() {
+            return;
+        }
+        t.view.icons = icons;
+        let (path, view, focus) = (t.path.clone(), t.view, t.focus);
+        app().settings.remember(&path, view);
+        if let Some(f) = focus {
+            self.reveal(f);
+        }
+        self.redraw();
+    }
+
+    pub fn toggle_preview(&mut self) {
+        self.preview = !self.preview;
+        if let Some(f) = self.tab().focus.filter(|_| self.tab().chosen() > 0) {
+            self.reveal(f); // the files moved to make room
+        }
+        self.redraw();
+    }
+
+    pub fn set_sort(&mut self, by: Sort, down: bool) {
+        let t = self.tab_mut();
+        (t.view.sort, t.view.down) = (by, down);
+        if !t.path.is_empty() {
+            let (path, view) = (t.path.clone(), t.view);
+            app().settings.remember(&path, view);
+        }
+        self.arrange();
+    }
+
+    pub fn zoom(&mut self, steps: i32) {
+        const SIZES: [i32; 6] = [0, 64, 96, 128, 176, 256];
+        let at = SIZES.iter().rposition(|&s| s <= self.tab().view.icons).unwrap_or(0) as i32;
+        self.set_view(SIZES[(at + steps).clamp(0, 5) as usize]);
+    }
+
+    pub fn reveal(&mut self, index: usize) {
+        let g = self.grid(self.tab());
+        let top = g.top + (index / g.columns) as f32 * g.height;
+        let t = self.tab_mut();
+        if top < t.scroll_to {
+            t.scroll_to = top - 4.;
+        } else if top + g.height > t.scroll_to + g.area.h() {
+            t.scroll_to = top + g.height - g.area.h() + 4.;
+        }
+        self.redraw();
+    }
+
+    pub fn grid(&self, t: &Tab) -> paint::Grid {
+        paint::Grid::of(self, t)
+    }
+
+    pub fn replacing(&self) -> bool {
+        explorer::is_on()
+    }
+}

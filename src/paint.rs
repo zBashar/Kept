@@ -1,0 +1,858 @@
+//! What a window looks like. Everything drawn that can be clicked is also noted as a Zone.
+use crate::app::*;
+use crate::base::*;
+use crate::field::down;
+use crate::files::*;
+use crate::look::*;
+use crate::pictures::{self, Wanted};
+use crate::window::*;
+use crate::{index, jobs, shell};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL;
+use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+const COMPUTER: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+
+/// Where the files are, for painting as well as for the mouse.
+#[derive(Clone, Copy, Default)]
+pub struct Grid {
+    /// Of the files themselves, without the column titles.
+    pub area: Rect,
+    pub columns: usize,
+    pub left: f32,
+    pub width: f32,
+    pub height: f32,
+    pub top: f32,
+    pub all: f32,
+    pub details: bool,
+}
+
+pub const TOP: f32 = TITLE + NAV + TOOLS;
+
+impl Grid {
+    pub fn of(w: &Window, t: &Tab) -> Grid {
+        let (left, right) = (w.sidebar + 4., w.width - 8. - if w.preview { w.pane + 4. } else { 0. });
+        let details = !t.drives() && (t.view.icons == 0 || !t.query.is_empty());
+        let area = rect(left, TOP + if details { HEADER } else { 1. }, right.max(left + 60.), (w.height - STATUS).max(TOP + 60.));
+        let (space, count) = (area.w(), t.items.len());
+        let mut g = Grid { area, columns: 1, details, ..Default::default() };
+        if details {
+            (g.width, g.height, g.left, g.top) = (space - 16., w.look.row, 6., 4.);
+        } else {
+            let icons = t.view.icons as f32;
+            (g.width, g.height) = if t.drives() { (270., 80.) } else { ((icons + 28.).max(96.), icons + 56.) };
+            g.columns = (((space - 24.) / g.width) as usize).max(1);
+            if t.drives() {
+                g.width = g.width.min(space - 24.);
+            } else if count >= g.columns {
+                g.width += (space - 24. - g.columns as f32 * g.width) / g.columns as f32; // share the room that is left
+            }
+            (g.left, g.top) = (8., 8.);
+        }
+        g.all = g.top + count.div_ceil(g.columns) as f32 * g.height + 12.;
+        g
+    }
+
+    /// On screen.
+    pub fn place(&self, t: &Tab, i: usize) -> Rect {
+        let x = self.area.l + self.left + (i % self.columns) as f32 * self.width;
+        let y = self.area.t + self.top + (i / self.columns) as f32 * self.height - t.scroll;
+        rect(x, y, x + self.width, y + self.height)
+    }
+
+    /// Where name, modified, type and size start, and the end. Without room some have no width.
+    pub fn edges(&self) -> [f32; 5] {
+        let (left, right) = (self.area.l + self.left, self.area.l + self.left + self.width);
+        let mut w = app().settings.columns;
+        for least in [1, 0, 2] {
+            if self.width - w.iter().sum::<f32>() < 220. {
+                w[least] = 0.; // the name matters most, then size, date and type
+            }
+        }
+        [left, right - w[2] - w[1] - w[0], right - w[2] - w[1], right - w[2], right]
+    }
+
+    pub fn name(&self, r: Rect) -> Rect {
+        if self.details { rect(r.l + 36., r.t + 2., self.edges()[1], r.b - 2.) } else { rect(r.l + 4., r.b - 42., r.r - 4., r.b - 6.) }
+    }
+}
+
+/// Files that bring their own icon instead of the one of their kind.
+fn own_icon(name: &str) -> bool {
+    [".exe", ".lnk", ".ico", ".url", ".cur", ".ani", ".scr", ".msc", ".appref-ms", ".library-ms"].contains(&extension(name).as_str())
+}
+
+/// Nine colours for folders, each with its name.
+pub const FOLDER_COLORS: [(&str, u32); 9] =
+    [("Red", 0xE5534B), ("Orange", 0xEE8B3A), ("Yellow", 0xEFC044), ("Green", 0x57B26A), ("Teal", 0x3DB4B0), ("Blue", 0x4C8DF0), ("Purple", 0x9A6BE8), ("Pink", 0xE96AA8), ("Grey", 0x8B94A0)];
+
+impl Window {
+    // ------------------------------------------------------------ pictures
+
+    fn picture<'a>(&'a self, path: &str, item: Option<&Item>, size: f32, thumbnail: bool, dimensions: bool) -> Option<&'a Cached> {
+        let folder = item.is_none_or(|i| i.folder());
+        let in_cloud = item.is_some_and(|i| i.in_cloud());
+        let px = (size * self.canvas.scale()).round() as i32;
+        let mut want = Wanted { size: px, path: path.into(), thumbnail, dimensions, folder, in_cloud, ..Default::default() };
+        let by_type = item.filter(|i| !thumbnail && path.len() > 3 && !i.name.is_empty()).filter(|i| if i.folder() { i.attributes & (1 | SYSTEM) == 0 } else { !own_icon(&i.name) || in_cloud });
+        if let Some(i) = by_type {
+            let kind = if i.folder() { "folder".into() } else { format!("file{}", extension(&i.name)) };
+            want.path = format!("C:\\{kind}");
+            want.key = format!("kind|{kind}{}|{px}", if i.folder() { "\\" } else { "" });
+            want.by_type = true;
+        } else {
+            want.key = format!("{path}|{}|{}|{px}{}{}", item.map_or(0, |i| i.modified), item.map_or(0, |i| i.size), if thumbnail { "t" } else { "i" }, if dimensions { "d" } else { "" });
+        }
+        if let Some(found) = self.pictures.get(&want.key) {
+            found.used.set(self.frame);
+            return Some(found);
+        }
+        self.wanted.borrow_mut().push(want);
+        None
+    }
+
+    /// In the middle of the box, never larger than it really is.
+    fn draw_picture(&self, bitmap: Option<&ID2D1Bitmap>, r: Rect, opacity: f32) {
+        let Some(bitmap) = bitmap else { return };
+        let real = unsafe { bitmap.GetPixelSize() };
+        let s = self.canvas.scale();
+        let (w, h) = (real.width as f32 / s, real.height as f32 / s);
+        let fit = (r.w() / w).min(r.h() / h).min(1.);
+        let (w, h) = (w * fit, h * fit);
+        let snap = |v: f32| (v * s).round() / s;
+        let (x, y) = (snap(r.l + (r.w() - w) / 2.), snap(r.t + (r.h() - h) / 2.));
+        self.canvas.image(bitmap, rect(x, y, x + w, y + h), opacity);
+    }
+
+    /// A folder drawn by Kept, for those with a colour of their own.
+    fn draw_folder(&self, r: Rect, color: Color, opacity: f32) {
+        let side = r.w().min(r.h());
+        let (x, y) = (r.l + (r.w() - side) / 2., r.t + (r.h() - side) / 2.);
+        let at = |a: f32, b: f32, c: f32, d: f32| rect(x + a * side, y + b * side, x + c * side, y + d * side);
+        let shade = |m: f32| Color { r: color.r * m, g: color.g * m, b: color.b * m, a: opacity };
+        let light = |m: f32| Color { r: color.r + (1. - color.r) * m, g: color.g + (1. - color.g) * m, b: color.b + (1. - color.b) * m, a: opacity };
+        self.canvas.fill(at(0.04, 0.14, 0.48, 0.5), shade(0.78), side * 0.07);
+        self.canvas.fill(at(0.04, 0.23, 0.96, 0.7), shade(0.78), side * 0.07);
+        self.canvas.fill(at(0.04, 0.33, 0.96, 0.87), light(0.12), side * 0.07);
+        self.canvas.fill(at(0.09, 0.36, 0.91, 0.38), light(0.4), 0.);
+    }
+
+    fn folder_color(&self, path: &str) -> Option<Color> {
+        let a = app();
+        if a.settings.colors.is_empty() {
+            return None;
+        }
+        a.settings.colors.get(&key(path)).map(|&c| rgb(c, 1.))
+    }
+
+    fn draw_item(&self, path: &str, item: &Item, r: Rect, size: f32, large: bool, opacity: f32) {
+        if item.folder()
+            && let Some(c) = self.folder_color(path)
+        {
+            self.draw_folder(r, c, opacity);
+            return;
+        }
+        let picture = (if large { self.picture(path, Some(item), size, true, false) } else { None }).or_else(|| self.picture(path, Some(item), size, false, false)); // the plain icon until the thumbnail is there
+        self.draw_picture(picture.and_then(|p| p.bitmap.as_ref()), r, opacity);
+    }
+
+    /// For the sidebar, the tabs and the drives.
+    fn draw_place(&self, path: &str, r: Rect) {
+        if let Some(c) = self.folder_color(path) {
+            return self.draw_folder(r, c, 1.);
+        }
+        self.draw_picture(self.picture(if path.is_empty() { COMPUTER } else { path }, None, r.w(), false, false).and_then(|p| p.bitmap.as_ref()), r, 1.);
+    }
+
+    // ------------------------------------------------------------ pieces
+
+    fn add(&self, hot: Hot, area: Rect, index: usize, tip: &'static str) {
+        self.zones.borrow_mut().push(Zone { hot, index, area, tip });
+    }
+    fn is(&self, hot: Hot, index: usize) -> bool {
+        self.hot.hot == hot && self.hot.index == index
+    }
+
+    fn button(&self, what: Hot, glyph: u16, r: Rect, tip: &'static str, enabled: bool, on: bool) {
+        let (over, look) = (enabled && self.hot.hot == what, &self.look);
+        let held = over && self.pressed_zone.hot == what;
+        if held || over || on {
+            self.canvas.fill(r, if held { look.press } else { look.hover }, look.radius);
+        }
+        self.canvas.icon(glyph, r, 16., if !enabled { look.faint } else if on { look.accent } else { look.text });
+        if enabled {
+            self.add(what, r, 0, tip);
+        }
+    }
+
+    fn label_button(&self, what: Hot, glyph: u16, label: &str, x: &mut f32, y: f32, tip: &'static str, arrow: bool) {
+        let text = self.canvas.measure(label, Font::Body);
+        let r = rect(*x, y, *x + 34. + text + if arrow { 24. } else { 10. }, y + BUTTON);
+        let look = &self.look;
+        if self.hot.hot == what {
+            self.canvas.fill(r, if self.pressed_zone.hot == what { look.press } else { look.hover }, look.radius);
+        }
+        self.canvas.icon(glyph, rect(*x + 4., y, *x + 32., y + BUTTON), 16., if what == Hot::New { look.accent } else { look.text });
+        self.canvas.text(label, rect(*x + 34., y, *x + 36. + text, y + BUTTON), Font::Body, look.text);
+        if arrow {
+            self.canvas.icon(glyph::CHEVRON_DOWN, rect(r.r - 24., y, r.r - 4., y + BUTTON), 9., look.dim);
+        }
+        self.add(what, r, 0, tip);
+        *x = r.r + 4.;
+    }
+
+    /// A small one with only words. Answers with where it ends.
+    fn pill(&self, what: Hot, index: usize, label: &str, x: f32, y: f32, on: bool, tip: &'static str) -> f32 {
+        let r = rect(x, y, x + self.canvas.measure(label, Font::Small) + 22., y + 26.);
+        let look = &self.look;
+        self.canvas.fill(r, if on { look.accent } else if self.is(what, index) { look.hover } else { look.field }, 13.);
+        if !on {
+            self.canvas.stroke(r, look.field_line, 13., 1.);
+        }
+        self.canvas.text_in(label, r, Font::Small, if on { look.on_accent } else { look.text }, Align::Center, false);
+        self.add(what, r, index, tip);
+        r.r
+    }
+
+    // ------------------------------------------------------------ the whole window
+
+    pub fn paint(&mut self) {
+        let mut r = RECT::default();
+        unsafe { _ = GetClientRect(self.hwnd, &mut r) }
+        if r.right <= 0 || r.bottom <= 0 || self.tabs.is_empty() {
+            return;
+        }
+        (self.width, self.height) = (r.right as f32 / self.canvas.scale(), r.bottom as f32 / self.canvas.scale());
+        let now = ticks();
+        let passed = if self.moving.get() { ((now - self.painted) as f32 / 1000.).min(0.05) } else { 0.016 };
+        self.painted = now;
+        self.moving.set(false);
+        self.frame += 1;
+        if !self.canvas.begin(if self.look.glass { rgb(0, 0.) } else { self.look.base }) {
+            return;
+        }
+        if self.canvas.lost.take() {
+            self.pictures.clear();
+        }
+        self.zones.borrow_mut().clear();
+        self.wanted.borrow_mut().clear();
+
+        let g = self.grid(self.tab());
+        let most = (g.all - g.area.h()).max(0.);
+        let mut moving = false;
+        let t = self.tab_mut();
+        t.scroll_to = t.scroll_to.clamp(0., most);
+        let left = t.scroll_to - t.scroll;
+        if left.abs() < 0.5 {
+            t.scroll = t.scroll_to;
+        } else {
+            t.scroll += left * (1. - (-passed * 22.).exp());
+            moving = true;
+        }
+        t.scroll = t.scroll.clamp(0., most);
+        self.moving.set(moving);
+        if self.looking && (self.tab().drives() || self.tab().focus.is_none()) {
+            self.looking = false;
+        }
+
+        self.paint_title();
+        self.paint_navigation();
+        self.paint_tools();
+        self.paint_places();
+        self.paint_files(&g);
+        if self.preview {
+            self.paint_pane();
+        }
+        self.paint_status();
+        if self.looking {
+            self.paint_look();
+        }
+        if !self.canvas.end() {
+            self.redraw();
+        }
+
+        pictures::want(self.win(), WM_PICTURE, self.wanted.take());
+        if self.pictures.len() > 1500 {
+            // Forget the ones that have not been on screen for longest.
+            let mut ages: Vec<u64> = self.pictures.values().map(|p| p.used.get()).collect();
+            let middle = ages.len() / 2;
+            let old = (*ages.select_nth_unstable(middle).1).min(self.frame - 1);
+            self.pictures.retain(|_, p| p.used.get() > old);
+        }
+        if self.moving.get() {
+            self.redraw();
+        }
+    }
+
+    fn paint_title(&self) {
+        let (c, look) = (&self.canvas, &self.look);
+        self.add(Hot::Drag, rect(0., 0., self.width, TITLE), 0, "");
+        let start = if look.mac { 88. } else { 8. };
+        let end = if look.mac { 12. } else { 3. * CAPTION };
+        let room = self.width - end - 48. - start;
+        let each = (room / self.tabs.len() as f32).clamp(TAB_LEAST, TAB);
+        let mut x = start;
+        for (i, t) in self.tabs.iter().enumerate() {
+            let r = rect(x, 8., (x + each).min(start + room), TITLE);
+            if r.w() < 40. {
+                break;
+            }
+            let on = i == self.current;
+            let over = self.is(Hot::Tab, i) || self.is(Hot::TabClose, i);
+            c.push(r);
+            if on {
+                c.fill(rect(r.l, r.t, r.r, r.b + look.panel_radius), look.bar, look.panel_radius);
+            } else if over {
+                c.fill(r.inset(2., 2.), look.hover, look.radius + 2.);
+            }
+            c.pop();
+            if !on && i + 1 != self.current && !over && i + 1 < self.tabs.len() {
+                c.line(dot(r.r, 18.), dot(r.r, 32.), look.line, 1.);
+            }
+            self.draw_place(&t.path, rect(x + 10., 17., x + 26., 33.));
+            let title = if t.query.is_empty() { self.title_of(&t.path) } else { format!("Search: {}", t.query) };
+            c.text(&title, rect(x + 34., 8., r.r - 34., TITLE), Font::Small, if on { look.text } else { look.dim });
+            self.add(Hot::Tab, r, i, "");
+            let close = rect(r.r - 30., 13., r.r - 6., 37.);
+            if self.is(Hot::TabClose, i) {
+                c.fill(close, look.hover, look.radius);
+            }
+            if on || over {
+                c.icon(glyph::CLOSE, close, 10., look.dim);
+                self.add(Hot::TabClose, close, i, "Close tab (Ctrl+W)");
+            }
+            x = r.r;
+        }
+        self.button(Hot::TabAdd, glyph::ADD, rect(x + 6., 10., x + 36., 40.), "New tab (Ctrl+T)", true, false);
+
+        // The three window buttons are drawn here, but answer as the ones of Windows do, snap layouts included.
+        if look.mac {
+            let any = [Hot::Minimize, Hot::Maximize, Hot::Close].contains(&self.hot.hot);
+            for (i, (what, color, sign)) in [(Hot::Close, 0xEC6A5E, glyph::CLOSE), (Hot::Minimize, 0xF4BE4F, glyph::MINIMIZE), (Hot::Maximize, 0x61C554, glyph::ADD)].into_iter().enumerate() {
+                let x = 22. + i as f32 * 21.;
+                c.circle(dot(x, 21.), 6.5, if self.active || any { rgb(color, 1.) } else { look.press });
+                if !self.active && !any {
+                    c.circle(dot(x, 21.), 6.5, look.line);
+                }
+                if any {
+                    c.icon(sign, rect(x - 7., 14., x + 7., 28.), 7., rgb(0, 0.6));
+                }
+                self.add(what, rect(x - 10.5, 8., x + 10.5, 34.), 0, "");
+            }
+            return;
+        }
+        let size = if self.zoomed() { glyph::RESTORE } else { glyph::MAXIMIZE };
+        for (i, (what, sign)) in [(Hot::Minimize, glyph::MINIMIZE), (Hot::Maximize, size), (Hot::Close, glyph::CLOSE_WINDOW)].into_iter().enumerate() {
+            let r = rect(self.width - (3 - i) as f32 * CAPTION, 0., self.width - (2 - i) as f32 * CAPTION, 34.);
+            let over = self.hot.hot == what;
+            let red = over && what == Hot::Close;
+            if over {
+                c.fill(r, if red { rgb(0xC42B1C, 1.) } else { look.hover }, 0.);
+            }
+            c.icon(sign, r, 10., if red { rgb(0xFFFFFF, 1.) } else if self.active { look.text } else { look.faint });
+            self.add(what, r, 0, "");
+        }
+    }
+
+    fn text_box(&self, r: Rect, on: bool, over: bool) {
+        let (c, look) = (&self.canvas, &self.look);
+        c.fill(r, if on { look.card } else if over { look.hover } else { look.field }, look.radius);
+        if look.mac && on {
+            c.stroke(r, look.accent, look.radius, 2.);
+            return;
+        }
+        c.stroke(r, look.field_line, look.radius, 1.);
+        if on {
+            c.push(rect(r.l, r.b - 2., r.r, r.b));
+            c.fill(r, look.accent, look.radius);
+            c.pop();
+        }
+    }
+
+    fn paint_navigation(&self) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
+        let y = TITLE + 8.;
+        c.fill(rect(0., TITLE, self.width, TITLE + NAV), look.bar, 0.);
+        c.line(dot(0., TITLE + NAV - 0.5), dot(self.width, TITLE + NAV - 0.5), look.line, 1.);
+        let mut x = 8.;
+        let mut next = || {
+            x += 38.;
+            rect(x - 38., y, x - 2., y + BUTTON)
+        };
+        self.button(Hot::Back, glyph::BACK, next(), "Back (Alt+Left)", !t.back.is_empty(), false);
+        self.button(Hot::Forward, glyph::FORWARD, next(), "Forward (Alt+Right)", !t.next.is_empty(), false);
+        self.button(Hot::Up, glyph::UP, next(), "Up one level (Alt+Up)", !t.path.is_empty(), false);
+        self.button(Hot::Refresh, glyph::REFRESH, next(), "Refresh (F5)", true, false);
+
+        let search = (self.width * 0.24).clamp(150., 320.);
+        let bar = rect(x + 6., y, self.width - search - 20., y + BUTTON);
+        let find = rect(self.width - search - 10., y, self.width - 10., y + BUTTON);
+        let editing = self.field == Some(Which::Address);
+        self.text_box(bar, editing, self.hot.hot == Hot::Address);
+        self.add(Hot::Address, bar, 0, "");
+        if editing {
+            self.address.draw(c, look, bar.inset(12., 1.), self.active, "");
+        } else {
+            let mut parts: Vec<(String, String, f32)> = Vec::new();
+            let mut p = t.path.as_str();
+            loop {
+                let name = self.title_of(p);
+                let w = (c.measure(&name, Font::Body) + 14.).min(260.) + 18.;
+                parts.insert(0, (name, p.into(), w));
+                if p.is_empty() {
+                    break;
+                }
+                p = parent(p);
+            }
+            let mut all: f32 = parts.iter().map(|p| p.2).sum();
+            let mut first = 0;
+            while first + 1 < parts.len() && all > bar.w() - 40. {
+                all -= parts[first].2; // the nearest folders matter most
+                first += 1;
+            }
+            let mut at = bar.l + 6.;
+            if first > 0 {
+                c.text_in("\u{2026}", rect(at, bar.t, at + 20., bar.b), Font::Body, look.dim, Align::Center, false);
+                at += 20.;
+            }
+            let mut crumbs = self.crumbs.borrow_mut();
+            crumbs.clear();
+            let last = parts.len() - 1;
+            for (i, (name, path, w)) in parts.into_iter().enumerate().skip(first) {
+                let r = rect(at, bar.t + 3., (at + w - 18.).min(bar.r - 6.), bar.b - 3.);
+                let index = crumbs.len();
+                let drop = self.is_drop(&path);
+                if drop || self.is(Hot::Crumb, index) {
+                    c.fill(r, if drop { look.selected } else { look.hover }, look.radius);
+                }
+                c.text(&name, r.inset(7., 0.), Font::Body, if i == last { look.text } else { look.dim });
+                self.add(Hot::Crumb, r, index, "");
+                crumbs.push(path);
+                at = r.r;
+                if i != last {
+                    c.icon(glyph::CHEVRON_RIGHT, rect(at, bar.t, at + 18., bar.b), 8., look.faint);
+                }
+                at += 18.;
+            }
+        }
+
+        let searching = self.field == Some(Which::Search);
+        self.text_box(find, searching, self.hot.hot == Hot::Search);
+        self.add(Hot::Search, find, 0, "");
+        let hint = if t.path.is_empty() || t.whole { "Search this PC".into() } else { format!("Search {}", self.title_of(&t.path)) };
+        self.search.draw(c, look, rect(find.l + 12., find.t + 1., find.r - 34., find.b - 1.), searching && self.active, &hint);
+        let right = rect(find.r - 32., find.t + 3., find.r - 4., find.b - 3.);
+        if self.search.is_empty() {
+            c.icon(glyph::SEARCH, right, 14., look.dim);
+        } else {
+            self.button(Hot::SearchClear, glyph::CLOSE, right, "Clear (Esc)", true, false);
+        }
+    }
+
+    fn paint_tools(&self) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
+        let y = TITLE + NAV + 6.;
+        let here = !t.path.is_empty() && !t.everywhere();
+        let some = !t.drives() && t.items.iter().any(|i| i.selected);
+        let mut x = 8.;
+        let split = |x: &mut f32| {
+            c.line(dot(*x + 4., y + 6.), dot(*x + 4., y + 26.), look.line, 1.);
+            *x += 12.;
+        };
+        if !t.drives() {
+            if here && t.query.is_empty() {
+                self.label_button(Hot::New, glyph::ADD, "New folder", &mut x, y, "New folder (Ctrl+Shift+N)", false);
+                split(&mut x);
+            }
+            for (what, sign, tip, on) in [
+                (Hot::Cut, glyph::CUT, "Cut (Ctrl+X)", some),
+                (Hot::Copy, glyph::COPY, "Copy (Ctrl+C)", some),
+                (Hot::Paste, glyph::PASTE, "Paste (Ctrl+V)", here && t.query.is_empty() && shell::clipboard_has_files()),
+                (Hot::Rename, glyph::RENAME, "Rename (F2)", some),
+                (Hot::Delete, glyph::DELETE, "Move to the Recycle Bin (Delete)", some),
+            ] {
+                self.button(what, sign, rect(x, y, x + 36., y + BUTTON), tip, on, false);
+                x += 40.;
+            }
+            split(&mut x);
+            self.label_button(Hot::Sort, glyph::SORT, "Sort", &mut x, y, "", true);
+            self.label_button(Hot::View, glyph::GRID, "View", &mut x, y, "", true);
+        }
+        self.button(Hot::More, glyph::MORE, rect(x, y, x + 36., y + BUTTON), "More", true, false);
+        x += 46.;
+        if !t.query.is_empty() && !t.path.is_empty() {
+            x = self.pill(Hot::Scope, 0, "This folder", x, y + 3., !t.whole, "Search only below this folder") + 6.;
+            self.pill(Hot::Scope, 1, "Whole PC", x, y + 3., t.whole, "Search every disk (Ctrl+Shift+F)");
+        }
+        self.button(Hot::Preview, glyph::PANE, rect(self.width - 46., y, self.width - 10., y + BUTTON), "Preview (Alt+P)", true, self.preview);
+    }
+
+    fn is_drop(&self, path: &str) -> bool {
+        self.dropping && !path.is_empty() && self.drop_on.as_ref().is_some_and(|d| same_path(d, path))
+    }
+
+    fn paint_places(&self) {
+        let (c, look) = (&self.canvas, &self.look);
+        let bottom = self.height - STATUS;
+        if look.mac {
+            c.fill(rect(8., TOP, self.sidebar - 2., bottom), look.side, look.panel_radius);
+            c.stroke(rect(8., TOP, self.sidebar - 2., bottom), look.panel_line, look.panel_radius, 1.);
+        }
+        c.push(rect(0., TOP, self.sidebar, bottom));
+        let left = if look.mac { 14. } else { 8. };
+        let mut y = TOP + if look.mac { 8. } else { 4. };
+        for (i, p) in self.places.iter().enumerate() {
+            if p.line {
+                c.line(dot(left + 8., y + 8.), dot(self.sidebar - 12., y + 8.), look.line, 1.);
+                y += 17.;
+                continue;
+            }
+            let r = rect(left, y, self.sidebar - if look.mac { 8. } else { 4. }, y + look.place - 2.);
+            let middle = (r.t + r.b) / 2.;
+            let on = same_path(&p.path, &self.tab().path) && !self.tab().everywhere();
+            if self.is_drop(&p.path) || (on && look.mac) {
+                c.fill(r, look.selected, look.radius);
+            } else if on || self.is(Hot::Place, i) {
+                c.fill(r, look.hover, look.radius);
+            }
+            if on && !look.mac {
+                c.fill(rect(8., middle - 8., 11., middle + 8.), look.accent, 1.5);
+            }
+            self.draw_place(&p.path, rect(left + 12., middle - 8., left + 28., middle + 8.));
+            c.text(&p.name, rect(left + 38., y, r.r - if p.pinned { 26. } else { 8. }, r.b), Font::Body, look.text);
+            if p.pinned {
+                c.icon(glyph::PIN, rect(r.r - 24., y, r.r - 6., r.b), 10., look.faint);
+            }
+            self.add(Hot::Place, r, i, "");
+            y += look.place;
+        }
+        c.pop();
+        self.add(Hot::PlaceEdge, rect(self.sidebar - 2., TOP, self.sidebar + 6., bottom), 0, "");
+    }
+
+    // ------------------------------------------------------------ the files
+
+    fn paint_files(&self, g: &Grid) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
+        let panel = rect(g.area.l, TOP, g.area.r, g.area.b);
+        c.fill(panel, look.panel, look.panel_radius);
+        c.stroke(panel, look.panel_line, look.panel_radius, 1.);
+        self.add(Hot::List, panel, usize::MAX, "");
+        if self.is_drop(&t.path) {
+            c.stroke(panel, look.accent, look.panel_radius, 2.);
+        }
+        let x = g.edges();
+        if g.details {
+            let (y, ends) = (panel.t, panel.t + HEADER);
+            c.push(rect(panel.l, y, panel.r, ends));
+            for (i, name) in ["Name", "Date modified", "Type", "Size"].into_iter().enumerate() {
+                let r = rect(x[i], y + 3., x[i + 1], ends - 3.);
+                if r.w() < 10. {
+                    continue;
+                }
+                if self.is(Hot::Column, i) {
+                    c.fill(r, look.hover, look.radius);
+                }
+                let (inner, align) = if i == 3 { (r.r - 10., Align::Right) } else { (r.r - 22., Align::Left) };
+                c.text_in(name, rect(r.l + if i > 0 { 8. } else { 36. }, r.t, inner, r.b), Font::Small, look.dim, align, false);
+                if t.view.sort as usize == i && t.query.is_empty() {
+                    let m = (r.l + r.r) / 2.;
+                    c.icon(if t.view.down { glyph::CHEVRON_DOWN } else { glyph::CHEVRON_UP }, rect(m - 8., y + 1., m + 8., y + 9.), 7., look.dim);
+                }
+                self.add(Hot::Column, r, i, "");
+            }
+            for i in 1..4 {
+                if x[i + 1] - x[i] >= 10. {
+                    c.line(dot(x[i], y + 9.), dot(x[i], ends - 9.), look.line, 1.);
+                    self.add(Hot::ColumnEdge, rect(x[i] - 4., y, x[i] + 4., ends), i - 1, "");
+                }
+            }
+            c.pop();
+            c.line(dot(panel.l + 1., ends - 0.5), dot(panel.r - 1., ends - 0.5), look.line, 1.);
+        }
+
+        c.push(g.area.inset(1., 1.));
+        let count = t.items.len();
+        let first = (((t.scroll - g.top) / g.height).max(0.) as usize) * g.columns;
+        let last = ((((t.scroll + g.area.h() - g.top) / g.height).max(0.) as usize + 1) * g.columns).min(count);
+        let extensions = app().settings.extensions;
+        for i in first..last {
+            let r = g.place(t, i);
+            if t.drives() {
+                self.paint_drive(i, r);
+            } else if g.details {
+                self.paint_row(i, r, &x, extensions);
+            } else {
+                self.paint_tile(i, r, extensions);
+            }
+        }
+
+        let message = if t.error != 0 {
+            folder_error(t.error)
+        } else if count > 0 || t.drives() {
+            String::new()
+        } else if t.loading {
+            if ticks() - t.asked > 250 { if t.query.is_empty() { "Opening\u{2026}" } else { "Searching\u{2026}" }.into() } else { String::new() }
+        } else if t.query.is_empty() {
+            "This folder is empty".into()
+        } else {
+            "Nothing found".into()
+        };
+        if !message.is_empty() {
+            c.text_in(&message, rect(g.area.l + 20., g.area.t + 40., g.area.r - 20., g.area.t + 70.), Font::Body, look.dim, Align::Center, false);
+        }
+
+        if self.hold == Hold::Marquee {
+            let (m, dy) = (self.marquee, g.area.t - t.scroll);
+            let r = rect(g.area.l + m.l.min(m.r), dy + m.t.min(m.b), g.area.l + m.l.max(m.r), dy + m.t.max(m.b));
+            c.fill(r, alpha(look.accent, 0.15), 2.);
+            c.stroke(r, alpha(look.accent, 0.8), 2., 1.);
+        }
+        c.pop();
+
+        if g.all > g.area.h() + 1. {
+            let wide = self.hold == Hold::Scroll || self.hot.hot == Hot::Scroll;
+            let track = g.area.h() - 8.;
+            let size = (track * g.area.h() / g.all).max(32.);
+            let at = g.area.t + 4. + (track - size) * t.scroll / (g.all - g.area.h()).max(1.);
+            let w = if wide { 6. } else { 2. };
+            c.fill(rect(g.area.r - 4. - w, at, g.area.r - 4., at + size), look.faint, w / 2.);
+            self.add(Hot::Scroll, rect(g.area.r - 14., g.area.t, g.area.r, g.area.b), 0, "");
+        }
+    }
+
+    fn back(&self, index: usize, item: &Item, path: &str, r: Rect, radius: f32) {
+        let (c, look) = (&self.canvas, &self.look);
+        let over = self.is(Hot::List, index) && self.hold != Hold::Marquee;
+        if item.selected || (item.folder() && self.is_drop(path)) {
+            c.fill(r, if over { look.selected_hover } else { look.selected }, radius);
+        } else if over {
+            c.fill(r, look.hover, radius);
+        }
+        if Some(index) == self.tab().focus && self.field.is_none() && self.active && (down(VK_CONTROL) || !item.selected) {
+            c.stroke(r, look.faint, radius, 1.);
+        }
+    }
+
+    fn faded(&self, item: &Item, path: &str) -> f32 {
+        if item.hidden() || (!self.cut.is_empty() && self.cut.contains(path)) { 0.5 } else { 1. }
+    }
+
+    fn paint_rename(&self, r: Rect) {
+        let (c, look) = (&self.canvas, &self.look);
+        self.rename_box.set(r);
+        c.fill(r, look.card, look.radius);
+        c.stroke(r, look.accent, look.radius, 1.);
+        self.rename.draw(c, look, r.inset(6., 1.), self.active, "");
+        self.add(Hot::RenameField, r, 0, "");
+    }
+
+    fn paint_row(&self, index: usize, r: Rect, x: &[f32; 5], extensions: bool) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
+        let item = &t.items[index];
+        let path = t.path_of(item);
+        // Every other row a little darker, as the people who like that style know it.
+        if look.mac && index % 2 == 1 {
+            c.fill(r.inset(0., 0.), look.press, look.radius);
+        }
+        self.back(index, item, &path, r.inset(0., 1.), look.radius);
+        let faded = self.faded(item, &path);
+        let (text, dim) = (fade(look.text, faded), fade(look.dim, faded));
+        let middle = (r.t + r.b) / 2.;
+        self.draw_item(&path, item, rect(r.l + 12., middle - 8., r.l + 28., middle + 8.), 16., false, faded);
+        let name = rect(r.l + 36., r.t + 2., x[1], r.b - 2.);
+        for (i, cell) in [date_text(item.modified), item.kind.to_string(), if item.folder() { String::new() } else { size_text(item.size) }].iter().enumerate() {
+            c.text_in(cell, rect(x[i + 1] + 8., r.t, x[i + 2] - 10., r.b), Font::Small, dim, if i == 2 { Align::Right } else { Align::Left }, false);
+        }
+        if self.renaming == path && self.field == Some(Which::Rename) {
+            return self.paint_rename(rect(name.l - 6., name.t, name.r, name.b));
+        }
+        let shown = shown(item, extensions);
+        let mut line = rect(name.l, name.t, name.r - 8., name.b);
+        if !t.query.is_empty() && !item.place.is_empty() {
+            let w = (c.measure(shown, Font::Body) + 14.).min(line.w() * 0.7);
+            c.text(&item.place, rect(line.l + w, line.t, line.r, line.b), Font::Small, look.faint);
+            line.r = line.l + w - 6.;
+        }
+        c.text(shown, line, Font::Body, text);
+    }
+
+    fn paint_tile(&self, index: usize, r: Rect, extensions: bool) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
+        let item = &t.items[index];
+        let path = t.path_of(item);
+        self.back(index, item, &path, r.inset(2., 2.), look.radius + 2.);
+        let faded = self.faded(item, &path);
+        let size = t.view.icons as f32;
+        let x = (r.l + r.r - size) / 2.;
+        self.draw_item(&path, item, rect(x, r.t + 8., x + size, r.t + 8. + size), size, true, faded);
+        let name = rect(r.l + 8., r.t + size + 13., r.r - 8., r.b - 6.);
+        if self.renaming == path && self.field == Some(Which::Rename) {
+            return self.paint_rename(rect(r.l + 4., name.t, r.r - 4., name.t + 26.));
+        }
+        let (shown, color) = (shown(item, extensions), fade(look.text, faded));
+        if c.measure(shown, Font::Small) <= name.w() {
+            c.text_in(shown, rect(name.l, name.t, name.r, name.t + 18.), Font::Small, color, Align::Center, false);
+        } else {
+            c.text_in(shown, name, Font::Small, color, Align::Center, true);
+        }
+    }
+
+    fn paint_drive(&self, index: usize, r: Rect) {
+        let (c, look) = (&self.canvas, &self.look);
+        let item = &self.tab().items[index];
+        let r = r.inset(4., 4.);
+        c.fill(r, if item.selected { look.selected } else if self.is(Hot::List, index) { look.hover } else { look.field }, look.panel_radius);
+        c.stroke(r, look.field_line, look.panel_radius, 1.);
+        self.draw_place(&item.place, rect(r.l + 14., r.t + 18., r.l + 46., r.t + 50.));
+        let (x, right) = (r.l + 60., r.r - 14.);
+        c.text(&item.name, rect(x, r.t + 8., right, r.t + 28.), Font::Body, look.text);
+        if item.total == 0 {
+            return;
+        }
+        let used = 1. - (item.free as f64 / item.total as f64) as f32;
+        c.fill(rect(x, r.t + 33., right, r.t + 37.), look.line, 2.);
+        c.fill(rect(x, r.t + 33., x + ((right - x) * used).max(4.), r.t + 37.), if used > 0.92 { look.danger } else { look.accent }, 2.);
+        c.text(&format!("{} free of {}", size_text(item.free), size_text(item.total)), rect(x, r.t + 42., right, r.t + 60.), Font::Small, look.dim);
+    }
+
+    // ------------------------------------------------------------ preview, status, quick look
+
+    fn paint_pane(&self) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
+        let panel = rect(self.width - 8. - self.pane, TOP, self.width - 8., self.height - STATUS);
+        c.fill(panel, look.panel, look.panel_radius);
+        c.stroke(panel, look.panel_line, look.panel_radius, 1.);
+        self.add(Hot::PaneEdge, rect(panel.l - 6., TOP, panel.l + 3., panel.b), 0, "");
+        let r = panel.inset(16., 16.);
+        let count = t.chosen();
+        let one = t.items.iter().find(|i| i.selected).filter(|_| count == 1 && !t.drives());
+        c.push(panel);
+        let Some(item) = one else {
+            let size: u64 = t.items.iter().filter(|i| i.selected).map(|i| i.size).sum();
+            let text = if count > 1 { format!("{} selected{}", count_text(count), if size > 0 { format!(", {}", size_text(size)) } else { String::new() }) } else { "Select a file to see it here".into() };
+            c.text_in(&text, rect(r.l, r.t + 20., r.r, r.t + 50.), Font::Body, look.dim, Align::Center, false);
+            c.pop();
+            return;
+        };
+        let path = t.path_of(item);
+        let side = r.w().min((r.h() - 190.).max(80.));
+        let dimensions = self.paint_large(&path, item, rect(r.l, r.t, r.r, r.t + side), 512.);
+        let mut y = r.t + side + 14.;
+        c.text_in(shown(item, app().settings.extensions), rect(r.l, y, r.r, y + 40.), Font::Strong, look.text, Align::Left, true);
+        y += 46.;
+        for (name, value) in [("Type", item.kind.to_string()), ("Size", if item.folder() { String::new() } else { size_text(item.size) }), ("Dimensions", dimensions), ("Modified", date_text(item.modified))] {
+            if value.is_empty() {
+                continue;
+            }
+            c.text(name, rect(r.l, y, r.l + 84., y + 24.), Font::Small, look.dim);
+            c.text(&value, rect(r.l + 88., y, r.r, y + 24.), Font::Small, look.text);
+            y += 24.;
+        }
+        c.pop();
+    }
+
+    fn paint_large(&self, path: &str, item: &Item, r: Rect, size: f32) -> String {
+        if item.folder()
+            && let Some(color) = self.folder_color(path)
+        {
+            let side = r.w().min(r.h()).min(200.);
+            let (x, y) = ((r.l + r.r - side) / 2., (r.t + r.b - side) / 2.);
+            self.draw_folder(rect(x, y, x + side, y + side), color, 1.);
+            return String::new();
+        }
+        let large = self.picture(path, Some(item), size, true, true);
+        let shown = large.or_else(|| self.picture(path, Some(item), 96., false, false));
+        self.draw_picture(shown.and_then(|p| p.bitmap.as_ref()), r, 1.);
+        large.map_or(String::new(), |p| p.dimensions.clone())
+    }
+
+    fn paint_status(&self) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
+        let y = self.height - STATUS;
+        let count = t.chosen();
+        let mut text = format!("{} item{}", count_text(t.items.len()), if t.items.len() == 1 { "" } else { "s" });
+        if count > 0 {
+            text += &format!("     {} selected", count_text(count));
+            if !t.drives() && !t.items.iter().any(|i| i.selected && i.folder()) {
+                text += &format!(", {}", size_text(t.items.iter().filter(|i| i.selected).map(|i| i.size).sum()));
+            }
+        }
+        if t.loading && !t.query.is_empty() {
+            text += "     Searching\u{2026}";
+        }
+        if t.everywhere() {
+            let (names, ready) = index::state();
+            if !app().settings.find {
+                text += "     The list of this PC is off, see More";
+            } else if !ready {
+                text += &format!("     Still reading your disks, {} names so far", count_text(names));
+            }
+        }
+        if jobs::running() > 0 {
+            text += "     Working\u{2026}";
+        }
+        let note = !self.notice.is_empty() && ticks() - self.notice_at < 6000;
+        let color = if !note { look.dim } else if self.notice_good { look.text } else { look.warn };
+        c.text(if note { &self.notice } else { &text }, rect(self.sidebar + 14., y, self.width - 100., self.height), Font::Small, color);
+        if app().update.is_some() {
+            let words = "Restart to update";
+            let w = c.measure(words, Font::Small) + 20.;
+            let r = rect(self.width - 90. - w, y + 3., self.width - 90., self.height - 3.);
+            c.fill(r, look.accent, look.radius);
+            c.text_in(words, r, Font::Small, look.on_accent, Align::Center, false);
+            self.add(Hot::Restart, r, 0, "A new version is ready. Your tabs come back.");
+        }
+        if t.path.is_empty() || !t.query.is_empty() {
+            return;
+        }
+        self.button(Hot::ViewList, glyph::LIST, rect(self.width - 72., y + 3., self.width - 44., self.height - 3.), "Details (Ctrl+Shift+6)", true, t.view.icons == 0);
+        self.button(Hot::ViewGrid, glyph::GRID, rect(self.width - 40., y + 3., self.width - 12., self.height - 3.), "Large icons (Ctrl+Shift+2)", true, t.view.icons != 0);
+    }
+
+    /// The space bar: the selected file, large.
+    fn paint_look(&self) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
+        let Some(item) = t.focus.and_then(|f| t.items.get(f)) else { return };
+        let path = t.path_of(item);
+        let all = rect(0., 0., self.width, self.height);
+        self.zones.borrow_mut().clear();
+        self.add(Hot::Look, all, 0, "");
+        c.fill(all, look.scrim, 0.);
+        let card = rect(self.width * 0.08, self.height * 0.06, self.width * 0.92, self.height * 0.94);
+        c.fill(card, look.card, look.panel_radius);
+        c.stroke(card, look.line, look.panel_radius, 1.);
+        let r = rect(card.l + 20., card.t + 20., card.r - 20., card.b - 60.);
+        let size = (r.w().max(r.h()).clamp(256., 1600.) / 256.).round() * 256.;
+        let dimensions = self.paint_large(&path, item, r, size);
+        let mut about = item.kind.to_string();
+        if !item.folder() {
+            about += &format!("     {}", size_text(item.size));
+        }
+        if !dimensions.is_empty() {
+            about += &format!("     {dimensions}");
+        }
+        c.text_in(&item.name, rect(card.l + 20., card.b - 52., card.r - 20., card.b - 30.), Font::Strong, look.text, Align::Center, false);
+        c.text_in(&about, rect(card.l + 20., card.b - 30., card.r - 20., card.b - 10.), Font::Small, look.dim, Align::Center, false);
+    }
+}
+
+fn shown(i: &Item, extensions: bool) -> &str {
+    if i.folder() {
+        return &i.name;
+    }
+    let e = extension_of(&i.name);
+    // Windows never shows these two.
+    if !extensions || e.eq_ignore_ascii_case(".lnk") || e.eq_ignore_ascii_case(".url") { stem(&i.name) } else { &i.name }
+}
+
+fn folder_error(code: u32) -> String {
+    match WIN32_ERROR(code) {
+        ERROR_ACCESS_DENIED => "You don't have permission to open this folder.".into(),
+        ERROR_PATH_NOT_FOUND | ERROR_FILE_NOT_FOUND | ERROR_INVALID_NAME | ERROR_DIRECTORY => "This folder is no longer here.".into(),
+        ERROR_NOT_READY => "There is no disk in this drive.".into(),
+        ERROR_BAD_NETPATH | ERROR_BAD_NET_NAME => "The network folder can't be reached.".into(),
+        _ => error_text(code),
+    }
+}

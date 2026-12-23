@@ -1,0 +1,521 @@
+//! The names of everything on this PC's own disks, kept in memory, so that a search answers while someone types.
+//!
+//! The list is read from the disks once, saved in a file, and kept true by the change notices of Windows. A changed folder
+//! is simply read again and compared, which covers every kind of change with one piece of code.
+use crate::base::*;
+use crate::files::{FOLDER, HIDDEN, LINK, SYSTEM, each_entry};
+use memchr::memmem::Finder;
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, RwLock};
+use std::time::Duration;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Threading::*;
+
+const NONE: u32 = u32::MAX;
+const F_FOLDER: u8 = 1;
+/// Belongs to Windows or to programs: found, but after someone's own files.
+const F_DEEP: u8 = 2;
+const F_GONE: u8 = 4;
+
+#[derive(Default)]
+struct Names {
+    text: Vec<u8>,
+    start: Vec<u32>,
+    parent: Vec<u32>,
+    flags: Vec<u8>,
+    /// Folders by the hash of their path.
+    folders: HashMap<u64, u32>,
+}
+
+static ALL: RwLock<Option<Names>> = RwLock::new(None);
+static READY: AtomicBool = AtomicBool::new(false);
+static COUNT: AtomicUsize = AtomicUsize::new(0);
+static ON: AtomicBool = AtomicBool::new(false);
+static CHANGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static ROUND: AtomicU32 = AtomicU32::new(0);
+
+fn hash(path: &str) -> u64 {
+    let mut value = 0xcbf29ce484222325u64;
+    for b in key(path).bytes() {
+        value = (value ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    value
+}
+
+fn deep(name: &str, attributes: u32, above: u8, top: bool) -> bool {
+    if above & F_DEEP != 0 {
+        return true;
+    }
+    if top {
+        return ["windows", "program files", "program files (x86)", "programdata", "recovery", "perflogs", "msys64"].contains(&name.to_lowercase().as_str());
+    }
+    attributes & FOLDER != 0 && (name.eq_ignore_ascii_case("AppData") || name == "node_modules" || (name.starts_with('.') && name.len() > 1) || attributes & (HIDDEN | SYSTEM) == HIDDEN | SYSTEM)
+}
+
+/// Not worth a place in the list: what Windows keeps for itself.
+fn skipped(attributes: u32, top: bool) -> bool {
+    top && attributes & SYSTEM != 0 && attributes & HIDDEN != 0
+}
+
+impl Names {
+    fn len(&self) -> usize {
+        self.start.len()
+    }
+    fn name(&self, i: usize) -> &str {
+        let end = self.start.get(i + 1).map_or(self.text.len(), |&e| e as usize);
+        // Only whole names were ever added.
+        unsafe { std::str::from_utf8_unchecked(&self.text[self.start[i] as usize..end]) }
+    }
+    fn add(&mut self, parent: u32, name: &str, flags: u8) -> u32 {
+        let id = self.len() as u32;
+        self.start.push(self.text.len() as u32);
+        self.text.extend_from_slice(name.as_bytes());
+        self.parent.push(parent);
+        self.flags.push(flags);
+        id
+    }
+    /// None when it or something above it is gone.
+    fn path(&self, i: usize) -> Option<String> {
+        let mut parts = Vec::new();
+        let mut at = i as u32;
+        while at != NONE {
+            if self.flags[at as usize] & F_GONE != 0 {
+                return None;
+            }
+            parts.push(self.name(at as usize));
+            at = self.parent[at as usize];
+        }
+        let mut out = String::new();
+        for p in parts.into_iter().rev() {
+            if !out.is_empty() && !out.ends_with('\\') {
+                out.push('\\');
+            }
+            out.push_str(p);
+        }
+        Some(out)
+    }
+    fn below(&self, i: usize, folder: u32) -> bool {
+        let mut at = self.parent[i];
+        while at != NONE {
+            if at == folder {
+                return true;
+            }
+            at = self.parent[at as usize];
+        }
+        false
+    }
+}
+
+// ---------------------------------------------------------------- finding
+
+struct Word<'a> {
+    text: &'a str,
+    wild: bool,
+    find: Finder<'a>,
+}
+
+/// Lower is better.
+fn score(name: &str, words: &[Word], flags: u8) -> u32 {
+    let mut total = 0;
+    for w in words {
+        if w.wild {
+            total += 30;
+            continue;
+        }
+        let at = w.find.find(name.as_bytes()).unwrap_or(0);
+        total += if name.len() == w.text.len() || (at == 0 && stem(name).len() == w.text.len()) {
+            0
+        } else if at == 0 {
+            10
+        } else if !name.as_bytes()[at - 1].is_ascii_alphanumeric() && name.as_bytes()[at - 1] < 128 {
+            20
+        } else {
+            40
+        };
+    }
+    total * 4 + (name.len() as u32).min(120) / 2 + if flags & F_DEEP != 0 { 2000 } else { 0 } + if flags & F_FOLDER != 0 { 0 } else { 2 }
+}
+
+/// The best fits, best first. `under` empty: everywhere. The words are folded already, see `base::words`.
+pub fn find(words: &[String], under: &str, most: usize) -> Vec<String> {
+    let guard = ALL.read().unwrap();
+    let Some(all) = guard.as_ref() else { return Vec::new() };
+    if words.is_empty() || !ON.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    let folder = if under.is_empty() {
+        NONE
+    } else {
+        match all.folders.get(&hash(under)) {
+            Some(&f) => f,
+            None => return Vec::new(),
+        }
+    };
+    let threads = if all.len() < 20000 { 1 } else { cores() };
+    let part = all.len() / threads + 1;
+    let mut found: Vec<(u32, u32)> = std::thread::scope(|s| {
+        let work: Vec<_> = (0..threads)
+            .map(|t| {
+                s.spawn(move || {
+                    let words: Vec<Word> = words.iter().map(|w| Word { text: w, wild: w.contains(['*', '?']), find: Finder::new(w.as_str()) }).collect();
+                    let mut best = BinaryHeap::with_capacity(most.min(5000) + 1);
+                    let mut folded = String::with_capacity(300);
+                    for i in t * part..((t + 1) * part).min(all.len()) {
+                        if all.flags[i] & F_GONE != 0 || all.parent[i] == NONE {
+                            continue;
+                        }
+                        fold_into(all.name(i), &mut folded);
+                        if !words.iter().all(|w| if w.wild { wild(folded.as_bytes(), w.text.as_bytes()) } else { w.find.find(folded.as_bytes()).is_some() }) {
+                            continue;
+                        }
+                        let rank = score(&folded, &words, all.flags[i]);
+                        if best.len() >= most && best.peek().is_some_and(|&(worst, _)| worst <= rank) {
+                            continue;
+                        }
+                        if folder != NONE && !all.below(i, folder) {
+                            continue;
+                        }
+                        best.push((rank, i as u32));
+                        if best.len() > most {
+                            best.pop();
+                        }
+                    }
+                    best.into_vec()
+                })
+            })
+            .collect();
+        work.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    found.sort_unstable();
+    found.into_iter().filter_map(|(_, i)| all.path(i as usize)).take(most).collect()
+}
+
+/// How many names there are, and whether every disk has been read.
+pub fn state() -> (usize, bool) {
+    (COUNT.load(Ordering::Relaxed), READY.load(Ordering::Relaxed))
+}
+
+// ---------------------------------------------------------------- reading the disks
+
+struct Queue {
+    own: VecDeque<(String, u32, u8)>,
+    deep: VecDeque<(String, u32, u8)>,
+    busy: usize,
+}
+
+/// Reads everything below these folders. With `live` the list can be searched while it grows.
+fn read_all(names: &RwLock<Option<Names>>, first: Vec<(String, u32, u8)>, gentle: bool, live: bool, round: u32) {
+    let queue = Mutex::new(Queue { own: first.into(), deep: VecDeque::new(), busy: 0 });
+    let more = Condvar::new();
+    std::thread::scope(|s| {
+        for _ in 0..if gentle { 2 } else { cores().min(8) } {
+            s.spawn(|| {
+                unsafe { _ = SetThreadPriority(GetCurrentThread(), if gentle { THREAD_MODE_BACKGROUND_BEGIN } else { THREAD_PRIORITY_BELOW_NORMAL }) }
+                let mut buffer = Vec::new();
+                loop {
+                    let next = {
+                        let mut q = queue.lock().unwrap();
+                        loop {
+                            if ROUND.load(Ordering::Relaxed) != round {
+                                more.notify_all();
+                                return;
+                            }
+                            // Someone's own folders first, so they can be found soonest.
+                            if let Some(n) = q.own.pop_front().or_else(|| q.deep.pop_front()) {
+                                q.busy += 1;
+                                break n;
+                            }
+                            if q.busy == 0 {
+                                more.notify_all();
+                                return;
+                            }
+                            q = more.wait(q).unwrap();
+                        }
+                    };
+                    let (path, id, above) = next;
+                    let top = path.len() <= 3;
+                    let mut here: Vec<(String, u8, bool)> = Vec::new();
+                    each_entry(&path, &mut buffer, |e| {
+                        let name = String::from_utf16_lossy(e.name);
+                        if !skipped(e.attributes, top) {
+                            let folder = e.attributes & FOLDER != 0;
+                            let flags = if folder { F_FOLDER } else { 0 } | if deep(&name, e.attributes, above, top) { F_DEEP } else { 0 };
+                            here.push((name, flags, folder && e.attributes & LINK == 0));
+                        }
+                        true
+                    });
+                    let mut below = Vec::new();
+                    if !here.is_empty() {
+                        let mut guard = names.write().unwrap();
+                        let Some(all) = guard.as_mut() else { return };
+                        for (name, flags, enter) in here {
+                            let child = all.add(id, &name, flags);
+                            if enter {
+                                let whole = join(&path, &name);
+                                all.folders.insert(hash(&whole), child);
+                                below.push((whole, child, flags));
+                            }
+                        }
+                        if live {
+                            COUNT.store(all.len(), Ordering::Relaxed);
+                        }
+                    }
+                    let mut q = queue.lock().unwrap();
+                    for b in below {
+                        if b.2 & F_DEEP != 0 { q.deep.push_back(b) } else { q.own.push_back(b) }
+                    }
+                    q.busy -= 1;
+                    drop(q);
+                    more.notify_all();
+                }
+            });
+        }
+    });
+}
+
+fn own_drives() -> Vec<String> {
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8).filter(|i| mask & (1 << i) != 0).map(|i| format!("{}:\\", (b'A' + i) as char)).filter(|d| unsafe { GetDriveTypeW(&h(d)) } == 3 /* DRIVE_FIXED */).collect()
+}
+
+/// Reads again the folders in which something changed.
+fn catch_up(changed: &HashSet<String>, round: u32) {
+    let mut fresh = Vec::new();
+    {
+        let guard = ALL.read().unwrap();
+        let Some(all) = guard.as_ref() else { return };
+        let mut wanted: HashMap<u32, (String, HashMap<String, u32>)> = HashMap::new();
+        for path in changed {
+            if let Some(&id) = all.folders.get(&hash(path)) {
+                wanted.insert(id, (path.clone(), HashMap::new()));
+            }
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        for i in 0..all.len() {
+            if all.flags[i] & F_GONE == 0
+                && let Some((_, children)) = wanted.get_mut(&all.parent[i])
+            {
+                children.insert(all.name(i).to_string(), i as u32);
+            }
+        }
+        fresh.extend(wanted);
+    }
+    let mut buffer = Vec::new();
+    let mut enter = Vec::new();
+    for (id, (path, mut known)) in fresh {
+        let mut new = Vec::new();
+        let top = path.len() <= 3;
+        let above = ALL.read().unwrap().as_ref().map_or(0, |a| a.flags[id as usize]);
+        let error = each_entry(&path, &mut buffer, |e| {
+            let name = String::from_utf16_lossy(e.name);
+            if known.remove(&name).is_none() && !skipped(e.attributes, top) {
+                let folder = e.attributes & FOLDER != 0;
+                let flags = if folder { F_FOLDER } else { 0 } | if deep(&name, e.attributes, above, top) { F_DEEP } else { 0 };
+                new.push((name, flags, folder && e.attributes & LINK == 0));
+            }
+            true
+        });
+        if error != 0 && exists(&path) {
+            continue; // busy or locked: what is known stays
+        }
+        let mut guard = ALL.write().unwrap();
+        let Some(all) = guard.as_mut() else { return };
+        for gone in known.values() {
+            all.flags[*gone as usize] |= F_GONE;
+        }
+        for (name, flags, go) in new {
+            let child = all.add(id, &name, flags);
+            if go {
+                let whole = join(&path, &name);
+                all.folders.insert(hash(&whole), child);
+                enter.push((whole, child, flags));
+            }
+        }
+        COUNT.store(all.len(), Ordering::Relaxed);
+    }
+    if !enter.is_empty() {
+        read_all(&ALL, enter, false, true, round);
+    }
+}
+
+fn watch(drive: String, round: u32) {
+    std::thread::spawn(move || unsafe {
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        let Ok(folder) = CreateFileW(&h(&drive), FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) else { return };
+        let mut buffer = vec![0u32; 64 * 1024];
+        while ROUND.load(Ordering::Relaxed) == round {
+            let mut got = 0;
+            let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME;
+            if ReadDirectoryChangesW(folder, buffer.as_mut_ptr() as *mut _, (buffer.len() * 4) as u32, true, what, Some(&mut got), None, None).is_err() {
+                break;
+            }
+            let mut folders = Vec::new();
+            let mut at = buffer.as_ptr() as *const u8;
+            while got != 0 {
+                let info = &*(at as *const FILE_NOTIFY_INFORMATION);
+                let name = String::from_utf16_lossy(std::slice::from_raw_parts(info.FileName.as_ptr(), info.FileNameLength as usize / 2));
+                let above = parent(&join(&drive, &name)).to_string();
+                if folders.last() != Some(&above) {
+                    folders.push(above);
+                }
+                if info.NextEntryOffset == 0 {
+                    break;
+                }
+                at = at.add(info.NextEntryOffset as usize);
+            }
+            CHANGED.lock().unwrap().append(&mut folders);
+        }
+        _ = windows::Win32::Foundation::CloseHandle(folder);
+    });
+}
+
+// ---------------------------------------------------------------- the file
+
+const MARK: &[u8; 8] = b"KEPT0001";
+
+fn saved() -> String {
+    join(&crate::settings::folder(), "names.bin")
+}
+
+fn save() {
+    let guard = ALL.read().unwrap();
+    let Some(all) = guard.as_ref() else { return };
+    let mut out = Vec::with_capacity(all.text.len() + all.len() * 9 + all.folders.len() * 12 + 64);
+    out.extend_from_slice(MARK);
+    for n in [all.text.len(), all.len(), all.folders.len()] {
+        out.extend_from_slice(&(n as u64).to_le_bytes());
+    }
+    out.extend_from_slice(&all.text);
+    all.start.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+    all.parent.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+    out.extend_from_slice(&all.flags);
+    for (k, v) in &all.folders {
+        out.extend_from_slice(&k.to_le_bytes());
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    drop(guard);
+    let fresh = saved() + ".new";
+    if std::fs::write(&fresh, out).is_ok() {
+        _ = std::fs::rename(&fresh, saved());
+    }
+}
+
+fn load() -> Option<Names> {
+    let bytes = std::fs::read(saved()).ok()?;
+    let number = |at: usize| bytes.get(at..at + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()) as usize);
+    if bytes.get(..8)? != MARK {
+        return None;
+    }
+    let (text, count, folders) = (number(8)?, number(16)?, number(24)?);
+    if text > bytes.len() || count > bytes.len() || folders > bytes.len() || bytes.len() != 32 + text + count * 9 + folders * 12 {
+        return None;
+    }
+    let mut at = 32;
+    let mut part = |n: usize| {
+        at += n;
+        &bytes[at - n..at]
+    };
+    let four = |b: &[u8]| -> Vec<u32> { b.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect() };
+    let names = Names {
+        text: part(text).to_vec(),
+        start: four(part(count * 4)),
+        parent: four(part(count * 4)),
+        flags: part(count).to_vec(),
+        folders: part(folders * 12).as_chunks::<12>().0.iter().map(|c| (u64::from_le_bytes(c[..8].try_into().unwrap()), u32::from_le_bytes(c[8..].try_into().unwrap()))).collect(),
+    };
+    // A damaged file must never lead outside the lists or round in circles.
+    let right = std::str::from_utf8(&names.text).is_ok_and(|t| names.start.iter().all(|&s| t.is_char_boundary(s as usize)))
+        && names.start.is_sorted()
+        && names.parent.iter().enumerate().all(|(i, &p)| p == NONE || (p as usize) < i)
+        && names.folders.values().all(|&v| (v as usize) < count);
+    right.then_some(names)
+}
+
+fn age() -> Duration {
+    std::fs::metadata(saved()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or(Duration::MAX)
+}
+
+// ---------------------------------------------------------------- starting and stopping
+
+fn read_drives(gentle: bool, live: bool, round: u32) {
+    let mut names = Names::default();
+    let mut first = Vec::new();
+    for drive in own_drives() {
+        let id = names.add(NONE, &drive, F_FOLDER);
+        names.folders.insert(hash(&drive), id);
+        first.push((drive, id, 0));
+    }
+    if live {
+        *ALL.write().unwrap() = Some(names);
+        read_all(&ALL, first, gentle, true, round);
+    } else {
+        let own = RwLock::new(Some(names));
+        read_all(&own, first, gentle, false, round);
+        if ROUND.load(Ordering::Relaxed) == round {
+            *ALL.write().unwrap() = own.into_inner().unwrap();
+        }
+    }
+}
+
+/// Switches the list on or off. Off also forgets it.
+pub fn switch(on: bool) {
+    if ON.swap(on, Ordering::Relaxed) == on {
+        return;
+    }
+    let round = ROUND.fetch_add(1, Ordering::Relaxed) + 1;
+    READY.store(false, Ordering::Relaxed);
+    if !on {
+        std::thread::spawn(|| {
+            *ALL.write().unwrap() = None;
+            COUNT.store(0, Ordering::Relaxed);
+            _ = std::fs::remove_file(saved());
+        });
+        return;
+    }
+    std::thread::spawn(move || {
+        for drive in own_drives() {
+            watch(drive, round);
+        }
+        let mut old = false;
+        if let Some(names) = load() {
+            COUNT.store(names.len(), Ordering::Relaxed);
+            *ALL.write().unwrap() = Some(names);
+            READY.store(true, Ordering::Relaxed);
+            old = true;
+            std::thread::sleep(Duration::from_secs(4)); // the window comes first
+        }
+        let still = || ROUND.load(Ordering::Relaxed) == round;
+        if !old || age() > Duration::from_secs(3600) {
+            read_drives(old, !old, round);
+        }
+        if !still() {
+            return;
+        }
+        COUNT.store(ALL.read().unwrap().as_ref().map_or(0, |a| a.len()), Ordering::Relaxed);
+        READY.store(true, Ordering::Relaxed);
+        save();
+        let (mut unsaved, mut last) = (0, ticks());
+        while still() {
+            std::thread::sleep(Duration::from_millis(700));
+            let changed: HashSet<String> = std::mem::take(&mut *CHANGED.lock().unwrap()).into_iter().collect();
+            if !changed.is_empty() {
+                unsaved += changed.len();
+                catch_up(&changed, round);
+            }
+            if unsaved > 0 && ticks() - last > 10 * 60 * 1000 {
+                save();
+                (unsaved, last) = (0, ticks());
+            }
+        }
+    });
+}
+
+/// Before the program ends, so that the next start knows the last changes.
+pub fn finish() {
+    if ON.load(Ordering::Relaxed) && READY.load(Ordering::Relaxed) {
+        save();
+    }
+}

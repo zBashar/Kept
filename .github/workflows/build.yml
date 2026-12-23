@@ -1,6 +1,6 @@
 # Builds every push, tests it on Windows, tries the real window there, and publishes from two branches:
 #   test  a test version, for copies with "Test versions" on. It replaces the test version before it.
-#   main  a release for everyone, when the version in src/version.h is new and does not start with "0.". Otherwise nothing.
+#   main  a release for everyone, when the version in Cargo.toml is new and does not start with "0.". Otherwise nothing.
 # Copies can only find updates while the repository is public.
 name: build
 on:
@@ -21,19 +21,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v=$(sed -n 's/#define APP_VERSION "\(.*\)"/\1/p' src/version.h)
-          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No version in src/version.h"; exit 1; }
-          grep -qx "#define APP_VERSION_W L\"$v\"" src/version.h && grep -qx "#define APP_NUMBERS ${v//./,},0" src/version.h || { echo "The three lines in src/version.h do not match"; exit 1; }
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No version in Cargo.toml"; exit 1; }
           if gh release view "v$v" >/dev/null 2>&1; then new=false; else new=true; fi
           publish=false
           if [ "$GITHUB_REF" = refs/heads/main ] && [[ $v != 0.* ]]; then publish=$new; fi
           if [ "$GITHUB_REF" = refs/heads/test ]; then
-            [ $new = true ] || { echo "$v is already released. Raise src/version.h first, or nobody will see this as newer."; exit 1; }
-            n=$GITHUB_RUN_NUMBER; publish=true
-            sed -i "s/$v\"/$v-test.$n\"/; s/${v//./,},0/${v//./,},$n/" src/version.h; v=$v-test.$n
+            [ $new = true ] || { echo "$v is already released. Raise the version in Cargo.toml first, or nobody will see this as newer."; exit 1; }
+            publish=true; v=$v-test.$GITHUB_RUN_NUMBER
+            sed -i "s/^version = .*/version = \"$v\"/" Cargo.toml
           fi
-          cat src/version.h; echo "version=$v" >> "$GITHUB_OUTPUT"; echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "version=$v" | tee -a "$GITHUB_OUTPUT"; echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - run: rustup target add x86_64-pc-windows-gnu
       - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ hashFiles('Cargo.lock', 'src/**') }}
+          restore-keys: rust-
       - run: ./build.sh test
       - run: printf '{"version":"%s","sha256":"%s"}\n' "${{ steps.version.outputs.version }}" "$(sha256sum build/Kept.exe | cut -d' ' -f1)" | tee build/kept.json
       - uses: actions/upload-artifact@v7
@@ -43,11 +50,12 @@ jobs:
             build/Kept.exe
             build/kept.json
             build/tests.exe
+            build/opener.exe
             tools/*.ps1
   test:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -56,7 +64,7 @@ jobs:
         shell: pwsh
         run: |
           $p = Start-Process build\tests.exe -PassThru -NoNewWindow -RedirectStandardOutput tests.txt
-          if (-not $p.WaitForExit(90000)) { $p.Kill(); Get-Content tests.txt; throw "The tests did not finish" }
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Get-Content tests.txt; throw "The tests did not finish" }
           Get-Content tests.txt
           if ($p.ExitCode -ne 0) { throw "Some tests failed" }
       - name: Updating
@@ -66,6 +74,10 @@ jobs:
         if: always()
         shell: pwsh
         run: ./tools/try.ps1 build\Kept.exe
+      - name: In place of File Explorer
+        if: always()
+        shell: pwsh
+        run: ./tools/switch.ps1 build\Kept.exe
   publish:
     needs: [build, test]
     if: needs.build.outputs.publish == 'true'

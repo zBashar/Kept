@@ -1,0 +1,740 @@
+//! Keys and mouse.
+use crate::app::*;
+use crate::base::*;
+use crate::field::down;
+use crate::files::Sort;
+use crate::look::*;
+use crate::shell;
+use crate::window::*;
+use windows::Win32::UI::Controls::TTM_POP;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+impl Window {
+    // ------------------------------------------------------------ selecting
+
+    pub fn select_none(&mut self) {
+        self.tab_mut().items.iter_mut().for_each(|i| i.selected = false);
+        self.redraw();
+    }
+    pub fn select_all(&mut self) {
+        self.tab_mut().items.iter_mut().for_each(|i| i.selected = true);
+        self.redraw();
+    }
+
+    pub fn select_only(&mut self, index: usize) {
+        self.select_none();
+        let t = self.tab_mut();
+        if let Some(item) = t.items.get_mut(index) {
+            item.selected = true;
+            (t.focus, t.anchor) = (Some(index), Some(index));
+        }
+    }
+
+    fn select_to(&mut self, index: usize, add: bool) {
+        if !add {
+            self.select_none();
+        }
+        let t = self.tab_mut();
+        let anchor = *t.anchor.get_or_insert(t.focus.unwrap_or(0));
+        let last = t.items.len().saturating_sub(1);
+        t.items[anchor.min(index)..=anchor.max(index).min(last)].iter_mut().for_each(|i| i.selected = true);
+        t.focus = Some(index);
+        self.redraw();
+    }
+
+    fn move_to(&mut self, index: isize) {
+        let count = self.tab().items.len();
+        if count == 0 {
+            return;
+        }
+        let index = index.clamp(0, count as isize - 1) as usize;
+        if down(VK_SHIFT) {
+            self.select_to(index, down(VK_CONTROL));
+        } else if down(VK_CONTROL) {
+            self.tab_mut().focus = Some(index);
+        } else {
+            self.select_only(index);
+        }
+        self.reveal(index);
+    }
+
+    pub fn index_at(&self, p: Dot) -> Option<usize> {
+        let t = self.tab();
+        let g = self.grid(t);
+        let (x, y) = (p.x - g.area.l - g.left, p.y - g.area.t - g.top + t.scroll);
+        if !g.area.has(p) || x < 0. || y < 0. || x >= g.columns as f32 * g.width {
+            return None;
+        }
+        let index = (y / g.height) as usize * g.columns + (x / g.width) as usize;
+        (index < t.items.len()).then_some(index)
+    }
+
+    pub fn scroll_by(&mut self, amount: f32) {
+        self.tab_mut().scroll_to += amount;
+        if self.hot.hot == Hot::List {
+            self.hot.index = usize::MAX;
+        }
+        self.redraw();
+    }
+
+    // ------------------------------------------------------------ keys
+
+    pub fn copy_path(&mut self) {
+        let t = self.tab();
+        let paths = t.selected();
+        let text = if paths.is_empty() { t.path.clone() } else { paths.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join("\r\n") };
+        if !text.is_empty() && shell::put_text(&text) {
+            self.say("Path copied", true);
+        }
+    }
+
+    pub fn clear_search(&mut self) {
+        self.search.set("", false);
+        self.search_changed();
+    }
+
+    pub fn rename_selected(&mut self) {
+        let t = self.tab();
+        let which = t.focus.filter(|&f| t.items.get(f).is_some_and(|i| i.selected)).or_else(|| t.items.iter().position(|i| i.selected));
+        if let Some(index) = which {
+            self.start_rename(index);
+        }
+    }
+
+    /// True: it was for us.
+    pub fn key(&mut self, key: VIRTUAL_KEY) -> bool {
+        let (control, shift, alt) = (down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU));
+        if self.looking {
+            let step = match key {
+                VK_RIGHT | VK_DOWN => 1,
+                VK_LEFT | VK_UP => -1,
+                _ => 0,
+            };
+            let (focus, count) = (self.tab().focus.unwrap_or(0), self.tab().items.len());
+            if step != 0 && count > 0 {
+                let next = (focus as isize + step).clamp(0, count as isize - 1) as usize;
+                self.select_only(next);
+                self.reveal(next);
+                return true;
+            }
+            match key {
+                VK_SPACE | VK_SHIFT | VK_CONTROL | VK_MENU => return false, // the space closes it in `char`
+                VK_RETURN => self.open(focus, false),
+                _ => {}
+            }
+            self.looking = false;
+            self.redraw();
+            if matches!(key, VK_RETURN | VK_ESCAPE) {
+                return true;
+            }
+        }
+
+        // These work wherever the caret is.
+        if alt && !control {
+            match key {
+                VK_LEFT => self.step(true),
+                VK_RIGHT => self.step(false),
+                VK_UP => self.go_up(),
+                VK_D => self.edit_address(),
+                VK_P => self.toggle_preview(),
+                VK_RETURN => {
+                    let mut paths = self.tab().selected();
+                    if paths.is_empty() && !self.tab().path.is_empty() {
+                        paths.push(self.tab().path.clone());
+                    }
+                    if !paths.is_empty() {
+                        self.later(move |h| shell::properties(h, &paths));
+                    }
+                }
+                _ => return false, // Alt+F4 and the window menu
+            }
+            return true;
+        }
+        if control && !alt {
+            let used = match key {
+                VK_T if shift => {
+                    if let Some(path) = self.closed.pop() {
+                        self.add_tab(&path, true);
+                    }
+                    true
+                }
+                VK_T => {
+                    self.add_tab("", true);
+                    true
+                }
+                VK_W => {
+                    self.close_tab(self.current);
+                    true
+                }
+                VK_TAB => {
+                    let all = self.tabs.len();
+                    self.show((self.current + if shift { all - 1 } else { 1 }) % all);
+                    true
+                }
+                VK_L => {
+                    self.edit_address();
+                    true
+                }
+                VK_F | VK_E => {
+                    if shift {
+                        self.set_scope(true);
+                    }
+                    self.edit_search();
+                    true
+                }
+                VK_N if shift => {
+                    self.new_folder();
+                    true
+                }
+                VK_N => {
+                    let path = self.tab().path.clone();
+                    self.later(move |_| _ = Window::create(vec![(path, None)]));
+                    true
+                }
+                _ => false,
+            };
+            if used {
+                return true;
+            }
+        }
+        match key {
+            VK_F3 => {
+                self.edit_search();
+                return true;
+            }
+            VK_F4 | VK_F6 => {
+                self.edit_address();
+                return true;
+            }
+            VK_F5 => {
+                self.load(self.current, true);
+                return true;
+            }
+            _ => {}
+        }
+        if self.field.is_some() { self.field_key(key) } else { self.list_key(key, control, shift) }
+    }
+
+    fn field_key(&mut self, key: VIRTUAL_KEY) -> bool {
+        let which = self.field.unwrap();
+        match key {
+            VK_ESCAPE => {
+                match which {
+                    Which::Rename => return self.end_rename(false) == (),
+                    Which::Search => self.clear_search(),
+                    Which::Address => {}
+                }
+                self.focus(None);
+                return true;
+            }
+            VK_RETURN => {
+                match which {
+                    Which::Rename => self.end_rename(true),
+                    Which::Search => {
+                        self.focus(None);
+                        if self.tab().chosen() == 0 {
+                            self.select_only(0);
+                        }
+                    }
+                    Which::Address => {
+                        let typed = self.address.text();
+                        match shell::resolve(&typed, &self.tab().path) {
+                            None => {
+                                self.say(&format!("Can't find \"{typed}\""), false);
+                                self.address.select_all();
+                            }
+                            Some(path) => {
+                                self.focus(None);
+                                if is_folder(&path) {
+                                    self.go(&path);
+                                } else {
+                                    self.go(parent(&path));
+                                    self.tab_mut().pick = vec![path];
+                                }
+                            }
+                        }
+                    }
+                }
+                return true;
+            }
+            VK_DOWN if which == Which::Search => {
+                self.focus(None);
+                self.select_only(0);
+                return true;
+            }
+            _ => {}
+        }
+        let used = self.field_mut().is_some_and(|f| f.key(key));
+        if used && which == Which::Search {
+            self.search_changed();
+        }
+        self.redraw();
+        used
+    }
+
+    fn list_key(&mut self, key: VIRTUAL_KEY, control: bool, shift: bool) -> bool {
+        let t = self.tab();
+        let g = self.grid(t);
+        let (columns, count) = (g.columns as isize, t.items.len() as isize);
+        let page = (((g.area.h() / g.height) as isize - 1) * columns).max(1);
+        let focus = t.focus.map_or(-1, |f| f as isize);
+        if control {
+            let used = match (key, shift) {
+                (VK_C, true) => self.copy_path(),
+                (VK_1, true) => self.set_view(256),
+                (VK_2, true) => self.set_view(176),
+                (VK_3, true) => self.set_view(96),
+                (VK_6, true) => self.set_view(0),
+                (VK_A, false) => self.select_all(),
+                (VK_C, false) => self.copy_files(false),
+                (VK_X, false) => self.copy_files(true),
+                (VK_V, false) => self.paste_files(),
+                (VK_Z, false) => self.undo(),
+                (VK_SPACE, false) => {
+                    let t = self.tab_mut();
+                    if let Some(item) = t.focus.and_then(|f| t.items.get_mut(f)) {
+                        item.selected = !item.selected;
+                        t.anchor = t.focus;
+                    }
+                    self.redraw();
+                }
+                _ => return self.move_key(key, shift, focus, columns, count, page),
+            };
+            _ = used;
+            return true;
+        }
+        self.move_key(key, shift, focus, columns, count, page)
+    }
+
+    fn move_key(&mut self, key: VIRTUAL_KEY, shift: bool, focus: isize, columns: isize, count: isize, page: isize) -> bool {
+        match key {
+            VK_UP => self.move_to(if focus < 0 { 0 } else if focus < columns { focus } else { focus - columns }),
+            VK_DOWN => self.move_to(if focus < 0 {
+                0
+            } else if focus + columns < count {
+                focus + columns
+            } else if columns > 1 && focus / columns < (count - 1) / columns {
+                count - 1
+            } else {
+                focus
+            }),
+            VK_LEFT if columns > 1 => self.move_to(focus - 1),
+            VK_RIGHT if columns > 1 => self.move_to(focus + 1),
+            VK_LEFT | VK_RIGHT => {}
+            VK_HOME => self.move_to(0),
+            VK_END => self.move_to(count - 1),
+            VK_PRIOR => self.move_to(focus - page),
+            VK_NEXT => self.move_to(focus + page),
+            VK_RETURN => self.open_selected(),
+            VK_BACK => self.step(true),
+            VK_F2 => self.rename_selected(),
+            VK_DELETE => self.delete_files(shift),
+            VK_ESCAPE => {
+                if self.tab().query.is_empty() {
+                    self.select_none();
+                } else {
+                    self.clear_search();
+                }
+            }
+            VK_APPS => self.menu_key(),
+            VK_F10 if shift => self.menu_key(),
+            _ => return false,
+        }
+        true
+    }
+
+    fn menu_key(&mut self) {
+        let t = self.tab();
+        let g = self.grid(t);
+        let on = t.focus.filter(|_| t.chosen() > 0);
+        let r = on.map_or(g.area, |f| g.place(t, f));
+        let at = self.to_screen(dot(r.l + 60., (r.t + 20.).clamp(g.area.t, g.area.b)));
+        self.files_menu(at, on.is_some());
+    }
+
+    pub fn char(&mut self, unit: u16) {
+        if let Some(which) = self.field {
+            if which == Which::Rename && unit >= 32 && "\\/:*?\"<>|".encode_utf16().any(|c| c == unit) {
+                self.say("A name can't contain  \\ / : * ? \" < > |", false);
+                return;
+            }
+            if self.field_mut().is_some_and(|f| f.char(unit)) && which == Which::Search {
+                self.search_changed();
+            }
+            self.redraw();
+            return;
+        }
+        let now = ticks();
+        if now - self.typed_at > 1000 {
+            self.typed.clear();
+        }
+        if unit == 32 && (self.typed.is_empty() || self.looking) {
+            let t = self.tab();
+            if let Some(focus) = t.focus.filter(|_| !down(VK_CONTROL) && !t.drives()) {
+                if self.tab().chosen() == 0 {
+                    self.select_only(focus);
+                }
+                self.looking = !self.looking;
+                self.redraw();
+            }
+            return;
+        }
+        let Some(letter) = char::from_u32(unit as u32).filter(|c| !c.is_control()) else { return };
+        self.typed_at = now;
+        self.typed.push(letter);
+        // Typing jumps to the next name that starts with it. The same letter again goes on to the one after.
+        let again = self.typed.chars().count() > 1 && self.typed.chars().all(|c| Some(c) == self.typed.chars().next());
+        let want = fold(if again { &self.typed[..letter.len_utf8()] } else { &self.typed });
+        let first = again || self.typed.chars().count() == 1;
+        let t = self.tab();
+        let (count, from) = (t.items.len(), t.focus.unwrap_or(0) + usize::from(first && t.focus.is_some()));
+        if let Some(at) = (0..count).map(|i| (from + i) % count).find(|&i| fold(&t.items[i].name).starts_with(&want)) {
+            self.select_only(at);
+            self.reveal(at);
+        }
+    }
+
+    // ------------------------------------------------------------ the mouse
+
+    pub fn hover(&mut self, at: Dot) {
+        self.mouse = at;
+        let mut z = self.zone_at(at);
+        if z.hot == Hot::List {
+            z.index = self.index_at(at).unwrap_or(usize::MAX);
+        }
+        if z.hot == self.hot.hot && z.index == self.hot.index {
+            return;
+        }
+        if z.tip != self.hot.tip {
+            unsafe { SendMessageW(self.tips, TTM_POP, None, None) };
+        }
+        self.hot = z;
+        self.redraw();
+    }
+
+    /// The mouse belongs to everyone again.
+    pub fn release(&mut self) {
+        self.pressed_zone = Zone::default();
+        self.hold = Hold::None;
+        self.stop_timer(T_MARQUEE);
+        self.redraw();
+    }
+    fn end_capture(&mut self) {
+        unsafe { _ = ReleaseCapture() }
+        self.release();
+    }
+
+    pub fn press(&mut self, at: Dot, twice: bool) {
+        unsafe { _ = SetFocus(Some(self.hwnd)) }
+        self.hover(at);
+        let hot = self.hot;
+        self.pressed = at;
+        (self.hold, self.single) = (Hold::None, false);
+        let stays = match hot.hot {
+            Hot::RenameField => true,
+            Hot::Address => self.field == Some(Which::Address),
+            Hot::Search | Hot::SearchClear => self.field == Some(Which::Search),
+            Hot::Scope => true,
+            _ => false,
+        };
+        if self.field.is_some() && !stays {
+            self.focus(None);
+        }
+        unsafe { SetCapture(self.hwnd) };
+        self.pressed_zone = hot;
+        match hot.hot {
+            Hot::Tab => {
+                self.show(hot.index);
+            }
+            Hot::Address if self.field != Some(Which::Address) => self.edit_address(),
+            Hot::Address | Hot::RenameField | Hot::Search => {
+                if hot.hot == Hot::Search && self.field != Some(Which::Search) {
+                    self.edit_search();
+                }
+                let canvas = &self.canvas;
+                let field = match self.field {
+                    Some(Which::Address) => &mut self.address,
+                    Some(Which::Search) => &mut self.search,
+                    Some(Which::Rename) => &mut self.rename,
+                    None => return,
+                };
+                field.press(canvas, at, down(VK_SHIFT));
+                if twice {
+                    field.select_word();
+                } else {
+                    self.hold = Hold::Text;
+                }
+            }
+            Hot::PlaceEdge => (self.hold, self.grab) = (Hold::Sidebar, at.x - self.sidebar),
+            Hot::PaneEdge => (self.hold, self.grab) = (Hold::Pane, at.x + self.pane),
+            Hot::ColumnEdge => (self.hold, self.grab) = (Hold::Column, at.x + app().settings.columns[hot.index]),
+            Hot::Scroll => {
+                (self.hold, self.grab, self.jumped) = (Hold::Scroll, at.y, false);
+                self.marquee.t = self.tab().scroll;
+                self.drag(at);
+            }
+            Hot::List => self.press_list(at, twice),
+            _ => {}
+        }
+        self.redraw();
+    }
+
+    fn press_list(&mut self, at: Dot, twice: bool) {
+        let index = self.index_at(at);
+        self.pressed_index = index;
+        let (control, shift) = (down(VK_CONTROL), down(VK_SHIFT));
+        let t = self.tab();
+        let g = self.grid(t);
+        if !g.area.has(at) {
+            return;
+        }
+        if let Some(index) = index.filter(|_| twice && !control && !shift) {
+            self.end_capture();
+            self.select_only(index);
+            self.open(index, false);
+            return;
+        }
+        // Pressing on a name or on something selected drags it. Pressing beside it draws a selection box.
+        let on_name = index.is_some_and(|i| {
+            let item = &t.items[i];
+            if !g.details || item.selected {
+                return true;
+            }
+            let name = g.name(g.place(t, i));
+            at.x < name.r.min(name.l + self.canvas.measure(&item.name, Font::Body) + 8.)
+        });
+        self.hold = if on_name { Hold::Item } else { Hold::Marquee };
+        match index {
+            Some(i) if shift => self.select_to(i, control),
+            Some(i) => {
+                let t = self.tab_mut();
+                if control {
+                    t.items[i].selected = !t.items[i].selected;
+                    (t.focus, t.anchor) = (Some(i), Some(i));
+                } else if t.items[i].selected {
+                    t.focus = Some(i);
+                    self.single = true;
+                } else {
+                    self.select_only(i);
+                }
+            }
+            None if !control && !shift => self.select_none(),
+            None => {}
+        }
+        if self.hold == Hold::Marquee {
+            let t = self.tab();
+            let (x, y) = (at.x - g.area.l, at.y - g.area.t + t.scroll);
+            self.before = if control || shift { t.items.iter().enumerate().filter(|(_, i)| i.selected).map(|(i, _)| i).collect() } else { Default::default() };
+            self.marquee = rect(x, y, x, y);
+        }
+    }
+
+    pub fn drag(&mut self, at: Dot) {
+        self.mouse = at;
+        let g = self.grid(self.tab());
+        let moved = (at.x - self.pressed.x).abs() > 4. || (at.y - self.pressed.y).abs() > 4.;
+        let most = (g.all - g.area.h()).max(0.);
+        match self.hold {
+            Hold::Text => {
+                let canvas = &self.canvas;
+                match self.field {
+                    Some(Which::Address) => self.address.drag(canvas, at),
+                    Some(Which::Search) => self.search.drag(canvas, at),
+                    Some(Which::Rename) => self.rename.drag(canvas, at),
+                    None => {}
+                }
+            }
+            Hold::Sidebar => self.sidebar = (at.x - self.grab).clamp(140., 480f32.min(self.width * 0.5)),
+            Hold::Pane => self.pane = (self.grab - at.x).clamp(200., 640f32.min(self.width * 0.5)),
+            Hold::Column => app().settings.columns[self.pressed_zone.index] = (self.grab - at.x).clamp(60., 400.),
+            Hold::Scroll => {
+                let track = g.area.h() - 8.;
+                let size = (track * g.area.h() / g.all).max(32.);
+                let (room, all) = ((track - size).max(1.), most.max(1.));
+                let thumb = g.area.t + 4. + room * self.marquee.t / all;
+                if !self.jumped {
+                    self.jumped = true;
+                    if self.grab < thumb || self.grab > thumb + size {
+                        self.marquee.t = ((self.grab - g.area.t - 4. - size / 2.) / room * all).clamp(0., all); // pressed beside it: it jumps there
+                    }
+                }
+                let to = (self.marquee.t + (at.y - self.grab) / room * all).clamp(0., all);
+                let t = self.tab_mut();
+                (t.scroll, t.scroll_to) = (to, to);
+            }
+            Hold::Item => {
+                if moved && !self.tab().drives() {
+                    self.end_capture();
+                    self.drag_out();
+                    return;
+                }
+            }
+            Hold::Marquee => {
+                if !moved && self.marquee.l == self.marquee.r {
+                    return;
+                }
+                self.timer(T_MARQUEE, 16);
+                let t = self.tab_mut();
+                let over = (at.y - g.area.b + 12.).max(0.) - (g.area.t + 12. - at.y).max(0.);
+                if over != 0. {
+                    t.scroll = (t.scroll + over * 0.4).clamp(0., most);
+                    t.scroll_to = t.scroll;
+                }
+                let scroll = t.scroll;
+                self.marquee.r = at.x.clamp(g.area.l, g.area.r) - g.area.l;
+                self.marquee.b = at.y.clamp(g.area.t, g.area.b) - g.area.t + scroll;
+                self.select_in_marquee();
+            }
+            Hold::None => {
+                let z = self.zone_at(at);
+                let now = if z.hot == self.pressed_zone.hot && z.index == self.pressed_zone.index { z } else { Zone::default() };
+                if self.hot.hot != now.hot {
+                    self.hot = now;
+                    self.redraw();
+                }
+                return;
+            }
+        }
+        self.redraw();
+    }
+
+    fn select_in_marquee(&mut self) {
+        let g = self.grid(self.tab());
+        let m = self.marquee;
+        let (l, r, a, b) = (m.l.min(m.r), m.l.max(m.r), m.t.min(m.b), m.t.max(m.b));
+        let toggles = down(VK_CONTROL);
+        let before = std::mem::take(&mut self.before);
+        let t = self.tab_mut();
+        for (i, item) in t.items.iter_mut().enumerate() {
+            let (x, y) = (g.left + (i % g.columns) as f32 * g.width, g.top + (i / g.columns) as f32 * g.height);
+            let inside = x + 4. < r && x + g.width - 4. > l && y + 4. < b && y + g.height - 4. > a;
+            let was = before.contains(&i);
+            item.selected = if toggles { inside != was } else { inside || was };
+            if inside {
+                t.focus = Some(i);
+            }
+        }
+        self.before = before;
+    }
+
+    pub fn let_go(&mut self, at: Dot) {
+        let (was, held, alone, index) = (self.pressed_zone, self.hold, self.single, self.pressed_index);
+        self.end_capture();
+        if held == Hold::Item
+            && alone
+            && let Some(i) = index
+            && self.index_at(at) == index
+        {
+            self.select_only(i);
+        }
+        if matches!(held, Hold::Sidebar | Hold::Pane | Hold::Column) {
+            let mut a = app();
+            (a.settings.sidebar, a.settings.pane) = (self.sidebar, self.pane);
+            a.settings.save();
+        }
+        self.hover(at);
+        let z = self.zone_at(at);
+        if held == Hold::None && z.hot == was.hot && z.index == was.index {
+            self.click(z);
+        }
+        self.redraw();
+    }
+
+    fn click(&mut self, z: Zone) {
+        match z.hot {
+            Hot::TabClose => self.close_tab(z.index),
+            Hot::TabAdd => self.add_tab("", true),
+            Hot::Back => self.step(true),
+            Hot::Forward => self.step(false),
+            Hot::Up => self.go_up(),
+            Hot::Refresh => self.load(self.current, true),
+            Hot::Crumb => {
+                let path = self.crumbs.borrow().get(z.index).cloned();
+                if let Some(path) = path {
+                    self.go(&path);
+                }
+            }
+            Hot::SearchClear => {
+                self.clear_search();
+                self.focus(None);
+            }
+            Hot::Scope => self.set_scope(z.index == 1),
+            Hot::New => self.new_folder(),
+            Hot::Cut => self.copy_files(true),
+            Hot::Copy => self.copy_files(false),
+            Hot::Paste => self.paste_files(),
+            Hot::Rename => self.rename_selected(),
+            Hot::Delete => self.delete_files(down(VK_SHIFT)),
+            Hot::Sort => self.sort_menu(),
+            Hot::View => self.view_menu(),
+            Hot::More => self.more_menu(),
+            Hot::Preview => self.toggle_preview(),
+            Hot::ViewList => self.set_view(0),
+            Hot::ViewGrid => self.set_view(176),
+            Hot::Look => self.looking = false,
+            Hot::Restart => self.restart(),
+            Hot::Place => {
+                let path = self.places[z.index].path.clone();
+                if path.starts_with(':') { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }
+            }
+            Hot::Column => {
+                let (v, by) = (self.tab().view, Sort::from(z.index as i32));
+                self.set_sort(by, if v.sort == by { !v.down } else { matches!(by, Sort::Modified | Sort::Size) }); // newest and largest first
+            }
+            _ => {}
+        }
+    }
+
+    pub fn right_click(&mut self, at: Dot) {
+        self.hover(at);
+        if self.looking {
+            self.looking = false;
+            self.redraw();
+            return;
+        }
+        if self.field.is_some() && self.hot.hot != Hot::RenameField {
+            self.focus(None);
+        }
+        let screen = self.to_screen(at);
+        if self.hot.hot == Hot::Place {
+            return self.place_menu(self.hot.index, screen);
+        }
+        if self.hot.hot != Hot::List {
+            return;
+        }
+        let index = self.index_at(at);
+        match index {
+            None => self.select_none(),
+            Some(i) if !self.tab().items[i].selected => self.select_only(i),
+            Some(i) => self.tab_mut().focus = Some(i),
+        }
+        self.paint(); // the selection should be right before the menu covers it
+        self.files_menu(screen, index.is_some());
+    }
+
+    pub fn middle_click(&mut self, at: Dot) {
+        self.hover(at);
+        match self.hot.hot {
+            Hot::Tab | Hot::TabClose => self.close_tab(self.hot.index),
+            Hot::Place => {
+                let path = self.places[self.hot.index].path.clone();
+                if !path.starts_with(':') {
+                    self.add_tab(&path, false);
+                }
+            }
+            Hot::Crumb => {
+                let path = self.crumbs.borrow().get(self.hot.index).cloned();
+                if let Some(path) = path {
+                    self.add_tab(&path, false);
+                }
+            }
+            Hot::List => {
+                if let Some(i) = self.index_at(at).filter(|&i| self.tab().items[i].folder()) {
+                    self.open(i, true);
+                }
+            }
+            _ => {}
+        }
+    }
+}

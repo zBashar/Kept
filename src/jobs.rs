@@ -1,0 +1,320 @@
+//! Everything that changes files. Windows itself does the work (IFileOperation), so its progress window, its questions about
+//! files with the same name and its permission prompt are the familiar ones, and deleted files land in the Recycle Bin.
+//! While it works, this notes what happened to each file, so that Ctrl+Z can take it back.
+use crate::base::*;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use windows::Win32::Foundation::*;
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::*;
+use windows::core::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Kind {
+    #[default]
+    Copy,
+    Move,
+    Recycle,
+    /// For good.
+    Destroy,
+    Rename,
+    NewFolder,
+    Undo,
+}
+
+/// The place of a file in the Recycle Bin.
+#[derive(Debug)]
+pub struct Bin(usize);
+unsafe impl Send for Bin {}
+unsafe impl Sync for Bin {}
+impl Drop for Bin {
+    fn drop(&mut self) {
+        unsafe { CoTaskMemFree(Some(self.0 as *const _)) }
+    }
+}
+
+/// How to take one step back.
+#[derive(Clone, Debug)]
+pub enum Step {
+    /// It is called `path` now, and `name` before.
+    Rename { path: String, name: String },
+    MoveBack { path: String, folder: String, name: String },
+    /// It was made by the job: into the Recycle Bin with it.
+    Remove { path: String },
+    Restore { bin: std::sync::Arc<Bin>, folder: String, name: String },
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Job {
+    pub kind: Kind,
+    pub window: Win,
+    pub paths: Vec<String>,
+    /// Copy, move and new folder: into here.
+    pub folder: String,
+    /// Rename: one for each path. New folder: the one name.
+    pub names: Vec<String>,
+    pub undo: Vec<Step>,
+    /// Tests only: no windows, and yes to every question.
+    pub quiet: bool,
+}
+
+#[derive(Default, Debug)]
+pub struct Done {
+    pub job: Job,
+    pub result: HRESULT,
+    /// The person pressed cancel, or something was skipped.
+    pub stopped: bool,
+    /// New full paths, to select them.
+    pub made: Vec<String>,
+    pub undo: Vec<Step>,
+}
+
+#[derive(Default)]
+struct Notes {
+    stopped: bool,
+    made: Vec<String>,
+    undo: Vec<Step>,
+    /// What was asked for, and what already stood at the destination.
+    asked: HashSet<String>,
+    there: HashSet<String>,
+}
+
+fn path_of(item: Ref<IShellItem>) -> String {
+    item.as_ref().map_or(String::new(), |i| unsafe { i.GetDisplayName(SIGDN_FILESYSPATH) }.map_or(String::new(), owned))
+}
+
+/// Windows tells this about every file, also those inside the folders. Only the ones that were asked for are kept.
+#[implement(IFileOperationProgressSink)]
+struct Sink {
+    kind: Kind,
+    notes: Arc<Mutex<Notes>>,
+}
+
+impl Sink_Impl {
+    fn arrived(&self, hr: HRESULT, from: Ref<IShellItem>, made: Ref<IShellItem>, moved: bool) {
+        let (source, path) = (path_of(from), path_of(made));
+        let mut n = self.notes.lock().unwrap();
+        if !n.asked.contains(&key(&source)) {
+            return;
+        }
+        if hr.is_err() || path.is_empty() {
+            n.stopped = true;
+            return;
+        }
+        n.made.push(path.clone());
+        // It went into or over something that was there before. Taking that back could take the older files along, so it is left alone.
+        if n.there.contains(&key(&path)) {
+            return;
+        }
+        n.undo.push(if moved { Step::MoveBack { path, folder: parent(&source).into(), name: leaf(&source).into() } } else { Step::Remove { path } });
+    }
+}
+
+impl IFileOperationProgressSink_Impl for Sink_Impl {
+    fn StartOperations(&self) -> Result<()> {
+        Ok(())
+    }
+    fn FinishOperations(&self, _: HRESULT) -> Result<()> {
+        Ok(())
+    }
+    fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+    fn PostRenameItem(&self, _: u32, from: Ref<IShellItem>, _: &PCWSTR, hr: HRESULT, made: Ref<IShellItem>) -> Result<()> {
+        let (source, path) = (path_of(from), path_of(made));
+        let mut n = self.notes.lock().unwrap();
+        if hr.is_err() || path.is_empty() {
+            n.stopped = true;
+            return Ok(());
+        }
+        n.made.push(path.clone());
+        if self.kind == Kind::Rename && !n.there.contains(&key(&path)) {
+            n.undo.push(Step::Rename { path, name: leaf(&source).into() });
+        }
+        Ok(())
+    }
+    fn PreMoveItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+    fn PostMoveItem(&self, _: u32, from: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, hr: HRESULT, made: Ref<IShellItem>) -> Result<()> {
+        if self.kind != Kind::Undo {
+            self.arrived(hr, from, made, true);
+            return Ok(());
+        }
+        let path = path_of(made);
+        let mut n = self.notes.lock().unwrap();
+        if hr.is_ok() && !path.is_empty() { n.made.push(path) } else { n.stopped = true }
+        Ok(())
+    }
+    fn PreCopyItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+    fn PostCopyItem(&self, _: u32, from: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, hr: HRESULT, made: Ref<IShellItem>) -> Result<()> {
+        self.arrived(hr, from, made, false);
+        Ok(())
+    }
+    fn PreDeleteItem(&self, _: u32, _: Ref<IShellItem>) -> Result<()> {
+        Ok(())
+    }
+    fn PostDeleteItem(&self, _: u32, from: Ref<IShellItem>, hr: HRESULT, made: Ref<IShellItem>) -> Result<()> {
+        let source = path_of(from);
+        let mut n = self.notes.lock().unwrap();
+        if !n.asked.contains(&key(&source)) {
+            return Ok(());
+        }
+        if hr.is_err() {
+            n.stopped = true;
+        } else if self.kind == Kind::Recycle
+            && let Some(item) = made.as_ref()
+            && let Ok(place) = unsafe { SHGetIDListFromObject(item) }
+        {
+            n.undo.push(Step::Restore { bin: Arc::new(Bin(place as usize)), folder: parent(&source).into(), name: leaf(&source).into() });
+        }
+        Ok(())
+    }
+    fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+    fn PostNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: &PCWSTR, _: u32, hr: HRESULT, made: Ref<IShellItem>) -> Result<()> {
+        let path = path_of(made);
+        let mut n = self.notes.lock().unwrap();
+        if hr.is_err() || path.is_empty() {
+            n.stopped = true;
+            return Ok(());
+        }
+        n.made.push(path.clone());
+        n.undo.push(Step::Remove { path });
+        Ok(())
+    }
+    fn UpdateProgress(&self, _: u32, _: u32) -> Result<()> {
+        Ok(())
+    }
+    fn ResetTimer(&self) -> Result<()> {
+        Ok(())
+    }
+    fn PauseTimer(&self) -> Result<()> {
+        Ok(())
+    }
+    fn ResumeTimer(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+pub fn item_at(path: &str) -> Option<IShellItem> {
+    unsafe { SHCreateItemFromParsingName(&h(path), None).ok() }
+}
+
+/// On a thread with COM started.
+pub fn run(job: Job) -> Done {
+    let notes = Arc::new(Mutex::new(Notes { asked: job.paths.iter().map(|p| key(p)).collect(), ..Default::default() }));
+    let result = work(&job, &notes);
+    let mut n = notes.lock().unwrap();
+    let (failed, code) = match result {
+        Ok(aborted) => (aborted, S_OK),
+        Err(e) => (true, e.code()),
+    };
+    Done { result: code, stopped: n.stopped || failed, made: std::mem::take(&mut n.made), undo: std::mem::take(&mut n.undo), job }
+}
+
+fn work(job: &Job, notes: &Arc<Mutex<Notes>>) -> Result<bool> {
+    unsafe {
+        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        let sink: IFileOperationProgressSink = Sink { kind: job.kind, notes: notes.clone() }.into();
+        let mut flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT;
+        let duplicate = job.kind == Kind::Copy && job.paths.first().is_some_and(|p| same_path(parent(p), &job.folder));
+        match job.kind {
+            Kind::Recycle => flags |= FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING,
+            Kind::Destroy => flags = FOFX_SHOWELEVATIONPROMPT, // Windows asks "permanently delete?"
+            Kind::NewFolder => flags |= FOF_RENAMEONCOLLISION,
+            Kind::Copy if duplicate => flags |= FOF_RENAMEONCOLLISION, // pasting next to the original makes "name - Copy"
+            Kind::Undo => flags |= FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING, // undoing a copy never deletes for good
+            _ => {}
+        }
+        if job.quiet {
+            flags |= FOF_NO_UI;
+        }
+        op.SetOperationFlags(flags)?;
+        if job.window != Win(0) {
+            op.SetOwnerWindow(job.window.hwnd())?;
+        }
+        let gone = || Error::from_hresult(ERROR_PATH_NOT_FOUND.to_hresult());
+        let into = if matches!(job.kind, Kind::Copy | Kind::Move | Kind::NewFolder) { Some(item_at(&job.folder).ok_or_else(gone)?) } else { None };
+
+        let mut planned = 0;
+        let mut last = Error::from_hresult(ERROR_FILE_NOT_FOUND.to_hresult());
+        let mut plan = |r: Result<()>| match r {
+            Ok(()) => planned += 1,
+            Err(e) => {
+                last = e;
+                notes.lock().unwrap().stopped = true;
+            }
+        };
+        for (i, path) in job.paths.iter().enumerate() {
+            let Some(item) = item_at(path) else {
+                notes.lock().unwrap().stopped = true;
+                continue;
+            };
+            match job.kind {
+                Kind::Copy | Kind::Move => {
+                    let there = join(&job.folder, leaf(path));
+                    if !duplicate && exists(&there) {
+                        notes.lock().unwrap().there.insert(key(&there));
+                    }
+                    let into = into.as_ref().unwrap();
+                    plan(if job.kind == Kind::Copy { op.CopyItem(&item, into, None, &sink) } else { op.MoveItem(&item, into, None, &sink) });
+                }
+                Kind::Recycle | Kind::Destroy => plan(op.DeleteItem(&item, &sink)),
+                Kind::Rename => {
+                    let there = join(parent(path), &job.names[i]);
+                    if !same_path(&there, path) && exists(&there) {
+                        notes.lock().unwrap().there.insert(key(&there));
+                    }
+                    plan(op.RenameItem(&item, &h(&job.names[i]), &sink));
+                }
+                _ => {}
+            }
+        }
+        if job.kind == Kind::NewFolder {
+            plan(op.NewItem(into.as_ref().unwrap(), FILE_ATTRIBUTE_DIRECTORY.0, &h(&job.names[0]), None, &sink));
+        }
+        for step in job.undo.iter().rev() {
+            let missing = || Err(Error::from_hresult(ERROR_FILE_NOT_FOUND.to_hresult()));
+            plan(match step {
+                Step::Rename { path, name } => item_at(path).map_or_else(missing, |i| op.RenameItem(&i, &h(name), &sink)),
+                Step::Remove { path } => item_at(path).map_or_else(missing, |i| op.DeleteItem(&i, &sink)),
+                Step::MoveBack { path, folder, name } => item_at(path).zip(item_at(folder)).map_or_else(missing, |(i, f)| op.MoveItem(&i, &f, &h(name), &sink)),
+                Step::Restore { bin, folder, name } => {
+                    SHCreateItemFromIDList::<IShellItem>(bin.0 as *const ITEMIDLIST).ok().zip(item_at(folder)).map_or_else(missing, |(i, f)| op.MoveItem(&i, &f, &h(name), &sink))
+                }
+            });
+        }
+        if planned == 0 {
+            return Err(last);
+        }
+        op.PerformOperations()?;
+        Ok(op.GetAnyOperationsAborted().is_ok_and(|b| b.as_bool()))
+    }
+}
+
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+pub fn running() -> usize {
+    RUNNING.load(Ordering::Relaxed)
+}
+
+/// In the background, answers with `message` and a `Done`.
+pub fn start(job: Job, message: u32) {
+    RUNNING.fetch_add(1, Ordering::Relaxed);
+    std::thread::spawn(move || {
+        unsafe { _ = OleInitialize(None) }
+        let window = job.window;
+        let done = run(job);
+        RUNNING.fetch_sub(1, Ordering::Relaxed);
+        window.send(message, 0, done);
+        unsafe { OleUninitialize() }
+    });
+}
