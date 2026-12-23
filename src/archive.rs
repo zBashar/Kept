@@ -624,7 +624,7 @@ pub fn unzip(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Re
 pub fn inside(path: &str) -> Option<(String, String)> {
     let lower = path.to_ascii_lowercase();
     let mut from = 0;
-    while let Some(found) = lower[from..].find(".zip") {
+    while let Some(found) = [lower[from..].find(".zip"), lower[from..].find(".rar")].into_iter().flatten().min() {
         let end = from + found + 4;
         if (end == path.len() || path[end..].starts_with('\\')) && std::fs::metadata(open_path(&path[..end])).is_ok_and(|m| m.is_file()) {
             return Some((path[..end].to_string(), path[end..].trim_matches('\\').replace('\\', "/")));
@@ -647,15 +647,41 @@ fn parts(name: &str) -> String {
     name.replace('\\', "/").trim_matches('/').to_string()
 }
 
-/// What is in the folder `within` of a ZIP. Only the list at its end is read, so this is quick for a big one too.
+fn is_rar(path: &str) -> bool {
+    extension(path) == ".rar"
+}
+
+fn open_rar(path: &str) -> io::Result<rar_reader::Archive<BufReader<File>>> {
+    let mut limits = rar_reader::Limits::default();
+    (limits.max_entry_size, limits.max_total_size) = (u64::MAX, u64::MAX);
+    rar_reader::Archive::open_path(open_path(path), limits).map_err(|e| match e {
+        rar_reader::Error::Io(e) => e,
+        _ => unknown(),
+    })
+}
+
+/// Whether Kept can look into this RAR itself. One it cannot read is left to the program that opens RAR files on this PC.
+pub fn reads(rar: &str) -> bool {
+    open_rar(rar).is_ok_and(|a| !a.entries().iter().any(|e| e.encrypted))
+}
+
+/// Every line of a ZIP or RAR: its name with `/` between the parts, whether it is a folder, its size and its time.
+fn lines(zip: &str) -> io::Result<Vec<(String, bool, u64, u64)>> {
+    let ticks = |t: Option<std::time::SystemTime>| t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| (d.as_secs() + 11_644_473_600) * 10_000_000);
+    if is_rar(zip) {
+        return Ok(open_rar(zip)?.entries().iter().filter(|e| !e.is_link()).map(|e| (parts(&e.name), e.is_dir(), e.size, ticks(e.modified.as_ref().and_then(rar_time)))).collect());
+    }
+    Ok(entries(&mut File::open(open_path(zip))?)?.iter().map(|e| (parts(&e.name), is_folder(e), e.size, ticks(file_time(e.date, e.time)))).collect())
+}
+
+/// What is in the folder `within` of a ZIP or RAR. Only its list of names is read, so this is quick for a big one too.
 pub fn list(zip: &str, within: &str) -> io::Result<Vec<Inside>> {
-    let all = entries(&mut File::open(open_path(zip))?)?;
+    let all = lines(zip)?;
     let start = if within.is_empty() { String::new() } else { format!("{}/", within.to_lowercase()) };
     let mut seen: std::collections::HashMap<String, usize> = Default::default();
     let mut found: Vec<Inside> = Vec::new();
     let mut missing = !within.is_empty();
-    for e in &all {
-        let name = parts(&e.name);
+    for (name, is_folder, size, time) in &all {
         if name.to_lowercase() == within.to_lowercase() {
             missing = false;
         }
@@ -668,8 +694,8 @@ pub fn list(zip: &str, within: &str) -> io::Result<Vec<Inside>> {
         if safe(first).is_none() {
             continue;
         }
-        let folder = deeper || is_folder(e);
-        let modified = if deeper { None } else { file_time(e.date, e.time) }.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| (d.as_secs() + 11_644_473_600) * 10_000_000);
+        let folder = deeper || *is_folder;
+        let modified = if deeper { 0 } else { *time };
         match seen.get(&first.to_lowercase()) {
             Some(&at) => {
                 if modified != 0 && found[at].folder {
@@ -678,7 +704,7 @@ pub fn list(zip: &str, within: &str) -> io::Result<Vec<Inside>> {
             }
             None => {
                 seen.insert(first.to_lowercase(), found.len());
-                found.push(Inside { name: first.to_string(), folder, size: if folder { 0 } else { e.size }, modified });
+                found.push(Inside { name: first.to_string(), folder, size: if folder { 0 } else { *size }, modified });
             }
         }
     }
@@ -690,8 +716,8 @@ pub fn list(zip: &str, within: &str) -> io::Result<Vec<Inside>> {
 
 /// How many files `take` would bring out.
 pub fn count_taken(zip: &str, wanted: &[String]) -> usize {
-    let Ok(all) = File::open(open_path(zip)).and_then(|mut f| entries(&mut f)) else { return 0 };
-    all.iter().filter(|e| below(&parts(&e.name), wanted).is_some()).count()
+    let Ok(all) = lines(zip) else { return 0 };
+    all.iter().filter(|line| below(&line.0, wanted).is_some()).count()
 }
 
 /// The wanted file or folder that `name` is, or lies in.
@@ -706,6 +732,41 @@ fn below<'a>(name: &str, wanted: &'a [String]) -> Option<&'a String> {
 /// Brings files and folders out of a ZIP into `folder`, which must be there. `wanted` are places in the ZIP, as `inside` gives them.
 /// Answers where each one is now.
 pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -> bool) -> io::Result<Vec<String>> {
+    if is_rar(zip) {
+        let mut archive = open_rar(zip)?;
+        let mut made = std::collections::HashSet::new();
+        let mut out: Vec<String> = Vec::new();
+        for index in 0..archive.entries().len() {
+            let entry = archive.entries()[index].clone();
+            let name = parts(&entry.name);
+            let Some(w) = below(&name, wanted).filter(|_| !entry.is_link()) else { continue };
+            let keep = w.rfind('/').map_or(0, |i| i + 1);
+            if !name.is_char_boundary(keep) {
+                continue;
+            }
+            let Some(top) = safe(&w[keep..]).map(|p| join(folder, &p[0])) else { continue };
+            if !out.contains(&top) {
+                out.push(top);
+            }
+            let path = place(folder, &name[keep..], entry.is_dir(), &mut made)?;
+            if entry.is_file() {
+                let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(&path))?);
+                archive.extract(index, &mut to).map_err(|e| match e {
+                    rar_reader::Error::Output(e) | rar_reader::Error::Io(e) => e,
+                    rar_reader::Error::Unsupported(_) => other("this RAR is packed or locked in a way Kept does not read. Unpack it with the program that made it."),
+                    _ => other("this RAR is damaged"),
+                })?;
+                to.flush()?;
+            }
+            if !each() {
+                return Err(stopped());
+            }
+        }
+        if out.is_empty() {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        return Ok(wanted.iter().filter_map(|w| safe(&w[w.rfind('/').map_or(0, |i| i + 1)..]).map(|p| join(folder, &p[0]))).filter(|top| out.contains(top)).collect());
+    }
     let mut file = File::open(open_path(zip))?;
     let all = entries(&mut file)?;
     let chosen: Vec<(&Entry, String, &String)> = all.iter().filter_map(|e| {

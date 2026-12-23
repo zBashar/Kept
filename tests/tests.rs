@@ -398,6 +398,36 @@ fn pictures(root: &str) {
     let c = convert::colors(&first.data);
     check!(c.len() == 2 && c[0] == 0x1E78C8 && c[1] == 0xFF0000);
 }
+/// A RAR with Arabic names, written here byte by byte (nothing packed, as RAR 5 keeps it), and the text of its one file.
+fn small_rar() -> (Vec<u8>, &'static str) {
+    let sum = |bytes: &[u8]| {
+        let mut c = flate2::Crc::new();
+        c.update(bytes);
+        c.sum()
+    };
+    let block = |rar: &mut Vec<u8>, body: &[u8], data: &[u8]| {
+        let mut sized = vec![body.len() as u8]; // every block here is shorter than 128 bytes
+        sized.extend(body);
+        rar.extend(sum(&sized).to_le_bytes());
+        rar.extend(sized);
+        rar.extend(data);
+    };
+    let mut rar = vec![0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00];
+    block(&mut rar, &[1, 0, 0], &[]);
+    let folder_name = "مجلد عربي";
+    let mut body = vec![2, 0, 1, 0, 0x10, 0, 0, folder_name.len() as u8];
+    body.extend(folder_name.as_bytes());
+    block(&mut rar, &body, &[]);
+    let (file_name, text) = (format!("{folder_name}/ملف.txt"), "مرحبا من داخل الملف");
+    let mut body = vec![2, 2, text.len() as u8, 4, text.len() as u8, 0x20];
+    body.extend(sum(text.as_bytes()).to_le_bytes());
+    body.extend([0, 0, file_name.len() as u8]);
+    body.extend(file_name.as_bytes());
+    block(&mut rar, &body, text.as_bytes());
+    block(&mut rar, &[5, 0, 0], &[]);
+    (rar, text)
+}
+
 fn archives(root: &str) {
     use kept::archive;
     let f = join(root, "pack");
@@ -519,36 +549,25 @@ fn archives(root: &str) {
     let u = job(Kind::Unpack, &[&not], "", &[]);
     check!(u.made.is_empty() && u.stopped && !exists(&join(&f, "not one")));
     // A RAR with Arabic names, written here byte by byte (nothing packed, as RAR 5 keeps it): Kept reads it itself.
-    let sum = |bytes: &[u8]| {
-        let mut c = flate2::Crc::new();
-        c.update(bytes);
-        c.sum()
-    };
-    let block = |rar: &mut Vec<u8>, body: &[u8], data: &[u8]| {
-        let mut sized = vec![body.len() as u8]; // every block here is shorter than 128 bytes
-        sized.extend(body);
-        rar.extend(sum(&sized).to_le_bytes());
-        rar.extend(sized);
-        rar.extend(data);
-    };
-    let mut rar = vec![0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00];
-    block(&mut rar, &[1, 0, 0], &[]);
-    let folder_name = "مجلد عربي";
-    let mut body = vec![2, 0, 1, 0, 0x10, 0, 0, folder_name.len() as u8];
-    body.extend(folder_name.as_bytes());
-    block(&mut rar, &body, &[]);
-    let (file_name, text) = (format!("{folder_name}/ملف.txt"), "مرحبا من داخل الملف");
-    let mut body = vec![2, 2, text.len() as u8, 4, text.len() as u8, 0x20];
-    body.extend(sum(text.as_bytes()).to_le_bytes());
-    body.extend([0, 0, file_name.len() as u8]);
-    body.extend(file_name.as_bytes());
-    block(&mut rar, &body, text.as_bytes());
-    block(&mut rar, &[5, 0, 0], &[]);
+    let (rar, text) = small_rar();
     let arabic = join(&f, "أرشيف.rar");
     std::fs::write(&arabic, &rar).unwrap();
     let u = job(Kind::Unpack, &[&arabic], "", &[]);
     check!(u.made == [join(&f, "أرشيف")] && !u.stopped);
     check!(read(&join(&f, "أرشيف\\مجلد عربي\\ملف.txt")) == text);
+    // And it opens like a folder: its lines, and a file or a folder out of it.
+    check!(archive::reads(&arabic) && archive::inside(&join(&arabic, "مجلد عربي")) == Some((arabic.clone(), "مجلد عربي".to_string())));
+    let top = archive::list(&arabic, "").unwrap();
+    check!(top.len() == 1 && top[0].name == "مجلد عربي" && top[0].folder);
+    let below = archive::list(&arabic, "مجلد عربي").unwrap();
+    check!(below.len() == 1 && below[0].name == "ملف.txt" && !below[0].folder && below[0].size == text.len() as u64);
+    check!(archive::list(&arabic, "nothing").is_err() && archive::count_taken(&arabic, &["مجلد عربي".to_string()]) == 2);
+    let out = join(&f, "out of the rar");
+    make(&out);
+    let made = archive::take(&arabic, &["مجلد عربي/ملف.txt".to_string()], &out, || true).unwrap();
+    check!(made == [join(&out, "ملف.txt")] && read(&made[0]) == text);
+    let made = archive::take(&arabic, &["مجلد عربي".to_string()], &join(&f, "أرشيف"), || true);
+    check!(made.is_err()); // it is there already from the unpacking: nothing is written over
     // One that is cut off in the middle leaves nothing behind.
     let cut = join(&f, "cut.rar");
     std::fs::write(&cut, &rar[..rar.len() - 30]).unwrap();
@@ -1031,6 +1050,10 @@ fn main() {
     if given.first().is_some_and(|w| w == "update") {
         let (what, version) = update::update_from(&given[1..2], &given[2], &given[3]);
         println!("{} {version}", what as i32);
+        return;
+    }
+    if given.first().is_some_and(|w| w == "rar") {
+        std::fs::write(&given[1], small_rar().0).unwrap();
         return;
     }
     // The small server alone, for the checks that look at the window: `tests.exe ftp 2121`.

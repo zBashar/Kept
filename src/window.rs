@@ -1397,7 +1397,11 @@ impl Window {
             return self.take(vec![path], "open");
         }
         // A ZIP opens like a folder.
-        let zip = !item.folder() && !new_tab && extension(&path) == ".zip";
+        let zip = !item.folder() && !new_tab && match extension(&path).as_str() {
+            ".zip" => true,
+            ".rar" => crate::archive::reads(&path),
+            _ => false,
+        };
         let target = if item.folder() || zip { Some(path.clone()) } else { shell::link_target(&path) };
         match target {
             None => self.later(move |h| shell::open_file(h, &path)),
@@ -1684,7 +1688,7 @@ impl Window {
                 }
             } else if !a.made.is_empty() {
                 let good = shell::put_files(&a.made, false);
-                self.say(&if good { trf("Copied {} out of the ZIP. Paste it where you want it.", &[&a.made.len().to_string()]) } else { tr("The clipboard is in use by another program. Try again.").to_string() }, good);
+                self.say(&if good { trf(if a.job.paths.first().is_some_and(|p| crate::ftp::is(p)) { "Copied {} from the server. Paste it where you want it." } else { "Copied {} out of the ZIP. Paste it where you want it." }, &[&a.made.len().to_string()]) } else { tr("The clipboard is in use by another program. Try again.").to_string() }, good);
             }
             return;
         }

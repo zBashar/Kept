@@ -94,6 +94,10 @@ Keys "^l"; Keys "c:\packed{ENTER}" 2000; Keys "logos.zip" 800; Keys "{ENTER}" 20
 Keys "logos" 800; Keys "{ENTER}" 2000; Shot "zip"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Logos - Kept") "a folder in the ZIP opens: $($p.MainWindowTitle)"
 Keys "brief" 800; Keys "^c" 3000; Check (@(Get-ChildItem "$env:TEMP\Kept\*\brief.txt" -ErrorAction SilentlyContinue).Count -eq 1) "a file is copied out of the ZIP"; Shot "zip-copied"
 Keys "{DELETE}" 1000; Check ((Get-Process Kept).Count -ge 1 -and (Test-Path C:\Packed\Logos.zip)) "nothing in a ZIP can be deleted"
+# A RAR opens like a folder too. The tests write a small one with Arabic names.
+& (Join-Path (Split-Path $Exe) "tests.exe") rar C:\Packed\Arabic.rar | Out-Null
+Keys "^l"; Keys "c:\packed{ENTER}" 2000; Keys "arabic.rar" 800; Keys "{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Arabic.rar - Kept") "a RAR opens like a folder: $($p.MainWindowTitle)"
+Keys "{HOME}" 500; Keys "{ENTER}" 2000; Shot "rar"; Keys "{HOME}" 500; Keys "^c" 3000; Check (@(Get-ChildItem "$env:TEMP\Kept\*\*.txt" -ErrorAction SilentlyContinue | Where-Object { $_.Length -eq 35 }).Count -eq 1) "a file with an Arabic name is copied out of the RAR"
 # A server opens like a folder. The small server of the tests plays it.
 $server = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "ftp 2121" -PassThru -WindowStyle Hidden; Start-Sleep 2
 Keys "^l"; Keys "ftp://me:secret@127.0.0.1:2121/{ENTER}" 3000; Shot "ftp"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "ftp://me@127.0.0.1:2121 - Kept") "a server opens like a folder, and the password is not kept in the address: $($p.MainWindowTitle)"

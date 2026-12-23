@@ -286,6 +286,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Compare these two folders", "قارن بين هذين المجلدين"),
     ("For now a server can only be looked into and copied from.", "حاليًا يمكن تصفح الخادم والنسخ منه فقط."),
     ("The server did not accept the name or password. Write the address as ftp://name:password@server", "لم يقبل الخادم الاسم أو كلمة المرور. اكتب العنوان هكذا: ftp://name:password@server"),
+    ("Copied {} from the server. Paste it where you want it.", "نُسخ {} من الخادم. الصقه حيث تريد."),
     // The clipboard history
     ("Search what you copied", "ابحث في ما نسخته"),
     ("All", "الكل"),
