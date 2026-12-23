@@ -1,0 +1,534 @@
+//! The settings: a sheet at the side of the window. The window beside it stays as it is, so every change shows at once.
+//! Each setting says in one line what it does.
+use crate::app::*;
+use crate::look::*;
+use crate::menus;
+use crate::paint::{FOLDER_COLORS, FOLDER_LOOKS, FOLDER_YELLOW};
+use crate::window::*;
+use crate::words::{tr, trf};
+use crate::explorer;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+pub struct Sheet {
+    pub page: usize,
+    pub scroll: f32,
+    /// How tall everything on the page was when it was last drawn.
+    pub tall: std::cell::Cell<f32>,
+    /// The next keys pressed become the keys that open Kept.
+    pub listening: bool,
+}
+
+pub const PAGES: [&str; 5] = ["Look", "Files", "Windows", "Tools", "About"];
+const WIDE: f32 = 420.;
+const HEAD: f32 = 96.;
+
+// What can be pressed, by number.
+const CLOSE: usize = 1;
+const PAGE: usize = 10;
+const PRESET: usize = 20;
+const LIGHT: usize = 30;
+const PALETTE: usize = 40;
+const ACCENT: usize = 60; // none, the nine, another
+const BACK: usize = 80;
+const FOLDER: usize = 90;
+const FONT: usize = 100; // as Windows, another
+const SIZE: usize = 110;
+const ROOM: usize = 120;
+const LANGUAGE: usize = 130;
+const MOTION: usize = 140;
+const HIDDEN: usize = 200;
+const EXTENSIONS: usize = 201;
+const SIZES: usize = 202;
+const PREVIEW: usize = 203;
+const FIND: usize = 204;
+const REPLACE: usize = 300;
+const WIN_E: usize = 301;
+const HOTKEY: usize = 302; // none, two ready ones, one's own
+const START: usize = 306;
+const CLIPBOARD: usize = 307;
+const EVERYWHERE: usize = 308;
+const TOOLS_FOLDER: usize = 400;
+const KEYS: usize = 401;
+const UPDATE: usize = 500;
+const TESTS: usize = 501;
+
+/// Name, style, colours, always dark, what is behind the window.
+const PRESETS: [(&str, Style, usize, bool, usize); 5] =
+    [("Windows", Style::Windows, 0, false, 0), ("Mac", Style::Mac, 0, false, 0), ("Kashkool", Style::Kashkool, 9, false, 1), ("Aero", Style::Aero, 10, false, 3), ("Vista", Style::Aero, 11, true, 3)];
+const READY_KEYS: [&str; 2] = ["Ctrl+Alt+E", "Ctrl+Alt+K"];
+const TEXT_SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.25, "Larger"), (1.5, "Largest")];
+
+/// Where the next line of the sheet goes.
+struct Pen<'a> {
+    w: &'a Window,
+    l: f32,
+    r: f32,
+    y: f32,
+}
+
+impl Pen<'_> {
+    fn heading(&mut self, text: &str) {
+        self.y += 8.;
+        self.w.canvas.text(text, rect(self.l, self.y, self.r, self.y + 22.), Font::Strong, self.w.look.text);
+        self.y += 30.;
+    }
+
+    /// The name of a setting and one line on what it does. Answers how tall the two were.
+    fn words(&self, title: &str, about: &str, right: f32) -> f32 {
+        let (c, look) = (&self.w.canvas, &self.w.look);
+        c.text(title, rect(self.l, self.y, right, self.y + 20.), Font::Body, look.text);
+        if about.is_empty() {
+            return 22.;
+        }
+        let lines = (c.measure(about, Font::Small) / (right - self.l - 4.)).ceil().max(1.) + if about.len() > 60 { 0.35 } else { 0. };
+        let tall = (lines.ceil() * 17.).max(17.);
+        c.text_in(about, rect(self.l, self.y + 21., right, self.y + 23. + tall), Font::Small, look.dim, Align::Left, true);
+        24. + tall
+    }
+
+    fn toggle(&mut self, id: usize, title: &str, about: &str, on: bool) {
+        let (c, look) = (&self.w.canvas, &self.w.look);
+        let tall = self.words(title, about, self.r - 58.);
+        let s = rect(self.r - 42., self.y + 2., self.r, self.y + 24.);
+        let over = self.w.is(Hot::Set, id);
+        c.fill(s, if on { look.accent } else if over { look.hover } else { look.field }, if look.radius == 0. { 0. } else { 11. });
+        if !on {
+            c.stroke(s, look.field_line, if look.radius == 0. { 0. } else { 11. }, 1.);
+        }
+        let knob = dot(if on { s.r - 11. } else { s.l + 11. }, s.t + 11.);
+        if look.radius == 0. {
+            c.fill(rect(knob.x - 6., knob.y - 6., knob.x + 6., knob.y + 6.), if on { look.on_accent } else { look.dim }, 0.);
+        } else {
+            c.circle(knob, if over { 7. } else { 6. }, if on { look.on_accent } else { look.dim });
+        }
+        self.w.add(Hot::Set, rect(self.l - 6., self.y - 4., self.r + 6., self.y + tall), id, "");
+        self.y += tall + 12.;
+    }
+
+    /// One of several, as small buttons in a row that goes on below when it is full.
+    fn choice(&mut self, first: usize, title: &str, about: &str, names: &[&str], now: Option<usize>) {
+        if !title.is_empty() {
+            self.y += self.words(title, about, self.r) + 4.;
+        }
+        let mut x = self.l;
+        for (i, name) in names.iter().enumerate() {
+            let wide = self.w.canvas.measure(name, Font::Small) + 22.;
+            if x + wide > self.r && x > self.l {
+                x = self.l;
+                self.y += 32.;
+            }
+            x = self.w.pill(Hot::Set, first + i, name, x, self.y, now == Some(i), "") + 6.;
+        }
+        self.y += 26. + 16.;
+    }
+
+    /// Round spots of colour. `none` is a first one that stands for "as it comes".
+    fn spots(&mut self, first: usize, title: &str, about: &str, colors: &[(u32, u32)], now: Option<usize>) {
+        let (c, look) = (&self.w.canvas, &self.w.look);
+        self.y += self.words(title, about, self.r) + 6.;
+        let mut x = self.l;
+        for (i, &(inner, ring)) in colors.iter().enumerate() {
+            if x + 30. > self.r {
+                x = self.l;
+                self.y += 36.;
+            }
+            let at = dot(x + 15., self.y + 15.);
+            let (on, over) = (now == Some(i), self.w.is(Hot::Set, first + i));
+            if on {
+                c.circle(at, 15., look.accent);
+                c.circle(at, 13., look.card);
+            }
+            c.circle(at, if over && !on { 12. } else { 11. }, rgb(ring, 1.));
+            c.circle(at, 7., rgb(inner, 1.));
+            self.w.add(Hot::Set, rect(x, self.y, x + 30., self.y + 30.), first + i, "");
+            x += 36.;
+        }
+        self.y += 30. + 16.;
+    }
+
+    /// Small pictures to choose from, with a name below each.
+    fn tiles(&mut self, first: usize, title: &str, about: &str, names: &[&str], now: Option<usize>, draw: impl Fn(usize, Rect)) {
+        let (c, look) = (&self.w.canvas, &self.w.look);
+        self.y += self.words(title, about, self.r) + 6.;
+        let gap = 8.;
+        let wide = ((self.r - self.l + gap) / names.len() as f32 - gap).floor();
+        for (i, name) in names.iter().enumerate() {
+            let x = self.l + i as f32 * (wide + gap);
+            let r = rect(x, self.y, x + wide, self.y + 52.);
+            let (on, over) = (now == Some(i), self.w.is(Hot::Set, first + i));
+            let lift = if over && !on { 2. } else { 0. };
+            let r = rect(r.l, r.t - lift, r.r, r.b - lift);
+            draw(i, r);
+            c.stroke(r, if on { look.accent } else if over { look.dim } else { look.field_line }, look.radius + 2., if on { 2. } else { 1. });
+            c.text_in(name, rect(x - 4., self.y + 56., x + wide + 4., self.y + 74.), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
+            self.w.add(Hot::Set, rect(x, self.y, x + wide, self.y + 74.), first + i, "");
+        }
+        self.y += 74. + 14.;
+    }
+
+    /// Something to do, as a button below its words.
+    fn action(&mut self, id: usize, title: &str, about: &str, label: &str) {
+        let (c, look) = (&self.w.canvas, &self.w.look);
+        self.y += self.words(title, about, self.r) + 4.;
+        let r = rect(self.l, self.y, self.l + c.measure(label, Font::Body) + 28., self.y + 30.);
+        c.fill(r, if self.w.is(Hot::Set, id) { look.hover } else { look.field }, look.radius);
+        c.stroke(r, look.field_line, look.radius, 1.);
+        c.text_in(label, r, Font::Body, look.text, Align::Center, false);
+        self.w.add(Hot::Set, r, id, "");
+        self.y += 30. + 16.;
+    }
+
+    /// Words only, for what cannot be set but should be known.
+    fn note(&mut self, title: &str, about: &str) {
+        self.y += self.words(title, about, self.r) + 10.;
+    }
+}
+
+impl Window {
+    pub fn toggle_sheet(&mut self) {
+        self.sheet = if self.sheet.is_some() { None } else { Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false }) };
+        self.redraw();
+    }
+
+    /// On the very first start the settings are open, so that nobody has to look for them.
+    pub fn welcome(&mut self) {
+        let first = {
+            let mut a = app();
+            let first = !a.settings.seen;
+            if first {
+                a.settings.seen = true;
+                a.settings.save();
+            }
+            first
+        };
+        if first && std::env::var_os("KEPT_QUIET").is_none() {
+            self.toggle_sheet();
+        }
+    }
+
+    pub fn scroll_sheet(&mut self, by: f32) {
+        let room = self.height - TITLE - HEAD;
+        if let Some(s) = &mut self.sheet {
+            s.scroll = (s.scroll + by).clamp(0., (s.tall.get() - room).max(0.));
+        }
+        self.redraw();
+    }
+
+    pub(crate) fn paint_sheet(&self) {
+        let (c, look) = (&self.canvas, &self.look);
+        let Some(sheet) = &self.sheet else { return };
+        let wide = WIDE.min(self.width - 40.);
+        let all = rect(self.width - wide, TITLE, self.width, self.height);
+        // Nothing below the sheet is pressed through it.
+        self.add(Hot::Sheet, all, 0, "");
+        c.fill(rect(all.l - 6., all.t, all.l, all.b), rgb(0, if look.dark { 0.18 } else { 0.06 }), 0.);
+        c.fill(all, look.card, 0.);
+        c.fill(all, alpha(look.base, 0.35), 0.);
+        c.line(dot(all.l + 0.5, all.t), dot(all.l + 0.5, all.b), look.panel_line, 1.);
+        let (l, r) = (all.l + 20., all.r - 20.);
+
+        let (settings, on) = {
+            let a = app();
+            (a.settings.clone(), explorer::is_on())
+        };
+        let t = &settings.theme;
+        let top = all.t + HEAD;
+        let mut p = Pen { w: self, l, r, y: top + 10. - sheet.scroll };
+        c.push(rect(all.l + 1., top, all.r, all.b));
+        match sheet.page {
+            0 => {
+                let preset = PRESETS.iter().position(|p| p.1 == t.style && p.2 == t.palette && (p.3 == (t.dark == Some(true)) || !p.3));
+                let names: Vec<&str> = PRESETS.iter().map(|p| p.0).collect();
+                p.tiles(PRESET, tr("Whole look"), tr("One press changes shapes, colours and background together. Everything below fine-tunes it."), &names, preset, |i, r| self.little_window(i, r));
+                p.choice(LIGHT, tr("Light or dark"), "", &[tr("As Windows"), tr("Light"), tr("Dark")], Some(match t.dark {
+                    None => 0,
+                    Some(false) => 1,
+                    Some(true) => 2,
+                }));
+                let palettes: Vec<(u32, u32)> = PALETTES.iter().enumerate().map(|(i, p)| if i == 0 { (windows_accent_now(look.dark), if look.dark { 0x2B2B2B } else { 0xE5E5E5 }) } else { (p.1[if look.dark { 5 } else { 4 }], p.1[if look.dark { 3 } else { 0 }]) }).collect();
+                p.spots(PALETTE, tr("Colours"), &trf("The colours of the whole window. Now: {}", &[if t.palette == 0 { tr("As Windows") } else { PALETTES[t.palette].0 }]), &palettes, Some(t.palette));
+                let mut accents: Vec<(u32, u32)> = vec![(if look.dark { 0x8A8A8A } else { 0x9A9A9A }, if look.dark { 0x3A3A3A } else { 0xDADADA })];
+                accents.extend(FOLDER_COLORS.iter().map(|c| (c.1, c.1)));
+                p.spots(ACCENT, tr("Accent colour"), tr("The colour of what is selected and switched on. The grey one follows the colours above."), &accents, Some(t.accent.map_or(0, |a| FOLDER_COLORS.iter().position(|c| c.1 == a).map_or(usize::MAX, |i| i + 1))));
+                p.choice(
+                    BACK,
+                    tr("Window background"),
+                    tr("Mica lets the wallpaper shine through softly. Glass blurs whatever is behind the window. Both need transparency to be on in Windows."),
+                    &[tr("Automatic"), tr("Solid"), tr("Mica"), tr("Glass")],
+                    Some(t.back),
+                );
+                let folders: Vec<&str> = FOLDER_LOOKS.iter().map(|n| tr(n)).collect();
+                p.tiles(FOLDER, tr("Folders"), tr("How folders are drawn. Their colours stay yours to give with a right-click."), &folders, Some(t.folder), |i, r| {
+                    let box_ = rect((r.l + r.r) / 2. - 20., r.t + 6., (r.l + r.r) / 2. + 20., r.t + 46.);
+                    if i < 4 {
+                        self.draw_folder_as(i, box_, if i == 2 { look.accent } else { rgb(FOLDER_YELLOW, 1.) }, 1.);
+                    } else {
+                        c.icon(0xE8B7, box_, 26., look.dim);
+                    }
+                });
+                p.choice(FONT, tr("Font"), &trf("Any font installed on this PC, for English and Arabic alike. Now: {}", &[if t.font.is_empty() { tr("As Windows") } else { &t.font }]), &[tr("As Windows"), tr("Choose a font\u{2026}")], t.font.is_empty().then_some(0));
+                let sizes: Vec<&str> = TEXT_SIZES.iter().map(|s| tr(s.1)).collect();
+                p.choice(SIZE, tr("Text size"), "", &sizes, TEXT_SIZES.iter().position(|s| (s.0 - t.text).abs() < 0.02));
+                p.choice(ROOM, tr("Spacing"), tr("How much air there is between the lines of a list."), &[tr("Tight"), tr("Normal"), tr("Roomy")], Some(t.room));
+                p.choice(LANGUAGE, tr("Language"), tr("Arabic turns the whole window around, from right to left."), &[tr("As Windows"), "English", "العربية"], Some(match settings.language.as_str() {
+                    "en" => 1,
+                    "ar" => 2,
+                    _ => 0,
+                }));
+                p.toggle(MOTION, tr("Small animations"), tr("Things react softly under the mouse instead of switching at once."), settings.motion);
+            }
+            1 => {
+                p.toggle(HIDDEN, tr("Show hidden files"), tr("Files that Windows and programs keep out of sight. Shown paler than the others."), settings.hidden);
+                p.toggle(EXTENSIONS, tr("Show file endings"), tr("The letters after the dot, such as .png or .pdf, which say what kind of file it is."), settings.extensions);
+                p.toggle(SIZES, tr("Folder sizes"), tr("Counts how much is inside every folder. Takes a moment in large folders."), settings.sizes);
+                p.toggle(PREVIEW, tr("Preview at the side"), tr("Shows the selected file large beside the list. Also Alt+P."), self.preview);
+                p.toggle(FIND, tr("Instant search of the whole PC"), tr("Kept keeps a list of every file name so that a search answers at once. Off: only the open folder is searched."), settings.find);
+                p.note(tr("Packing and unpacking"), tr("Right-click files to pack them into a ZIP or 7z. ZIP is quick and opens everywhere, 7z is smaller but slower."));
+                p.note(tr("Downloads"), tr("Copy a link anywhere, then press Ctrl+V in a folder: Kept downloads the file into it."));
+                p.note(tr("Phone"), tr("Right-click a file and choose Send to a phone, then scan the code. Both must be on the same Wi-Fi."));
+            }
+            2 => {
+                p.toggle(REPLACE, tr("Kept in place of File Explorer"), tr("Folders opened anywhere in Windows open in Kept: from the desktop, from programs, from Show in folder."), on);
+                p.toggle(WIN_E, tr("Windows + E opens Kept"), tr("The keys that normally open File Explorer."), settings.win_e || on);
+                let own = !settings.hotkey.is_empty() && !READY_KEYS.contains(&settings.hotkey.as_str());
+                let last = if sheet.listening { tr("Press the keys now\u{2026}").to_string() } else if own { settings.hotkey.clone() } else { tr("Your own\u{2026}").to_string() };
+                p.choice(
+                    HOTKEY,
+                    tr("Keys that open Kept from anywhere"),
+                    tr("Works in every program. For your own, press the last button and then the keys, with Ctrl or Alt among them."),
+                    &[tr("None"), READY_KEYS[0], READY_KEYS[1], &last],
+                    Some(if sheet.listening || own { 3 } else { READY_KEYS.iter().position(|k| *k == settings.hotkey).map_or(0, |i| i + 1) }),
+                );
+                p.toggle(START, tr("Kept's own Start menu"), tr("The Windows key opens Kept's Start menu: type a name, press Enter. The one of Windows comes back when this is off."), settings.start);
+                p.toggle(CLIPBOARD, tr("Clipboard history on Windows + V"), tr("Keeps what you copied lately, so you can paste an earlier thing again. Passwords are left out."), settings.clipboard);
+                p.action(EVERYWHERE, tr("Make Kept the default everywhere"), tr("Turns on all of the above that take the place of Windows' own, in one press."), tr("Use Kept everywhere"));
+                p.note(
+                    tr("Where Windows does not let go"),
+                    tr("The Open and Save windows inside programs, the Recycle Bin and the Control Panel stay with Windows. The File Explorer button on the taskbar too: unpin it and pin Kept there instead."),
+                );
+            }
+            3 => {
+                p.heading(tr("Linked tools"));
+                for tool in &self.tools {
+                    let row = rect(p.l, p.y, p.r, p.y + 34.);
+                    c.fill(row, look.field, look.radius);
+                    if tool.program.is_empty() {
+                        c.icon(glyph::TOOLS, rect(row.l + 6., row.t, row.l + 34., row.b), 16., look.accent);
+                    } else {
+                        self.draw_place(&tool.program, rect(row.l + 12., row.t + 9., row.l + 28., row.t + 25.));
+                    }
+                    c.text(&tool.name, rect(row.l + 40., row.t, row.r - 130., row.b), Font::Body, look.text);
+                    c.text_in(&trf("{} actions", &[&tool.actions.len().to_string()]), rect(row.r - 130., row.t, row.r - 10., row.b), Font::Small, look.dim, Align::Right, false);
+                    p.y += 40.;
+                }
+                if self.tools.is_empty() {
+                    p.note(tr("No tool was found yet"), tr("Snipt, Typt and Kashkool show up here once they are on this PC."));
+                }
+                p.y += 6.;
+                p.note(tr("How they work together"), tr("Each tool has its own button above the files. What you selected goes straight to the tool."));
+                p.action(TOOLS_FOLDER, tr("Add a tool of your own"), tr("Every tool is one small text file in a folder. A new file there becomes a new button."), tr("Open the folder"));
+                p.action(KEYS, tr("Your own shortcuts"), tr("A text file with one line for each shortcut, such as F9 = Open: C:\\Work."), tr("Open the list"));
+            }
+            _ => {
+                p.heading(&format!("{} {}", crate::NAME, crate::VERSION));
+                p.action(UPDATE, tr("Updates"), tr("Kept looks for a new version by itself. This looks right now."), tr("Look for an update"));
+                p.toggle(TESTS, tr("Test versions"), tr("Get changes early, before they are released to everyone. They can have rough edges."), settings.tests);
+                p.note(tr("Yours to change"), tr("Kept is free. It collects nothing about you, and only asks GitHub whether there is a new version."));
+            }
+        }
+        c.pop();
+        sheet.tall.set(p.y + sheet.scroll - top + 20.);
+        // Whatever scrolled out of sight cannot be pressed.
+        self.zones.borrow_mut().retain(|z| z.hot != Hot::Set || (z.area.b > top && z.area.t < all.b && (z.area.t + z.area.b) / 2. > top));
+
+        c.text(tr("Settings"), rect(l, all.t + 14., r - 40., all.t + 44.), Font::Title, look.text);
+        self.button_at(CLOSE, glyph::CLOSE, rect(all.r - 46., all.t + 12., all.r - 14., all.t + 44.));
+        let mut x = l;
+        for (i, name) in PAGES.iter().enumerate() {
+            x = self.pill(Hot::Set, PAGE + i, tr(name), x, all.t + 56., sheet.page == i, "") + 6.;
+        }
+        c.line(dot(all.l, top - 0.5), dot(all.r, top - 0.5), look.line, 1.);
+    }
+
+    fn button_at(&self, id: usize, glyph: u16, r: Rect) {
+        if self.is(Hot::Set, id) {
+            self.canvas.fill(r, self.look.hover, self.look.radius);
+        }
+        self.canvas.icon(glyph, r, 14., self.look.text);
+        self.add(Hot::Set, r, id, "");
+    }
+
+    /// A whole look as a tiny window: its background, a bar, a panel and a spot of its accent colour.
+    fn little_window(&self, which: usize, r: Rect) {
+        let c = &self.canvas;
+        let (_, style, palette, always_dark, _) = PRESETS[which];
+        let dark = always_dark || self.look.dark;
+        let p = PALETTES[palette].1;
+        let (base, panel, accent) = if palette == 0 {
+            (if dark { 0x202020 } else { 0xF3F3F3 }, if dark { 0x2B2B2B } else { 0xFFFFFF }, windows_accent_now(dark))
+        } else {
+            (p[if dark { 2 } else { 0 }], p[if dark { 3 } else { 1 }], p[if dark { 5 } else { 4 }])
+        };
+        let round = match style {
+            Style::Kashkool => 0.,
+            Style::Mac => 6.,
+            _ => 4.,
+        };
+        c.fill(r, rgb(base, 1.), round + 2.);
+        let ink = rgb(if dark { 0xFFFFFF } else { 0x000000 }, 1.);
+        if style == Style::Mac {
+            for (i, spot) in [0xFF5F57, 0xFEBC2E, 0x28C840].iter().enumerate() {
+                c.circle(dot(r.l + 9. + i as f32 * 7., r.t + 9.), 2.4, rgb(*spot, 1.));
+            }
+        } else {
+            c.fill(rect(r.r - 12., r.t + 7., r.r - 7., r.t + 8.5), alpha(ink, 0.6), 0.);
+        }
+        if style == Style::Aero {
+            c.fill(rect(r.l + 1., r.t + 1., r.r - 1., r.t + 9.), rgb(0xFFFFFF, if dark { 0.12 } else { 0.6 }), round);
+        }
+        let inner = rect(r.l + 6., r.t + 16., r.r - 6., r.b - 6.);
+        c.fill(inner, rgb(panel, 1.), round);
+        if style == Style::Kashkool {
+            c.stroke(inner, ink, 0., 1.);
+        }
+        c.fill(rect(inner.l + 5., inner.t + 6., inner.r - 5., inner.t + 13.), alpha(rgb(accent, 1.), 0.9), round.min(3.));
+        c.fill(rect(inner.l + 5., inner.t + 17., inner.r - 14., inner.t + 20.), alpha(ink, 0.3), 0.);
+    }
+
+    /// A press on something in the sheet.
+    pub fn set(&mut self, id: usize) {
+        if let Some(s) = &mut self.sheet {
+            s.listening = id == HOTKEY + 3 && !s.listening;
+        }
+        let change = |work: &dyn Fn(&mut crate::settings::Settings)| {
+            let mut a = app();
+            work(&mut a.settings);
+            a.settings.save();
+        };
+        // The helpers for the Windows key and for the clipboard read the settings again, away from the window.
+        let helpers = || {
+            let settings = app().settings.clone();
+            std::thread::spawn(move || {
+                crate::start::sync(&settings);
+                crate::clip::sync(&settings);
+            });
+        };
+        match id {
+            CLOSE => self.sheet = None,
+            _ if (PAGE..PAGE + PAGES.len()).contains(&id) => {
+                if let Some(s) = &mut self.sheet {
+                    (s.page, s.scroll) = (id - PAGE, 0.);
+                }
+            }
+            _ if (PRESET..PRESET + PRESETS.len()).contains(&id) => {
+                let (_, style, palette, dark, back) = PRESETS[id - PRESET];
+                self.later(move |_| {
+                    menus::restyle(|t| {
+                        (t.style, t.palette, t.accent, t.back) = (style, palette, None, back);
+                        t.dark = dark.then_some(true);
+                    })
+                });
+            }
+            LIGHT..PALETTE if id < LIGHT + 3 => self.later(move |_| menus::restyle(|t| t.dark = [None, Some(false), Some(true)][id - LIGHT])),
+            PALETTE..ACCENT if id < PALETTE + PALETTES.len() => self.later(move |_| menus::restyle(|t| t.palette = id - PALETTE)),
+            ACCENT => self.later(|_| menus::restyle(|t| t.accent = None)),
+            ACCENT..BACK if id <= ACCENT + FOLDER_COLORS.len() => self.later(move |_| menus::restyle(|t| t.accent = Some(FOLDER_COLORS[id - ACCENT - 1].1))),
+            BACK..FOLDER if id < BACK + 4 => self.later(move |_| menus::restyle(|t| t.back = id - BACK)),
+            FOLDER..FONT if id < FOLDER + FOLDER_LOOKS.len() => self.later(move |_| menus::restyle(|t| t.folder = id - FOLDER)),
+            FONT => self.later(|_| menus::restyle(|t| t.font.clear())),
+            _ if id == FONT + 1 => self.command(menus::OTHER_FONT),
+            SIZE..ROOM if id < SIZE + TEXT_SIZES.len() => self.later(move |_| menus::restyle(|t| t.text = TEXT_SIZES[id - SIZE].0)),
+            ROOM..LANGUAGE if id < ROOM + 3 => self.later(move |_| menus::restyle(|t| t.room = id - ROOM)),
+            LANGUAGE..MOTION if id < LANGUAGE + 3 => self.command(menus::LANGUAGE + (id - LANGUAGE) as u32),
+            MOTION => change(&|s| s.motion = !s.motion),
+            HIDDEN => self.command(menus::HIDDEN),
+            EXTENSIONS => self.command(menus::EXTENSIONS),
+            SIZES => self.command(menus::SIZES_ON),
+            PREVIEW => self.toggle_preview(),
+            FIND => self.command(menus::FIND),
+            REPLACE => {
+                let on = !explorer::is_on();
+                let done = if on { explorer::turn_on() } else { explorer::turn_off() };
+                if !done {
+                    self.say(tr("Windows did not allow that change, so nothing is different."), false);
+                }
+            }
+            WIN_E => {
+                change(&|s| s.win_e = !s.win_e);
+                helpers();
+            }
+            HOTKEY..START if id < HOTKEY + 3 => {
+                change(&|s| s.hotkey = if id == HOTKEY { String::new() } else { READY_KEYS[id - HOTKEY - 1].to_string() });
+                helpers();
+            }
+            START => {
+                change(&|s| s.start = !s.start);
+                helpers();
+            }
+            CLIPBOARD => {
+                change(&|s| s.clipboard = !s.clipboard);
+                helpers();
+            }
+            EVERYWHERE => {
+                let done = explorer::is_on() || explorer::turn_on();
+                change(&|s| (s.win_e, s.start, s.clipboard) = (true, true, true));
+                helpers();
+                self.say(if done { tr("Kept is now the default wherever Windows allows it.") } else { tr("Windows did not allow that change, so nothing is different.") }, done);
+            }
+            TOOLS_FOLDER => {
+                let folder = format!("{}\\tools", crate::settings::folder());
+                _ = std::fs::create_dir_all(&folder);
+                self.go(&folder);
+            }
+            KEYS => self.command(menus::KEYS),
+            UPDATE => self.command(menus::UPDATE),
+            TESTS => self.command(menus::TESTS),
+            _ => {}
+        }
+        self.redraw();
+    }
+
+    /// While the sheet waits for keys of one's own. Answers whether the key was taken.
+    pub fn sheet_key(&mut self, key: VIRTUAL_KEY) -> bool {
+        let Some(sheet) = &mut self.sheet else { return false };
+        if !sheet.listening {
+            if key == VK_ESCAPE {
+                self.sheet = None;
+                self.redraw();
+                return true;
+            }
+            return false;
+        }
+        if matches!(key, VK_CONTROL | VK_SHIFT | VK_MENU | VK_LWIN | VK_RWIN) {
+            return true;
+        }
+        sheet.listening = false;
+        let down = crate::field::down;
+        let name = match key.0 {
+            0x30..=0x39 | 0x41..=0x5A => (key.0 as u8 as char).to_string(),
+            0x70..=0x87 => format!("F{}", key.0 - 0x6F),
+            0x20 => "Space".into(),
+            _ => String::new(),
+        };
+        if key != VK_ESCAPE && !name.is_empty() && (down(VK_CONTROL) || down(VK_MENU)) {
+            let keys = format!("{}{}{}{name}", if down(VK_CONTROL) { "Ctrl+" } else { "" }, if down(VK_MENU) { "Alt+" } else { "" }, if down(VK_SHIFT) { "Shift+" } else { "" });
+            let settings = {
+                let mut a = app();
+                a.settings.hotkey = keys;
+                a.settings.save();
+                a.settings.clone()
+            };
+            std::thread::spawn(move || crate::start::sync(&settings));
+        } else if key != VK_ESCAPE {
+            self.say(tr("Use a letter, a number or an F key, together with Ctrl or Alt."), false);
+        }
+        self.redraw();
+        true
+    }
+}
+
+/// The accent colour Windows is set to, for the little pictures.
+fn windows_accent_now(dark: bool) -> u32 {
+    let c = Look::read(&Theme { dark: Some(dark), ..Default::default() }).accent;
+    ((c.r * 255.) as u32) << 16 | ((c.g * 255.) as u32) << 8 | (c.b * 255.) as u32
+}

@@ -21,19 +21,19 @@ const DETAILS: u32 = 12;
 const MEDIUM: u32 = 13;
 const LARGE: u32 = 14;
 const HUGE: u32 = 15;
-const PREVIEW: u32 = 16;
-const HIDDEN: u32 = 17;
-const EXTENSIONS: u32 = 18;
-const SIZES_ON: u32 = 19;
+pub(crate) const PREVIEW: u32 = 16;
+pub(crate) const HIDDEN: u32 = 17;
+pub(crate) const EXTENSIONS: u32 = 18;
+pub(crate) const SIZES_ON: u32 = 19;
 const UNDO: u32 = 20;
 const SELECT_ALL: u32 = 21;
 const COPY_PATH: u32 = 22;
 const TERMINAL: u32 = 23;
-const UPDATE: u32 = 24;
-const TESTS: u32 = 25;
+pub(crate) const UPDATE: u32 = 24;
+pub(crate) const TESTS: u32 = 25;
 const REPLACE: u32 = 26;
 const WINDOWS_OWN: u32 = 27;
-const FIND: u32 = 28;
+pub(crate) const FIND: u32 = 28;
 const OPEN_TAB: u32 = 30;
 const PIN: u32 = 31;
 const UNPIN: u32 = 32;
@@ -44,16 +44,16 @@ const OPEN_WINDOW: u32 = 36;
 const STYLE: u32 = 40; // two
 const LIGHT: u32 = 45; // three
 const PALETTE: u32 = 50; // as many as there are
-const ACCENT: u32 = 70; // as Windows, the nine, another one
+pub(crate) const ACCENT: u32 = 70; // as Windows, the nine, another one
 const FONT: u32 = 90;
-const OTHER_FONT: u32 = 91;
+pub(crate) const OTHER_FONT: u32 = 91;
 const SIZE: u32 = 95; // five
 const FOLDER_LOOK: u32 = 100; // five
 const ROOM: u32 = 105; // three
 const COLOR: u32 = 110; // none, the nine, another one
 const CONVERT: u32 = 130; // four
 const PACK: u32 = 134; // two
-const LANGUAGE: u32 = 150; // three
+pub(crate) const LANGUAGE: u32 = 150; // three
 const TAG: u32 = 140; // the seven, then none
 const UNPACK: u32 = 136;
 const SOUND: u32 = 137;
@@ -63,7 +63,7 @@ const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
 const SHARE: u32 = 109;
 const START_MENU: u32 = 108;
-const KEYS: u32 = 29;
+pub(crate) const KEYS: u32 = 29;
 const COPY_PACKED: u32 = 38;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
@@ -103,7 +103,7 @@ fn ask_font(window: HWND, now: &str) -> Option<String> {
 }
 
 /// Changes the look of every window.
-fn restyle(change: impl FnOnce(&mut Theme)) {
+pub(crate) fn restyle(change: impl FnOnce(&mut Theme)) {
     let theme = {
         let mut a = app();
         change(&mut a.settings.theme);
@@ -293,7 +293,7 @@ impl Window {
         });
     }
 
-    fn command(&mut self, id: u32) {
+    pub(crate) fn command(&mut self, id: u32) {
         let v = self.tab().view;
         match id {
             SORT..UP => self.set_sort(Sort::from((id - SORT) as i32), v.down),

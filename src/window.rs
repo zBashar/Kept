@@ -100,7 +100,7 @@ pub struct Above {
     pub scroll: f32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub enum Hot {
     #[default]
     None,
@@ -138,6 +138,10 @@ pub enum Hot {
     ShareCard,
     /// One of the linked tools in the toolbar.
     Tool,
+    /// The settings: the button, the sheet itself, and one thing in it that can be pressed.
+    Gear,
+    Sheet,
+    Set,
     List,
     /// Column view: a line in one of the folders above. The column is in the high part of the index.
     Above,
@@ -233,6 +237,9 @@ pub struct Window {
     pub above: RefCell<Vec<Above>>,
     pub wanted: RefCell<Vec<Wanted>>,
     pub moving: Cell<bool>,
+    /// How far each thing under the mouse has lit up, from 0 to 1, for the small animations.
+    pub glow: RefCell<HashMap<(Hot, usize), f32>>,
+    pub lively: bool,
     pub rename_box: Cell<Rect>,
 
     pub hot: Zone,
@@ -282,6 +289,8 @@ pub struct Window {
     pub looking: bool,
     /// The card with the code for a phone, while files are offered to one.
     pub sharing: Option<crate::share::Share>,
+    /// The settings, open at the side.
+    pub sheet: Option<crate::sheet::Sheet>,
     /// How many arrived files were already told about.
     pub share_told: usize,
     pub active: bool,
@@ -527,6 +536,9 @@ impl Window {
                 typed_at: 0,
                 looking: false,
                 sharing: None,
+                sheet: None,
+                glow: Default::default(),
+                lively: true,
                 share_told: 0,
                 active: true,
                 closing: false,
@@ -535,6 +547,7 @@ impl Window {
             window.dress();
             window.find_places();
             window.open_tabs(open);
+            window.welcome();
             let look = window.look;
             *holder.window.borrow_mut() = Some(window);
             app().windows.push(Win::of(h));
@@ -582,7 +595,7 @@ impl Window {
         unsafe {
             let dark = BOOL::from(self.look.dark);
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
-            let mica = if self.look.glass { DWMSBT_MAINWINDOW } else { DWMSBT_NONE };
+            let mica = if !self.look.glass { DWMSBT_NONE } else if self.look.near { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_MAINWINDOW };
             let got = DwmSetWindowAttribute(self.hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &mica as *const _ as *const _, 4).is_ok();
             if !(got && self.canvas.glass()) {
                 self.look.solid();
@@ -778,6 +791,10 @@ impl Window {
                     }
                     let mut lines = 3u32;
                     _ = SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(&mut lines as *mut _ as *mut _), Default::default());
+                    if matches!(self.hot.hot, Hot::Sheet | Hot::Set) && self.sheet.is_some() {
+                        self.scroll_sheet(-notches * 60.);
+                        return Some(0);
+                    }
                     if self.hot.hot == Hot::Above {
                         if let Some(a) = self.above.borrow_mut().get_mut(self.hot.index >> 24) {
                             a.scroll = (a.scroll - notches * lines.min(10) as f32 * 34.).max(0.);

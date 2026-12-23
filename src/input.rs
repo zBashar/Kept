@@ -161,6 +161,9 @@ impl Window {
                 return true;
             }
         }
+        if self.sheet.is_some() && self.field.is_none() && self.sheet_key(key) {
+            return true;
+        }
         if self.sharing.is_some() {
             if matches!(key, VK_ESCAPE | VK_RETURN) {
                 self.end_share();
@@ -746,6 +749,8 @@ impl Window {
             Hot::Tool => self.tool_menu(z.index),
             Hot::More => self.more_menu(),
             Hot::Preview => self.toggle_preview(),
+            Hot::Gear => self.toggle_sheet(),
+            Hot::Set => self.set(z.index),
             Hot::ViewList => self.set_view(0),
             Hot::ViewGrid => self.set_view(176),
             Hot::Look => self.looking = false,

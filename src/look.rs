@@ -76,6 +76,10 @@ pub enum Style {
     #[default]
     Windows,
     Mac,
+    /// The house style of Kashkool: square corners and plain lines.
+    Kashkool,
+    /// Glass and a shine on the bars, as Windows 7 and Vista had, with today's shapes.
+    Aero,
 }
 
 /// What someone chose. The default is Windows as it is.
@@ -87,6 +91,8 @@ pub struct Theme {
     /// 0: the colours of Windows, else a place in PALETTES.
     pub palette: usize,
     pub accent: Option<u32>,
+    /// What is behind the window: 0 as the colours say, 1 plain, 2 Mica (the wallpaper, blurred far), 3 glass (what is behind, blurred).
+    pub back: usize,
     /// Which folder Kept draws: 0 soft, 1 flat, 2 line, 3 glass, 4 the one of Windows.
     pub folder: usize,
     /// Empty: the font of Windows.
@@ -98,12 +104,12 @@ pub struct Theme {
 }
 impl Default for Theme {
     fn default() -> Self {
-        Theme { style: Style::Windows, dark: None, palette: 0, accent: None, folder: 0, font: String::new(), text: 1., room: 1 }
+        Theme { style: Style::Windows, dark: None, palette: 0, accent: None, back: 0, folder: 0, font: String::new(), text: 1., room: 1 }
     }
 }
 
 /// Name, then the window and the panel in light, then in dark, then the accent in light and dark.
-pub const PALETTES: [(&str, [u32; 6]); 9] = [
+pub const PALETTES: [(&str, [u32; 6]); 12] = [
     ("Windows", [0xF3F3F3, 0xFBFBFB, 0x202020, 0x272727, 0, 0]),
     ("Graphite", [0xE9EAEC, 0xF6F7F8, 0x1A1B1E, 0x222327, 0x4B5563, 0xA9B1BD]),
     ("Sand", [0xF1EADF, 0xFAF6EF, 0x25201A, 0x2E2820, 0xA8672A, 0xE0A66A]),
@@ -113,6 +119,9 @@ pub const PALETTES: [(&str, [u32; 6]); 9] = [
     ("Lavender", [0xECE9F6, 0xF8F6FD, 0x1E1A2B, 0x272238, 0x6B4FC8, 0xB5A0F5]),
     ("Midnight", [0xDFE4F0, 0xF2F5FB, 0x0B0F1C, 0x121829, 0x3457D5, 0x86A3FF]),
     ("Black", [0xFFFFFF, 0xFFFFFF, 0x000000, 0x0B0B0B, 0x1F1F1F, 0xE6E6E6]),
+    ("Kashkool", [0xD8D8D3, 0xE6E6E1, 0x070707, 0x141414, 0xD97757, 0x6EE81C]),
+    ("Aero", [0xD6E6F5, 0xF4F9FE, 0x13212F, 0x1B2C3D, 0x1F74D1, 0x7FBDF7]),
+    ("Vista", [0xD3DEE2, 0xF2F6F7, 0x0C1316, 0x152024, 0x12898A, 0x5FD8CC]),
 ];
 
 #[derive(Clone, Copy, Default)]
@@ -121,6 +130,12 @@ pub struct Look {
     pub contrast: bool,
     /// Windows draws its Mica material behind the window.
     pub glass: bool,
+    /// The glass shows what is behind the window, not only the wallpaper.
+    pub near: bool,
+    /// What the window is cleared with before anything is drawn. See-through on glass.
+    pub clear: Color,
+    /// How strong the shine on the bars is. 0: none.
+    pub gloss: f32,
     pub mac: bool,
     pub base: Color,
     pub bar: Color,
@@ -195,7 +210,9 @@ impl Look {
         let dark = theme.dark.unwrap_or(windows_dark);
         let transparent = registry(themes, w!("EnableTransparency"), 1) != 0;
         // Mica takes its colour from the wallpaper, so a palette of one's own is painted instead.
-        let glass = transparent && !contrast && theme.palette == 0;
+        let glass = transparent && !contrast && match theme.back { 0 => theme.palette == 0, 1 => false, _ => true };
+        let near = glass && theme.back == 3;
+        let (kashkool, aero) = (theme.style == Style::Kashkool, theme.style == Style::Aero);
         let mac = theme.style == Style::Mac;
         let (_, p) = PALETTES[theme.palette.min(PALETTES.len() - 1)];
 
@@ -212,11 +229,16 @@ impl Look {
             dark,
             contrast,
             glass,
+            near,
+            // The colours of Windows leave the material as it is. Colours of one's own tint it.
+            clear: if !glass { base } else if theme.palette == 0 { rgb(0, 0.) } else { alpha(base, if near { 0.45 } else { 0.6 }) },
+            gloss: if !aero { 0. } else if dark { 0.07 } else { 0.5 },
             mac,
             base,
             bar: if dark { rgb(0xFFFFFF, 0.055) } else { rgb(0xFFFFFF, if mac { 0.45 } else { 0.7 }) },
             side: if dark { rgb(0xFFFFFF, 0.04) } else { rgb(0xFFFFFF, 0.5) },
             panel: match (glass, dark) {
+                (true, _) if theme.palette != 0 => alpha(panel, 0.62),
                 (true, true) => rgb(0x3A3A3A, 0.3),
                 (true, false) => rgb(0xFFFFFF, 0.5),
                 _ => panel,
@@ -240,9 +262,24 @@ impl Look {
             selected_hover: alpha(accent, if dark { 0.28 } else { 0.2 }),
             row: [26., 32., 38.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
             place: [28., 32., 37.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
-            radius: if mac { 7. } else { 4. },
-            panel_radius: if mac { 12. } else { 8. },
+            radius: if kashkool { 0. } else if mac { 7. } else if aero { 5. } else { 4. },
+            panel_radius: if kashkool { 0. } else if mac { 12. } else { 8. },
         };
+        if kashkool {
+            // One strong line around everything, and the accent where the mouse is.
+            look.line = i(0.55);
+            look.panel_line = i(0.85);
+            look.field_line = i(0.85);
+            look.hover = alpha(accent, 0.22);
+            look.press = alpha(accent, 0.34);
+            look.selected = alpha(accent, if dark { 0.3 } else { 0.4 });
+            look.selected_hover = alpha(accent, if dark { 0.4 } else { 0.5 });
+        }
+        if aero {
+            look.panel_line = alpha(accent, 0.35);
+            look.selected = alpha(accent, if dark { 0.3 } else { 0.22 });
+            look.selected_hover = alpha(accent, if dark { 0.38 } else { 0.3 });
+        }
         if contrast {
             let (back, front) = (system(COLOR_WINDOW), system(COLOR_WINDOWTEXT));
             for c in [&mut look.base, &mut look.bar, &mut look.side, &mut look.panel, &mut look.field, &mut look.card] {
@@ -266,6 +303,8 @@ impl Look {
     pub fn solid(&mut self) {
         if self.glass {
             self.glass = false;
+            self.near = false;
+            self.clear = self.base;
             self.panel = rgb(PALETTES[0].1[if self.dark { 3 } else { 1 }], 1.);
         }
     }
@@ -315,6 +354,7 @@ pub mod glyph {
     pub const LIST: u16 = 0xEA37;
     pub const PIN: u16 = 0xE718;
     pub const CHECK: u16 = 0xE73E;
+    pub const SETTINGS: u16 = 0xE713;
 }
 
 // ---------------------------------------------------------------- drawing

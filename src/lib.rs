@@ -22,6 +22,7 @@ pub mod paint;
 pub mod pictures;
 pub mod settings;
 pub mod share;
+pub mod sheet;
 pub mod shell;
 pub mod sound;
 pub mod start;

@@ -49,6 +49,10 @@ pub struct Settings {
     pub find: bool,
     /// The Windows key opens Kept's own Start menu.
     pub start: bool,
+    /// Small movements, such as a tile that lifts under the mouse.
+    pub motion: bool,
+    /// The settings were shown once, on the first start.
+    pub seen: bool,
     /// Windows + V opens Kept's clipboard history instead of the one of Windows.
     pub clipboard: bool,
     /// Windows + E opens Kept, also while File Explorer keeps the folders.
@@ -102,6 +106,8 @@ impl Settings {
             tests: true,
             find: true,
             start: false,
+            motion: true,
+            seen: false,
             clipboard: true,
             win_e: false,
             hotkey: String::new(),
@@ -132,6 +138,8 @@ impl Settings {
                 "tests" => s.tests = n != 0,
                 "find" => s.find = n != 0,
                 "start" => s.start = n != 0,
+                "motion" => s.motion = n != 0,
+                "seen" => s.seen = n != 0,
                 "wine" => s.win_e = n != 0,
                 "clipboard" => s.clipboard = n != 0,
                 "hotkey" => s.hotkey = value.to_string(),
@@ -144,7 +152,8 @@ impl Settings {
                     }
                 }
                 "view" => s.view = read_view(value),
-                "style" => s.theme.style = if n == 1 { Style::Mac } else { Style::Windows },
+                "style" => s.theme.style = [Style::Windows, Style::Mac, Style::Kashkool, Style::Aero][n.clamp(0, 3) as usize],
+                "back" => s.theme.back = n.clamp(0, 3) as usize,
                 "dark" => s.theme.dark = Some(n != 0),
                 "palette" => s.theme.palette = n.clamp(0, crate::look::PALETTES.len() as i32 - 1) as usize,
                 "accent" => s.theme.accent = u32::from_str_radix(value, 16).ok(),
@@ -196,6 +205,8 @@ impl Settings {
         put("tests", on(self.tests));
         put("find", on(self.find));
         put("start", on(self.start));
+        put("motion", on(self.motion));
+        put("seen", on(self.seen));
         put("wine", on(self.win_e));
         put("clipboard", on(self.clipboard));
         put("hotkey", &self.hotkey);
@@ -205,7 +216,8 @@ impl Settings {
         put("columns", &self.columns.map(|c| (c as i32).to_string()).join(" "));
         put("view", &view_text(&self.view));
         let t = &self.theme;
-        put("style", on(t.style == Style::Mac));
+        put("style", &(t.style as i32).to_string());
+        put("back", &t.back.to_string());
         if let Some(d) = t.dark {
             put("dark", on(d));
         }

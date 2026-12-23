@@ -108,6 +108,10 @@ Check ($p.MainWindowTitle -eq "Work - Kept") "the tabs come back: $($p.MainWindo
 Keys "%p" 800; Keys "poster 3" 2500; Shot "dark"
 "memory " + [int]((Get-Process -Id $p.Id).WorkingSet64 / 1MB) + " MB, private " + [int]((Get-Process -Id $p.Id).PrivateMemorySize64 / 1MB) + " MB"
 Keys "{ESC}"; Keys "poster 3" 800; Click 575 122 1200; Shot "tools"; Keys "{ESC}" 500
+# The settings behind the gear: the sheet opens beside the files, its pages turn, Esc closes it.
+Click 934 122 1500; Shot "settings"; Click 690 121 1200; Shot "settings-files"; Click 750 121 1200; Shot "settings-windows"; Click 815 121 1200; Shot "settings-tools"; Click 870 121 1200; Shot "settings-about"
+Click 630 121 800; [W]::mouse_event(0x0800, 0, 0, -600, 0); Start-Sleep 1; Shot "settings-down"; Keys "{ESC}" 800; Shot "settings-closed"
+$p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "the settings open and close"
 RightClick 420 549 4000; Shot "filemenu"; Keys "{ESC}" 500; Keys "{ESC}" 500
 $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 
@@ -115,7 +119,7 @@ $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 function Look($name, $lines) {
   Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
   $f = "$env:LOCALAPPDATA\Kept\settings.txt"
-  $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|font|text|room|color|tag|preview|view|folder|language|sizes)=' }
+  $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|back|folders|font|text|room|color|tag|preview|view|folder|language|sizes)=' }
   [IO.File]::WriteAllLines($f, @($keep) + $lines)
   $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh()
   [W]::SetForegroundWindow($q.MainWindowHandle) | Out-Null; Keys "poster 2" 2500; Shot $name
@@ -129,6 +133,10 @@ Look "mac-dark" "style=1", "dark=1", "palette=7", "preview=1", "view=128`t0`t0",
 Look "sand" "style=0", "dark=0", "palette=2", "font=Georgia", "text=110", "room=2", "accent=BE3A5F", "color=4C8DF0 c:\work\clients"
 Look "arabic" "style=0", "dark=0", "language=ar", "preview=1", "tag=5 C:\Work\Clients"
 Look "arabic-mac" "style=1", "dark=1", "language=ar", "view=128`t0`t0"
+Look "kashkool" "style=2", "dark=0", "palette=9", "back=1", "preview=1"
+Look "kashkool-dark" "style=2", "dark=1", "palette=9", "back=1", "folders=1"
+Look "aero" "style=3", "dark=0", "palette=10", "back=3", "preview=1", "folders=3"
+Look "vista" "style=3", "dark=1", "palette=11", "back=3", "folders=2"
 Look "sizes" "style=0", "dark=0", "sizes=1"
 Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
 
@@ -147,7 +155,7 @@ function Menu { [St]::FindWindow("KeptStart", "Kept Start") }
 function Kepts { @(Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "* - Kept" }).Count }
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 $f = "$env:LOCALAPPDATA\Kept\settings.txt"
-$keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|font|text|room|color|tag|preview|view|folder|language|sizes|start|wine|hotkey)=' }
+$keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|back|folders|font|text|room|color|tag|preview|view|folder|language|sizes|start|wine|hotkey)=' }
 [IO.File]::WriteAllLines($f, @($keep) + @("start=1", "wine=1", "hotkey=Ctrl+Alt+K"))
 Start-Process $Exe "--start"; Start-Sleep 4
 Check ((Menu) -ne [IntPtr]::Zero -and -not [St]::IsWindowVisible((Menu))) "the helper for the Windows key waits unseen"

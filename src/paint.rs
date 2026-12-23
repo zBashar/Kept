@@ -171,13 +171,18 @@ impl Window {
 
     /// A folder drawn by Kept, for those with a colour of their own.
     fn draw_folder(&self, r: Rect, color: Color, opacity: f32) {
+        let design = app().settings.theme.folder;
+        self.draw_folder_as(design, r, color, opacity);
+    }
+
+    /// One of the folders Kept draws: 0 soft, 1 flat, 2 line, 3 glass.
+    pub(crate) fn draw_folder_as(&self, design: usize, r: Rect, color: Color, opacity: f32) {
         let side = r.w().min(r.h());
         let (x, y) = (r.l + (r.w() - side) / 2., r.t + (r.h() - side) / 2.);
         let at = |a: f32, b: f32, c: f32, d: f32| rect(x + a * side, y + b * side, x + c * side, y + d * side);
         let shade = |m: f32| Color { r: color.r * m, g: color.g * m, b: color.b * m, a: opacity };
         let light = |m: f32| Color { r: color.r + (1. - color.r) * m, g: color.g + (1. - color.g) * m, b: color.b + (1. - color.b) * m, a: opacity };
         let c = &self.canvas;
-        let design = app().settings.theme.folder;
         match design {
             1 => {
                 // Flat: two plain tones, straight edges.
@@ -268,7 +273,7 @@ impl Window {
         right - x
     }
 
-    fn draw_place(&self, path: &str, r: Rect) {
+    pub(crate) fn draw_place(&self, path: &str, r: Rect) {
         if let Some(c) = self.own_folder(path, plain_folder(path)) {
             return self.draw_folder(r, c, 1.);
         }
@@ -277,18 +282,30 @@ impl Window {
 
     // ------------------------------------------------------------ pieces
 
-    fn add(&self, hot: Hot, area: Rect, index: usize, tip: &'static str) {
+    pub(crate) fn add(&self, hot: Hot, area: Rect, index: usize, tip: &'static str) {
         self.zones.borrow_mut().push(Zone { hot, index, area, tip });
     }
-    fn is(&self, hot: Hot, index: usize) -> bool {
+    pub(crate) fn is(&self, hot: Hot, index: usize) -> bool {
         self.hot.hot == hot && self.hot.index == index
     }
 
-    fn button(&self, what: Hot, glyph: u16, r: Rect, tip: &'static str, enabled: bool, on: bool) {
+    /// How much the mouse is on something, from 0 to 1. It rises and falls softly when the small animations are on.
+    pub(crate) fn warm(&self, hot: Hot, index: usize) -> f32 {
+        if !self.lively {
+            return if self.is(hot, index) { 1. } else { 0. };
+        }
+        let v = self.glow.borrow().get(&(hot, index)).copied().unwrap_or(0.);
+        v * v * (3. - 2. * v)
+    }
+
+    pub(crate) fn button(&self, what: Hot, glyph: u16, r: Rect, tip: &'static str, enabled: bool, on: bool) {
         let (over, look) = (enabled && self.hot.hot == what, &self.look);
         let held = over && self.pressed_zone.hot == what;
-        if held || over || on {
+        let warm = if enabled { self.warm(what, 0) } else { 0. };
+        if held || on {
             self.canvas.fill(r, if held { look.press } else { look.hover }, look.radius);
+        } else if warm > 0. {
+            self.canvas.fill(r, alpha(look.hover, look.hover.a * warm), look.radius);
         }
         self.canvas.icon(glyph, r, 16., if !enabled { look.faint } else if on { look.accent } else { look.text });
         if enabled {
@@ -313,7 +330,7 @@ impl Window {
     }
 
     /// A small one with only words. Answers with where it ends.
-    fn pill(&self, what: Hot, index: usize, label: &str, x: f32, y: f32, on: bool, tip: &'static str) -> f32 {
+    pub(crate) fn pill(&self, what: Hot, index: usize, label: &str, x: f32, y: f32, on: bool, tip: &'static str) -> f32 {
         let r = rect(x, y, x + self.canvas.measure(label, Font::Small) + 22., y + 26.);
         let look = &self.look;
         self.canvas.fill(r, if on { look.accent } else if self.is(what, index) { look.hover } else { look.field }, 13.);
@@ -340,7 +357,7 @@ impl Window {
         self.moving.set(false);
         self.frame += 1;
         self.canvas.mirror(arabic(), self.width);
-        if !self.canvas.begin(if self.look.glass { rgb(0, 0.) } else { self.look.base }) {
+        if !self.canvas.begin(self.look.clear) {
             return;
         }
         if self.canvas.lost.take() {
@@ -363,6 +380,32 @@ impl Window {
         }
         t.scroll = t.scroll.clamp(0., most);
         self.moving.set(moving);
+        // What the mouse is over lights up over a few frames, and what it left fades a little slower.
+        self.lively = app().settings.motion;
+        {
+            let mut glow = self.glow.borrow_mut();
+            let key = (self.hot.hot, self.hot.index);
+            if self.lively && key.0 != Hot::None {
+                glow.entry(key).or_insert(0.);
+            }
+            let mut busy = false;
+            glow.retain(|k, v| {
+                let to = if *k == key { 1. } else { 0. };
+                let step = passed * if to > *v { 11. } else { 6. };
+                if (to - *v).abs() <= step {
+                    *v = to;
+                } else {
+                    *v += step * (to - *v).signum();
+                    busy = true;
+                }
+                *v > 0.
+            });
+            if !self.lively {
+                glow.clear();
+            } else if busy {
+                self.moving.set(true);
+            }
+        }
         if self.looking && (self.tab().drives() || self.tab().focus.is_none()) {
             self.looking = false;
         }
@@ -381,6 +424,9 @@ impl Window {
         }
         if self.sharing.is_some() {
             self.paint_share();
+        }
+        if self.sheet.is_some() && !self.looking && self.sharing.is_none() {
+            self.paint_sheet();
         }
         if !self.canvas.end() {
             self.redraw();
@@ -488,6 +534,11 @@ impl Window {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
         let y = TITLE + 8.;
         c.fill(rect(0., TITLE, self.width, TITLE + NAV), look.bar, 0.);
+        if look.gloss > 0. {
+            // The shine of glass: lighter in the upper half, with a bright edge on top.
+            c.fill(rect(0., TITLE, self.width, TITLE + NAV / 2.), rgb(0xFFFFFF, look.gloss * 0.5), 0.);
+            c.fill(rect(0., TITLE, self.width, TITLE + 1.), rgb(0xFFFFFF, look.gloss), 0.);
+        }
         c.line(dot(0., TITLE + NAV - 0.5), dot(self.width, TITLE + NAV - 0.5), look.line, 1.);
         let mut x = 8.;
         let mut next = || {
@@ -600,7 +651,7 @@ impl Window {
         for (i, tool) in self.tools.iter().enumerate() {
             let text = c.measure(&tool.name, Font::Body);
             let r = rect(x, y, x + 34. + text + 24., y + BUTTON);
-            if r.r > self.width - 110. {
+            if r.r > self.width - 150. {
                 break;
             }
             if self.is(Hot::Tool, i) {
@@ -625,6 +676,7 @@ impl Window {
             x = self.pill(Hot::Scope, 0, tr("This folder"), x, y + 3., !t.whole, tr("Search only below this folder")) + 6.;
             self.pill(Hot::Scope, 1, tr("Whole PC"), x, y + 3., t.whole, tr("Search every disk (Ctrl+Shift+F)"));
         }
+        self.button(Hot::Gear, glyph::SETTINGS, rect(self.width - 86., y, self.width - 50., y + BUTTON), tr("Settings"), true, self.sheet.is_some());
         self.button(Hot::Preview, glyph::PANE, rect(self.width - 46., y, self.width - 10., y + BUTTON), tr("Preview (Alt+P)"), true, self.preview);
     }
 
@@ -653,8 +705,13 @@ impl Window {
             let on = same_path(&p.path, &self.tab().path) && !self.tab().everywhere();
             if self.is_drop(&p.path) || (on && look.mac) {
                 c.fill(r, look.selected, look.radius);
-            } else if on || self.is(Hot::Place, i) {
+            } else if on {
                 c.fill(r, look.hover, look.radius);
+            } else {
+                let warm = self.warm(Hot::Place, i);
+                if warm > 0. {
+                    c.fill(r, alpha(look.hover, look.hover.a * warm), look.radius);
+                }
             }
             if on && !look.mac {
                 c.fill(rect(8., middle - 8., 11., middle + 8.), look.accent, 1.5);
@@ -838,8 +895,11 @@ impl Window {
         let over = self.is(Hot::List, index) && self.hold != Hold::Marquee;
         if item.selected || (item.folder() && self.is_drop(path)) {
             c.fill(r, if over { look.selected_hover } else { look.selected }, radius);
-        } else if over {
-            c.fill(r, look.hover, radius);
+        } else if self.hold != Hold::Marquee {
+            let warm = self.warm(Hot::List, index);
+            if warm > 0. {
+                c.fill(r, alpha(look.hover, look.hover.a * warm), radius);
+            }
         }
         if Some(index) == self.tab().focus && self.field.is_none() && self.active && (down(VK_CONTROL) || !item.selected) {
             c.stroke(r, look.faint, radius, 1.);
@@ -918,9 +978,21 @@ impl Window {
     fn paint_drive(&self, index: usize, r: Rect) {
         let (c, look) = (&self.canvas, &self.look);
         let item = &self.tab().items[index];
+        // Under the mouse a disk lifts a little, and its edge takes the accent colour.
+        let warm = self.warm(Hot::List, index);
         let r = r.inset(4., 4.);
-        c.fill(r, if item.selected { look.selected } else if self.is(Hot::List, index) { look.hover } else { look.field }, look.panel_radius);
+        let r = rect(r.l, r.t - 2. * warm, r.r, r.b - 2. * warm);
+        if warm > 0. && look.radius > 0. {
+            c.fill(rect(r.l + 4., r.b - 6., r.r - 4., r.b + 3. * warm), rgb(0, 0.1 * warm), look.panel_radius);
+        }
+        c.fill(r, if item.selected { look.selected } else { look.field }, look.panel_radius);
+        if warm > 0. && !item.selected {
+            c.fill(r, alpha(look.hover, look.hover.a * warm), look.panel_radius);
+        }
         c.stroke(r, look.field_line, look.panel_radius, 1.);
+        if warm > 0. {
+            c.stroke(r, alpha(look.accent, 0.8 * warm), look.panel_radius, 1.);
+        }
         self.draw_place(&item.place, rect(r.l + 14., r.t + 18., r.l + 46., r.t + 50.));
         let (x, right) = (r.l + 60., r.r - 14.);
         c.text(&item.name, rect(x, r.t + 8., right, r.t + 28.), Font::Body, look.text);

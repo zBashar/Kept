@@ -79,6 +79,8 @@ jobs:
         with:
           name: kept
       - shell: pwsh
+        env:
+          KEPT_QUIET: 1 # the settings do not open by themselves on the first start
         run: ${{ matrix.run }}
   publish:
     needs: [build, test]
