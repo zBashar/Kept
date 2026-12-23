@@ -406,6 +406,23 @@ fn safe(name: &str) -> Option<Vec<String>> {
     (!parts.is_empty()).then_some(parts)
 }
 
+/// Makes the folders a name from an archive needs below `folder`, and answers where it lands.
+fn place(folder: &str, name: &str, is_folder: bool, made: &mut std::collections::HashSet<String>) -> io::Result<String> {
+    let Some(parts) = safe(name) else { return Err(other("this file tries to write outside its folder, so Kept did not unpack it")) };
+    let mut path = folder.to_string();
+    let last = parts.len() - 1;
+    for (i, part) in parts.iter().enumerate() {
+        path = join(&path, part);
+        if (i < last || is_folder) && made.insert(key(&path)) {
+            match std::fs::create_dir(open_path(&path)) {
+                Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
+                _ => {}
+            }
+        }
+    }
+    Ok(path)
+}
+
 /// How many files and folders the ZIP holds.
 pub fn count(from: &str) -> io::Result<usize> {
     entries(&mut File::open(open_path(from))?).map(|e| e.len())
@@ -425,19 +442,8 @@ pub fn unzip(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Re
     let mut buffer = vec![0u8; 1 << 18];
     let mut made = std::collections::HashSet::new();
     for e in &list {
-        let Some(parts) = safe(&e.name) else { return Err(other("this ZIP tries to write outside its folder, so Kept did not unpack it")) };
         let is_folder = e.name.ends_with(['/', '\\']) || e.attributes & 0x10 != 0 && e.size == 0;
-        let mut path = folder.to_string();
-        let last = parts.len() - 1;
-        for (i, part) in parts.iter().enumerate() {
-            path = join(&path, part);
-            if (i < last || is_folder) && made.insert(key(&path)) {
-                match std::fs::create_dir(open_path(&path)) {
-                    Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
-                    _ => {}
-                }
-            }
-        }
+        let path = place(folder, &e.name, is_folder, &mut made)?;
         if !is_folder {
             let mut head = [0u8; 30];
             file.seek(SeekFrom::Start(e.at))?;
@@ -513,9 +519,63 @@ fn run(mut c: std::process::Command, mut going: impl FnMut() -> bool) -> io::Res
     }
 }
 
-/// Unpacks any kind into the new `folder`. Nothing stays behind when it fails.
+fn seven_error(e: sevenz_rust2::Error) -> io::Error {
+    other(&format!("this 7z could not be read ({e})"))
+}
+
+/// Unpacks a 7z into `folder`, which this makes.
+fn unseven(from: &str, folder: &str, each: &mut dyn FnMut() -> bool) -> io::Result<()> {
+    let mut reader = sevenz_rust2::ArchiveReader::open(open_path(from), sevenz_rust2::Password::empty()).map_err(seven_error)?;
+    std::fs::create_dir(open_path(folder))?;
+    let mut made = std::collections::HashSet::new();
+    let mut failed: Option<io::Error> = None;
+    let read = reader.for_each_entries(|entry, data| {
+        if failed.is_some() {
+            return Ok(false);
+        }
+        let mut one = || -> io::Result<()> {
+            let path = place(folder, entry.name(), entry.is_directory(), &mut made)?;
+            if !entry.is_directory() {
+                let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(&path))?);
+                io::copy(data, &mut to)?;
+                let to = to.into_inner().map_err(|e| e.into_error())?;
+                if entry.has_last_modified_date {
+                    _ = to.set_modified(entry.last_modified_date().into());
+                }
+            }
+            if each() { Ok(()) } else { Err(stopped()) }
+        };
+        match one() {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                failed = Some(e);
+                Ok(false)
+            }
+        }
+    });
+    match (failed, read) {
+        (Some(e), _) => Err(e),
+        (None, Err(e)) => Err(seven_error(e)),
+        (None, Ok(())) => Ok(()),
+    }
+}
+
+/// How many files and folders an archive holds, where that can be told quickly.
+pub fn count_in(from: &str) -> usize {
+    match extension(from).as_str() {
+        ".zip" => count(from).unwrap_or(1),
+        ".7z" => sevenz_rust2::ArchiveReader::open(open_path(from), sevenz_rust2::Password::empty()).map_or(1, |r| r.archive().files.len()),
+        _ => 1,
+    }
+}
+
+/// Unpacks any kind into the new `folder`. Nothing stays behind when it fails. `each` is asked after every file of a ZIP or 7z, and now and then for the others.
 pub fn unpack(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Result<()> {
-    let mut done = if extension(from) == ".zip" { unzip(from, folder, &mut each) } else { Err(unknown()) };
+    let mut done = match extension(from).as_str() {
+        ".zip" => unzip(from, folder, &mut each),
+        ".7z" => unseven(from, folder, &mut each),
+        _ => Err(unknown()),
+    };
     if done.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::Unsupported) {
         _ = std::fs::remove_dir_all(open_path(folder));
         done = std::fs::create_dir(open_path(folder)).and_then(|()| {
@@ -530,15 +590,25 @@ pub fn unpack(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::R
     done
 }
 
-/// Packs into a 7z file with the tar.exe of Windows.
-pub fn seven(paths: &[String], to: &str, going: impl FnMut() -> bool) -> io::Result<()> {
-    if exists(to) {
-        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
-    }
-    let mut c = tar();
-    c.arg("-a").arg("-cf").arg(to).arg("-C").arg(parent(&paths[0]));
-    paths.iter().for_each(|p| _ = c.arg(leaf(p)));
-    let done = run(c, going);
+/// Packs into the new 7z file `to`. When it stops or fails, nothing stays behind.
+pub fn seven(paths: &[String], to: &str, mut each: impl FnMut() -> bool) -> io::Result<()> {
+    let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(open_path(to))?;
+    let work = || -> io::Result<()> {
+        let mut out = sevenz_rust2::ArchiveWriter::new(file).map_err(seven_error)?;
+        for (path, name, data) in gather(paths) {
+            if same_path(&path, to) {
+                continue;
+            }
+            let entry = sevenz_rust2::ArchiveEntry::from_path(open_path(&path), name.trim_end_matches('/').to_string());
+            let from = if data.is_dir() { None } else { Some(File::open(open_path(&path))?) };
+            out.push_archive_entry(entry, from).map_err(|e| other(&e.to_string()))?;
+            if !each() {
+                return Err(stopped());
+            }
+        }
+        out.finish().map(|_| ())
+    };
+    let done = work();
     if done.is_err() {
         _ = std::fs::remove_file(open_path(to));
     }

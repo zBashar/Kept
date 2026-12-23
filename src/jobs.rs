@@ -382,13 +382,8 @@ fn pack(job: Job) -> Done {
         let first = &job.paths[0];
         let name = if job.paths.len() == 1 { if is_folder(first) { leaf(first) } else { stem(leaf(first)) } } else { leaf(parent(first)) };
         let to = free_name(parent(first), if name.is_empty() || name.ends_with(':') { "Archive" } else { name }, &kind);
-        let result = if kind == ".7z" {
-            let work = crate::copy::begin(1, "Packing");
-            archive::seven(&job.paths, &to, || work.going())
-        } else {
-            let work = crate::copy::begin(archive::count_files(&job.paths), "Packing");
-            archive::zip(&job.paths, &to, || work.step())
-        };
+        let work = crate::copy::begin(archive::count_files(&job.paths), "Packing");
+        let result = if kind == ".7z" { archive::seven(&job.paths, &to, || work.step()) } else { archive::zip(&job.paths, &to, || work.step()) };
         match result {
             Ok(()) => {
                 done.note = format!("Made {}", leaf(&to));
@@ -402,9 +397,8 @@ fn pack(job: Job) -> Done {
     } else {
         for path in &job.paths {
             let to = free_name(parent(path), stem(leaf(path)), "");
-            let all = if extension(path) == ".zip" { archive::count(path).unwrap_or(1) } else { 1 };
-            let work = crate::copy::begin(all, "Unpacking");
-            let zip = extension(path) == ".zip";
+            let work = crate::copy::begin(archive::count_in(path), "Unpacking");
+            let zip = matches!(extension(path).as_str(), ".zip" | ".7z");
             match archive::unpack(path, &to, || if zip { work.step() } else { work.going() }) {
                 Ok(()) => done.made.push(to),
                 Err(e) => {

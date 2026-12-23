@@ -231,16 +231,27 @@ fn archives(root: &str) {
     check!(!exists(&out) && !exists(&d2.made[0]) && !exists(&u2.made[0]) && exists(&zip) && exists(&folder));
     let one = job(Kind::Pack, &[&folder], "", &[".zip"]);
     check!(one.made == [join(&f, "عميل Brand.zip")]);
-    // Windows reads what Kept packed, and Kept reads what Windows packed.
+    // Windows reads what Kept packed, and Kept reads what Windows packed. Its tar.exe gives up on Arabic names, so plain ones here.
     let tar = |args: &[&str]| std::process::Command::new("C:\\Windows\\System32\\tar.exe").args(args).status().is_ok_and(|s| s.success());
+    let plain = join(&f, "plain");
+    make(&plain);
+    make(&join(&plain, "inner"));
+    write(&join(&plain, "inner\\words.txt"), &"words ".repeat(3000));
+    write(&join(&plain, "top.txt"), "top");
+    let p = job(Kind::Pack, &[&plain], "", &[".zip"]);
     let theirs = join(&f, "by windows");
     make(&theirs);
-    check!(tar(&["-xf", &zip, "-C", &theirs]) && same(&folder, &join(&theirs, "عميل Brand")) && read(&join(&theirs, "alone.txt")) == "one");
+    check!(p.made == [join(&f, "plain.zip")] && tar(&["-xf", &p.made[0], "-C", &theirs]));
+    check!(read(&join(&theirs, "plain\\inner\\words.txt")) == read(&join(&plain, "inner\\words.txt")) && read(&join(&theirs, "plain\\top.txt")) == "top");
     let made = join(&f, "made by windows.zip");
-    check!(tar(&["-a", "-cf", &made, "-C", &f, "عميل Brand", "alone.txt"]));
+    check!(tar(&["-a", "-cf", &made, "-C", &f, "plain"]));
     let u = job(Kind::Unpack, &[&made], "", &[]);
-    check!(u.made == [join(&f, "made by windows")] && same(&folder, &join(&u.made[0], "عميل Brand")));
-    // 7z goes through Windows both ways.
+    check!(u.made == [join(&f, "made by windows")] && read(&join(&u.made[0], "plain\\inner\\words.txt")) == read(&join(&plain, "inner\\words.txt")));
+    let seven = job(Kind::Pack, &[&plain], "", &[".7z"]);
+    let theirs7 = join(&f, "7z by windows");
+    make(&theirs7);
+    check!(seven.made == [join(&f, "plain.7z")] && tar(&["-xf", &seven.made[0], "-C", &theirs7]) && read(&join(&theirs7, "plain\\inner\\words.txt")) == read(&join(&plain, "inner\\words.txt")));
+    // 7z, by Kept itself both ways.
     let s = job(Kind::Pack, &[&folder, &single], "", &[".7z"]);
     println!("7z: {:?} {}", s.made, s.note);
     check!(s.made == [join(&f, "pack.7z")] && !s.stopped);
