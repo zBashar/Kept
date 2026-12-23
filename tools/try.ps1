@@ -198,5 +198,21 @@ Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTit
 [IO.File]::WriteAllLines($f, @($keep)); [St]::PostMessage((Menu), 0x8004, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3
 Check ((Menu) -eq [IntPtr]::Zero) "with nothing left to do the helper ends, and the Windows key is Windows' own again"
 Tap @(0x5B); Start-Sleep 3; Shot "start-off"; Tap @(0x5B); Start-Sleep 1
+
+# Kept for the Open window of a program: Notepad asks for a file, Kept comes forward, and the file chosen there opens in Notepad.
+Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+[IO.File]::WriteAllLines($f, @($keep) + @("dialogs=1", "clipboard=0"))
+Set-Content "$work\chosen in kept.txt" "this came through Kept"
+$k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
+$np = Start-Process notepad -PassThru; Start-Sleep 4; [W]::SetForegroundWindow($np.MainWindowHandle) | Out-Null; Start-Sleep 1
+Keys "^o" 4000; Shot "pick"
+$k.Refresh(); Check ([St]::GetForegroundWindow() -eq $k.MainWindowHandle) "when Notepad asks for a file, Kept comes forward"
+Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "picked"
+$titles = (Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { $_.MainWindowTitle }) -join " | "
+Check ($titles -like "*chosen in kept*") "the file chosen in Kept opens in Notepad: $titles"
+# With Esc the window of Windows is back, as if Kept had never come.
+[W]::SetForegroundWindow((Get-Process notepad | Select-Object -First 1).MainWindowHandle) | Out-Null; Start-Sleep 1; Keys "^o" 4000; Keys "{ESC}" 2000; Shot "pick-back"
+$k.Refresh(); Check ([St]::GetForegroundWindow() -ne $k.MainWindowHandle) "Esc gives the window of Windows back"
+Keys "{ESC}" 1000; Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 "$fails failed"
 if ($fails) { exit 1 }

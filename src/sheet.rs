@@ -47,6 +47,7 @@ const HOTKEY: usize = 302; // none, two ready ones, one's own
 const START: usize = 306;
 const CLIPBOARD: usize = 307;
 const EVERYWHERE: usize = 308;
+const DIALOGS: usize = 309;
 const TOOLS_FOLDER: usize = 400;
 const KEYS: usize = 401;
 const UPDATE: usize = 500;
@@ -300,10 +301,16 @@ impl Window {
                 );
                 p.toggle(START, tr("Kept's own Start menu"), tr("The Windows key opens Kept's Start menu: type a name, press Enter. The one of Windows comes back when this is off."), settings.start);
                 p.toggle(CLIPBOARD, tr("Clipboard history on Windows + V"), tr("Keeps what you copied lately, so you can paste an earlier thing again. Passwords are left out."), settings.clipboard);
+                p.toggle(
+                    DIALOGS,
+                    tr("Kept for the Open and Save windows of programs"),
+                    tr("When a program asks for a file, Kept comes forward. Choose the file there, or press Esc for the window of Windows, which stays open behind. New, so it starts off."),
+                    settings.dialogs,
+                );
                 p.action(EVERYWHERE, tr("Make Kept the default everywhere"), tr("Turns on all of the above that take the place of Windows' own, in one press."), tr("Use Kept everywhere"));
                 p.note(
                     tr("Where Windows does not let go"),
-                    tr("The Open and Save windows inside programs, the Recycle Bin and the Control Panel stay with Windows. The File Explorer button on the taskbar too: unpin it and pin Kept there instead."),
+                    tr("The Recycle Bin and the Control Panel stay with Windows. So does the File Explorer button on the taskbar: unpin it and pin Kept there instead. Programs that run as administrator keep their own Open and Save windows."),
                 );
             }
             3 => {
@@ -467,6 +474,11 @@ impl Window {
             CLIPBOARD => {
                 change(&|s| s.clipboard = !s.clipboard);
                 helpers();
+            }
+            DIALOGS => {
+                change(&|s| s.dialogs = !s.dialogs);
+                let on = app().settings.dialogs;
+                crate::dialogs::sync(on);
             }
             EVERYWHERE => {
                 let done = explorer::is_on() || explorer::turn_on();

@@ -1,0 +1,194 @@
+//! Kept for the Open and Save windows of other programs.
+//! Nothing is put into those programs. Kept only notices that such a window opened, comes forward, and when a file is
+//! chosen writes its path into the window's own name field and presses its own button. The window of Windows stays where
+//! it is the whole time, so it is always there when Kept is not wanted or cannot reach it.
+use crate::app::*;
+use crate::base::*;
+use crate::look::*;
+use crate::window::*;
+use crate::words::{tr, trf};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::BOOL;
+
+pub const WM_PICK: u32 = WM_APP + 9; // w: the window that asks for a file
+
+/// Which window of a program waits for a file, and what the program calls itself.
+pub struct Pick {
+    pub dialog: isize,
+    pub program: String,
+}
+
+static ON: AtomicBool = AtomicBool::new(false);
+static HOME: AtomicIsize = AtomicIsize::new(0);
+
+fn class_of(h: HWND) -> String {
+    let mut name = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut name) };
+    String::from_utf16_lossy(&name[..n.max(0) as usize])
+}
+
+/// The name field of such a window, in the old kind and in the new.
+fn name_field(dialog: HWND) -> Option<HWND> {
+    extern "system" fn look(h: HWND, found: LPARAM) -> BOOL {
+        unsafe {
+            let id = GetDlgCtrlID(h);
+            let parent = GetParent(h).unwrap_or_default();
+            if class_of(h) == "Edit" && (id == 0x47C || id == 0x480 || (GetDlgCtrlID(parent) == 0x47C && class_of(parent).starts_with("ComboBox"))) {
+                *(found.0 as *mut isize) = h.0 as isize;
+                return false.into();
+            }
+        }
+        true.into()
+    }
+    let mut found = 0isize;
+    unsafe { _ = EnumChildWindows(Some(dialog), Some(look), LPARAM(&mut found as *mut _ as isize)) }
+    (found != 0).then_some(HWND(found as *mut _))
+}
+
+pub fn is_file_window(h: HWND) -> bool {
+    unsafe { IsWindowVisible(h).as_bool() && class_of(h) == "#32770" && GetDlgItem(Some(h), 1).is_ok() && name_field(h).is_some() }
+}
+
+extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
+    if object != 0 || h.is_invalid() || !ON.load(Ordering::Relaxed) || class_of(h) != "#32770" {
+        return;
+    }
+    unsafe {
+        // Its parts are put in just after it shows.
+        for _ in 0..10 {
+            if is_file_window(h) {
+                _ = PostMessageW(Some(HWND(HOME.load(Ordering::Relaxed) as *mut _)), WM_PICK, WPARAM(h.0 as usize), LPARAM(0));
+                return;
+            }
+            windows::Win32::System::Threading::Sleep(60);
+        }
+    }
+}
+
+/// Follows the setting. The first time it is on, a thread begins to listen for windows that show.
+pub fn sync(on: bool) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ON.store(on, Ordering::Relaxed);
+    crate::switch::start_with_windows("KeptReady", on.then(|| format!("\"{}\" --wait", own_path())).as_deref());
+    if !on {
+        return;
+    }
+    HOME.store(app().home.hwnd().0 as isize, Ordering::Relaxed);
+    ONCE.call_once(|| {
+        std::thread::spawn(|| unsafe {
+            SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                DispatchMessageW(&m);
+            }
+        });
+    });
+}
+
+pub fn is_on() -> bool {
+    ON.load(Ordering::Relaxed)
+}
+
+fn forward(window: HWND, beside: HWND) {
+    unsafe {
+        let (ours, theirs) = (GetCurrentThreadId(), GetWindowThreadProcessId(beside, None));
+        _ = AttachThreadInput(ours, theirs, true);
+        if IsIconic(window).as_bool() {
+            _ = ShowWindow(window, SW_RESTORE);
+        }
+        _ = BringWindowToTop(window);
+        _ = SetForegroundWindow(window);
+        _ = AttachThreadInput(ours, theirs, false);
+    }
+}
+
+/// A program asks for a file: a window of Kept comes forward to choose it in.
+pub fn offer(dialog: HWND) {
+    if !is_on() || !is_file_window(dialog) {
+        return;
+    }
+    let mut title = [0u16; 200];
+    let owner = unsafe { GetWindow(dialog, GW_OWNER) }.unwrap_or(dialog);
+    let n = unsafe { GetWindowTextW(owner, &mut title) };
+    let program = String::from_utf16_lossy(&title[..n.max(0) as usize]);
+    if app().windows.is_empty() {
+        crate::app::open(Request { window: true, paths: Vec::new() });
+    }
+    let Some(window) = app().windows.last().copied() else { return };
+    with(window.hwnd(), |w| {
+        w.pick = Some(Pick { dialog: dialog.0 as isize, program });
+        w.redraw();
+    });
+    forward(window.hwnd(), dialog);
+}
+
+/// Writes the path into the window's name field and presses its button. Answers whether the window took it.
+pub fn give(dialog: HWND, path: &str) -> bool {
+    unsafe {
+        let Some(field) = name_field(dialog).filter(|_| IsWindow(Some(dialog)).as_bool()) else { return false };
+        let text = wide(path);
+        let mut answer = 0;
+        let sent = SendMessageTimeoutW(field, WM_SETTEXT, WPARAM(0), LPARAM(text.as_ptr() as isize), SMTO_ABORTIFHUNG, 2000, Some(&mut answer));
+        if sent.0 == 0 || answer == 0 {
+            return false;
+        }
+        _ = SetForegroundWindow(dialog);
+        let button = GetDlgItem(Some(dialog), 1).unwrap_or_default();
+        PostMessageW(Some(dialog), WM_COMMAND, WPARAM(1), LPARAM(button.0 as isize)).is_ok()
+    }
+}
+
+impl Window {
+    /// The strip that says a program is waiting for a file.
+    pub(crate) fn paint_pick(&self) {
+        let (c, look) = (&self.canvas, &self.look);
+        let Some(pick) = &self.pick else { return };
+        let r = rect(8., self.height - STATUS - 48., self.width - 8., self.height - STATUS - 4.);
+        c.fill(r, look.card, look.panel_radius);
+        c.fill(r, alpha(look.accent, 0.16), look.panel_radius);
+        c.stroke(r, look.accent, look.panel_radius, 1.);
+        let mut right = r.r - 8.;
+        for (id, label) in [(1, tr("Back to the window of Windows")), (0, tr("Use this folder"))] {
+            let wide = c.measure(label, Font::Body) + 24.;
+            let button = rect(right - wide, r.t + 7., right, r.b - 7.);
+            if id == 0 && self.tab().path.is_empty() {
+                continue;
+            }
+            c.fill(button, if id == 0 { look.accent } else if self.is(Hot::Pick, id) { look.hover } else { look.field }, look.radius);
+            if id == 1 {
+                c.stroke(button, look.field_line, look.radius, 1.);
+            }
+            c.text_in(label, button, Font::Body, if id == 0 { look.on_accent } else { look.text }, Align::Center, false);
+            self.add(Hot::Pick, button, id, "");
+            right = button.l - 8.;
+        }
+        let words = if pick.program.is_empty() { tr("A program is asking for a file. Double-click it here, or press Enter on it.").to_string() } else { trf("{} is asking for a file. Double-click it here, or press Enter on it.", &[&pick.program]) };
+        c.text(&words, rect(r.l + 14., r.t, right - 8., r.b), Font::Body, look.text);
+    }
+
+    /// Hands the chosen file or folder to the program that asked, or goes back to its own window.
+    pub fn answer_pick(&mut self, path: Option<&str>) {
+        let Some(pick) = self.pick.take() else { return };
+        let dialog = HWND(pick.dialog as *mut _);
+        match path {
+            Some(path) if give(dialog, path) => {}
+            Some(_) => {
+                unsafe { _ = SetForegroundWindow(dialog) }
+                self.say(tr("That window did not take the file from Kept. Choose it there instead."), false);
+            }
+            None => unsafe { _ = SetForegroundWindow(dialog) },
+        }
+        self.redraw();
+    }
+
+    /// The window that asked is gone: nothing is waiting any more.
+    pub(crate) fn tidy_pick(&mut self) {
+        if self.pick.as_ref().is_some_and(|p| !unsafe { IsWindowVisible(HWND(p.dialog as *mut _)) }.as_bool()) {
+            self.pick = None;
+        }
+    }
+}

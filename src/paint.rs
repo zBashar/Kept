@@ -356,6 +356,7 @@ impl Window {
         self.painted = now;
         self.moving.set(false);
         self.frame += 1;
+        self.tidy_pick();
         self.canvas.mirror(arabic(), self.width);
         if !self.canvas.begin(self.look.clear) {
             return;
@@ -425,6 +426,9 @@ impl Window {
         }
         if self.sharing.is_some() {
             self.paint_share();
+        }
+        if self.pick.is_some() {
+            self.paint_pick();
         }
         if self.sheet.is_some() && !self.looking && self.sharing.is_none() {
             self.paint_sheet();

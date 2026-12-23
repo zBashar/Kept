@@ -68,6 +68,10 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                 Win::of(window).send(WM_OPEN, 0, request); // the one who asks does not have to wait
                 LRESULT(1)
             }
+            crate::dialogs::WM_PICK => {
+                crate::dialogs::offer(HWND(w.0 as *mut _));
+                LRESULT(0)
+            }
             WM_OPEN => {
                 open(*take::<Request>(l));
                 LRESULT(0)
@@ -108,7 +112,7 @@ fn split(path: &str) -> (String, Option<String>) {
     if path.is_empty() || is_folder(path) { (path.into(), None) } else { (parent(path).into(), Some(path.into())) }
 }
 
-fn open(request: Request) {
+pub(crate) fn open(request: Request) {
     let paths = if request.paths.is_empty() { vec![String::new()] } else { request.paths };
     let last = app().windows.last().copied();
     let mut wanted: Vec<(String, Option<String>)> = Vec::new();
@@ -131,7 +135,7 @@ fn open(request: Request) {
 
 /// The last window is gone.
 pub fn nobody_left() {
-    if explorer::is_on() {
+    if explorer::is_on() || crate::dialogs::is_on() {
         // Folders open in Kept, so it stays and the next one is there at once. It gives back the memory it does not need.
         unsafe { _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) }
         if app().update.is_some() {
@@ -243,6 +247,8 @@ pub fn run() {
         }
         index::switch(find);
         explorer::start();
+        let dialogs = app().settings.dialogs;
+        crate::dialogs::sync(dialogs);
         let settings = app().settings.clone();
         // The helpers for the Windows key and for the clipboard history, if they are wanted and not there.
         std::thread::spawn(move || {

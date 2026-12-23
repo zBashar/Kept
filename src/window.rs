@@ -147,6 +147,8 @@ pub enum Hot {
     Seek,
     /// The pages of a PDF in the preview, which the wheel moves.
     Pages,
+    /// While a program waits for a file: use this folder, or go back to its own window.
+    Pick,
     Sheet,
     Set,
     List,
@@ -304,6 +306,8 @@ pub struct Window {
     pub player: RefCell<Option<crate::peek::Player>>,
     pub seek_line: Cell<(f32, f32)>,
     pub pdf: RefCell<crate::peek::Pdf>,
+    /// A program is waiting for a file to be chosen here.
+    pub pick: Option<crate::dialogs::Pick>,
     /// How many arrived files were already told about.
     pub share_told: usize,
     pub active: bool,
@@ -554,6 +558,7 @@ impl Window {
                 player: Default::default(),
                 seek_line: Default::default(),
                 pdf: Default::default(),
+                pick: None,
                 glow: Default::default(),
                 lively: true,
                 share_told: 0,
@@ -1355,6 +1360,9 @@ impl Window {
         let t = self.tab();
         let Some(item) = t.items.get(index) else { return };
         let path = t.path_of(item);
+        if self.pick.is_some() && !item.folder() && !new_tab && !t.packed {
+            return self.answer_pick(Some(&path)); // a program is waiting for this file
+        }
         if t.packed && !item.folder() {
             return self.take(vec![path], "open");
         }

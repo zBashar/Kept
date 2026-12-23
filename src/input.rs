@@ -161,6 +161,10 @@ impl Window {
                 return true;
             }
         }
+        if self.pick.is_some() && key == VK_ESCAPE && self.field.is_none() && !self.looking && self.sheet.is_none() {
+            self.answer_pick(None);
+            return true;
+        }
         if self.sheet.is_some() && self.field.is_none() && self.sheet_key(key) {
             return true;
         }
@@ -752,6 +756,11 @@ impl Window {
             Hot::Gear => self.toggle_sheet(),
             Hot::Info => self.toggle_details(),
             Hot::Play => self.play(),
+            Hot::Pick if z.index == 0 => {
+                let folder = self.tab().path.clone();
+                self.answer_pick(Some(&folder));
+            }
+            Hot::Pick => self.answer_pick(None),
             Hot::Seek => self.seek(self.mouse.x),
             Hot::Set => self.set(z.index),
             Hot::ViewList => self.set_view(0),

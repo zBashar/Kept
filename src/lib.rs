@@ -7,6 +7,7 @@ pub mod base;
 pub mod clip;
 pub mod convert;
 pub mod copy;
+pub mod dialogs;
 pub mod download;
 pub mod drop;
 pub mod explorer;
