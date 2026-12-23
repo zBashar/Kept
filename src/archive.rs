@@ -244,7 +244,7 @@ fn write_zip(paths: &[String], to: &str, file: File, each: &mut dyn FnMut() -> b
         line.extend((e.size.min(BIG) as u32).to_le_bytes());
         line.extend((e.name.len() as u16).to_le_bytes());
         line.extend((if extra.is_empty() { 0u16 } else { extra.len() as u16 + 4 }).to_le_bytes());
-        line.extend([0u8; 8]); // no comment, first disk, nothing known about the inside
+        line.extend([0u8; 6]); // no comment, first disk, nothing known about the inside
         line.extend((e.attributes & 0xFF).to_le_bytes());
         line.extend((e.at.min(BIG) as u32).to_le_bytes());
         line.extend(e.name.as_bytes());

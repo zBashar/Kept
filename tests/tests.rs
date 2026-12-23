@@ -213,9 +213,11 @@ fn archives(root: &str) {
     check!(d.made == [zip.clone()] && !d.stopped && d.note == "Made pack.zip");
     let size = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
     check!(size > 300 && size < 2000); // 20,000 letters that repeat pack well
+    println!("zip: {:?}, {size} bytes", archive::count(&zip));
     check!(archive::count(&zip).ok() == Some(7));
     let u = job(Kind::Unpack, &[&zip], "", &[]);
     let out = join(&f, "pack");
+    println!("unzip: {:?} {}", u.made, u.note);
     check!(u.made == [out.clone()] && !u.stopped && same(&folder, &join(&out, "عميل Brand")) && read(&join(&out, "alone.txt")) == "one");
     // The file keeps its date, as near as a ZIP can say it.
     let time = |p: &str| std::fs::metadata(long(p).to_string_lossy()).and_then(|m| m.modified()).unwrap();
@@ -468,8 +470,7 @@ fn background(root: &str) {
     _ = std::fs::remove_file(join(&f, "zebrafish 77.txt"));
     check!(pump(15, || seek("zebrafish 77", "").is_empty()));
     index::finish();
-    pictures(&root);
-    archives(&root);
+    check!(exists(&join(&kept::settings::folder(), "names.bin")));
     index::switch(false);
 
     check!(std::fs::remove_dir(join(&f, "Customers\\Logo")).is_err()); // not empty
@@ -561,6 +562,7 @@ fn main() {
     links(&root);
     println!("pictures");
     pictures(&root);
+    archives(&root);
     println!("jobs");
     work(&root);
     println!("background");
