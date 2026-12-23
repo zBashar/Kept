@@ -310,6 +310,14 @@ fn sizes(root: &str) {
     check!(folder_size(&f, &mut Vec::new(), &going) == Some(7000) && folder_size(&join(&f, "in"), &mut Vec::new(), &going) == Some(6000));
     check!(folder_size(&join(&f, "in\\deeper\\nothing"), &mut Vec::new(), &going) == Some(0));
     check!(folder_size(&f, &mut Vec::new(), &Arc::new(AtomicBool::new(true))).is_none());
+    // The same bytes twice, also under another name and deeper down. The same size alone is not enough.
+    write(&join(&f, "in\\copy of a.txt"), &"a".repeat(1000));
+    write(&join(&f, "in\\same size.txt"), &"z".repeat(1000));
+    write(&join(&f, "big one.bin"), &"0123456789".repeat(20000));
+    write(&join(&f, "in\\deeper\\big two.bin"), &"0123456789".repeat(20000));
+    write(&join(&f, "big other.bin"), &("0123456789".repeat(19999) + "012345678X"));
+    let found = duplicates(&f, false, &going);
+    check!(found == [vec![join(&f, "big one.bin"), join(&f, "in\\deeper\\big two.bin")], vec![join(&f, "a.txt"), join(&f, "in\\copy of a.txt")]]);
 }
 
 fn sounds(root: &str) {

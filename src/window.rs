@@ -1056,6 +1056,7 @@ impl Window {
         } else if !t.query.is_empty() {
             let root = if t.everywhere() { String::new() } else { t.path.clone() };
             match tagged(&t.query, &root) {
+                _ if t.query.trim() == DUPLICATES && !root.is_empty() => duplicates_in_background(window, WM_LISTED, t.id, t.serial, root, hidden, t.cancel.clone()),
                 Some(paths) => paths_in_background(window, WM_LISTED, t.id, t.serial, root, paths, hidden),
                 None => search_in_background(window, WM_LISTED, t.id, t.serial, root, t.query.clone(), hidden, t.cancel.clone()),
             }
@@ -1672,3 +1673,6 @@ fn tagged(query: &str, root: &str) -> Option<Vec<String>> {
     let bits = if name.is_empty() { 0xFF } else { crate::look::TAGS.iter().enumerate().filter(|(_, t)| t.0.to_lowercase().starts_with(name)).fold(0u8, |all, (i, _)| all | 1 << i) };
     Some(app().settings.tags.values().filter(|(b, p)| b & bits != 0 && (root.is_empty() || inside(p, root))).map(|(_, p)| p.clone()).collect())
 }
+
+/// In the search field, this shows the files below the folder that are there more than once.
+pub const DUPLICATES: &str = "duplicates:";

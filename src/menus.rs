@@ -56,6 +56,7 @@ const LANGUAGE: u32 = 150; // three
 const TAG: u32 = 140; // the seven, then none
 const UNPACK: u32 = 136;
 const SOUND: u32 = 137;
+const FIND_DOUBLES: u32 = 138;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
 const SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.2, "Larger"), (1.35, "Largest")];
@@ -396,6 +397,7 @@ impl Window {
                 extras.push(line(SHOW_IN_FOLDER, tr("Show in its folder")));
             }
             if paths.is_empty() {
+                extras.push(line(FIND_DOUBLES, tr("Find files that are here twice")));
                 extras.push(line(NEW_FOLDER, tr("New folder")));
                 if shell::clipboard_has_files() {
                     extras.push(line(PASTE, tr("Paste")));
@@ -414,6 +416,12 @@ impl Window {
                 Choice::Nothing => {}
                 Choice::Ours(id) if id >= TOOL => use_tool(h, &actions[(id - TOOL) as usize], &paths),
                 Choice::Ours(id) if (TAG..=TAG + 7).contains(&id) => tag(&paths, (id - TAG) as usize),
+                Choice::Ours(FIND_DOUBLES) => {
+                    with(h, |w| {
+                        w.search.set(crate::window::DUPLICATES, false);
+                        w.search_changed();
+                    });
+                }
                 Choice::Ours(SOUND) => _ = with(h, |w| w.start(crate::jobs::Job { kind: crate::jobs::Kind::Sound, paths, ..Default::default() })),
                 Choice::Ours(id) if (PACK..=UNPACK).contains(&id) => {
                     let kind = if id == UNPACK { crate::jobs::Kind::Unpack } else { crate::jobs::Kind::Pack };

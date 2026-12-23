@@ -499,6 +499,90 @@ pub fn search_in_background(window: Win, message: u32, tab: usize, serial: u32, 
     });
 }
 
+/// A number that is the same for the same bytes. `most`: only so many from the start. None: unreadable or told to stop.
+fn content_mark(path: &str, most: u64, cancel: &Cancel) -> Option<u64> {
+    use std::hash::Hasher;
+    use std::io::Read;
+    let mut file = std::fs::File::open(long(path).to_string_lossy()).ok()?.take(most);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut buffer = vec![0u8; 1 << 16];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let n = file.read(&mut buffer).ok()?;
+        if n == 0 {
+            return Some(hasher.finish());
+        }
+        hasher.write(&buffer[..n]);
+    }
+}
+
+/// Files below `root` that hold exactly the same bytes, each group together, the largest first. Empty files and links are left out.
+pub fn duplicates(root: &str, hidden: bool, cancel: &Cancel) -> Vec<Vec<String>> {
+    let mut by_size: std::collections::HashMap<u64, Vec<String>> = Default::default();
+    let (mut buffer, mut waiting) = (Vec::new(), vec![root.to_string()]);
+    while let Some(folder) = waiting.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        let mut below = Vec::new();
+        each_entry(&folder, &mut buffer, |e| {
+            if e.attributes & LINK != 0 || !seen(e.attributes, hidden) {
+                return true;
+            }
+            let path = join(&folder, &String::from_utf16_lossy(e.name));
+            if e.attributes & FOLDER != 0 {
+                below.push(path);
+            } else if e.size > 0 {
+                by_size.entry(e.size).or_default().push(path);
+            }
+            true
+        });
+        waiting.append(&mut below);
+    }
+    let mut sizes: Vec<(u64, Vec<String>)> = by_size.into_iter().filter(|(_, paths)| paths.len() > 1).collect();
+    sizes.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut groups = Vec::new();
+    for (size, paths) in sizes {
+        // The same size is only a hint: the start is compared first, and the whole file only when the start is the same.
+        let mut same = vec![paths];
+        for most in [1 << 16, u64::MAX] {
+            if most == u64::MAX && size <= 1 << 16 {
+                break;
+            }
+            let mut next = Vec::new();
+            for group in same {
+                let mut by_mark: std::collections::BTreeMap<u64, Vec<String>> = Default::default();
+                for path in group {
+                    if let Some(mark) = content_mark(&path, most, cancel) {
+                        by_mark.entry(mark).or_default().push(path);
+                    }
+                }
+                next.extend(by_mark.into_values().filter(|g| g.len() > 1));
+            }
+            same = next;
+        }
+        for mut group in same {
+            group.sort_by(|a, b| compare_names(a, b));
+            groups.push(group);
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+    }
+    groups
+}
+
+pub fn duplicates_in_background(window: Win, message: u32, tab: usize, serial: u32, root: String, hidden: bool, cancel: Cancel) {
+    std::thread::spawn(move || {
+        let paths: Vec<String> = duplicates(&root, hidden, &cancel).into_iter().flatten().collect();
+        if !cancel.load(Ordering::Relaxed) {
+            paths_in_background(window, message, tab, serial, root, paths, hidden);
+        }
+    });
+}
+
 /// The given files and folders as one answer, the way search results look.
 pub fn paths_in_background(window: Win, message: u32, tab: usize, serial: u32, root: String, paths: Vec<String>, hidden: bool) {
     std::thread::spawn(move || {

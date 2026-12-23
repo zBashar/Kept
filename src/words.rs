@@ -113,6 +113,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Tags", "الوسوم"),
     ("No tags", "بلا وسوم"),
     ("Show in its folder", "إظهار في مجلده"),
+    ("Find files that are here twice", "البحث عن الملفات المكررة هنا"),
     ("Paste", "لصق"),
     ("Undo", "تراجع"),
     ("Open in File Explorer", "فتح في مستكشف الملفات"),
