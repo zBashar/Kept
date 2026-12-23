@@ -85,7 +85,24 @@ Check $p.HasExited "it closes"
 $p = Start-Process $Exe -PassThru; Start-Sleep 4; $p.Refresh(); [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
 Check ($p.MainWindowTitle -eq "Work - Kept") "the tabs come back: $($p.MainWindowTitle)"
 Keys "%p" 800; Keys "poster 3" 2500; Shot "dark"
-"memory " + [int]((Get-Process -Id $p.Id).WorkingSet64 / 1MB) + " MB"
-$p.CloseMainWindow() | Out-Null; Start-Sleep 1
+"memory " + [int]((Get-Process -Id $p.Id).WorkingSet64 / 1MB) + " MB, private " + [int]((Get-Process -Id $p.Id).PrivateMemorySize64 / 1MB) + " MB"
+Keys "{ESC}"; Click 575 122 1200; Shot "tools"; Keys "{ESC}" 500
+Keys "poster 3" 800; RightClick 420 400; Shot "filemenu"; Keys "{ESC}" 500; Keys "{ESC}" 500
+$p.CloseMainWindow() | Out-Null; Start-Sleep 2
+
+# Looks of one's own, set the way the Look menu saves them.
+function Look($name, $lines) {
+  Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
+  $f = "$env:LOCALAPPDATA\Kept\settings.txt"
+  $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|font|text|room|color|preview|view|folder)=' }
+  [IO.File]::WriteAllLines($f, @($keep) + $lines)
+  $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh()
+  [W]::SetForegroundWindow($q.MainWindowHandle) | Out-Null; Keys "poster 2" 2500; Shot $name
+  Check ($q.MainWindowTitle -eq "Work - Kept") "the look '$name' opens"
+  $q.CloseMainWindow() | Out-Null; Start-Sleep 2
+}
+Look "mac-light" "style=1", "dark=0", "preview=1", "color=EE8B3A c:\work\clients", "color=57B26A c:\work\exports"
+Look "mac-dark" "style=1", "dark=1", "palette=7", "preview=1", "view=128`t0`t0", "color=E96AA8 c:\work\clients"
+Look "sand" "style=0", "dark=0", "palette=2", "font=Georgia", "text=110", "room=2", "accent=BE3A5F", "color=4C8DF0 c:\work\clients"
 "$fails failed"
 if ($fails) { exit 1 }
