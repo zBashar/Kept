@@ -205,7 +205,8 @@ pub fn run() {
     while let Some(word) = words.next() {
         match word.as_str() {
             "--start" => return crate::start::run(),
-            "--clip" => return crate::clip::run(),
+            // What an older version left in the list of what starts with Windows: nothing to show, only to clear away.
+            "--clip" => return crate::start::clear_what_was_taken_out(),
             "--wait" => wait = true,
             "--window" => request.window = true,
             "--after" => after = words.next().and_then(|p| p.parse::<u32>().ok()),
@@ -269,10 +270,10 @@ pub fn run() {
         let dialogs = crate::dialogs::wanted();
         crate::dialogs::sync(dialogs);
         let settings = app().settings.clone();
-        // The helpers for the Windows key and for the clipboard history, if they are wanted and not there.
+        // The helper for the keys that open Kept, if it is wanted and not there.
         std::thread::spawn(move || {
+            crate::start::clear_what_was_taken_out();
             crate::start::sync(&settings);
-            crate::clip::sync(&settings);
         });
         update::sweep_old_versions();
         SetTimer(Some(hidden), T_UPDATE, 5000, None);

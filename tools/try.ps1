@@ -188,7 +188,7 @@ Look "vista" "style=3", "dark=1", "palette=11", "back=3", "folders=2"
 Look "sizes" "style=0", "dark=0", "sizes=1"
 Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
 
-# The helper for the Windows key: Kept's own Start menu, Windows + E, and keys of one's own.
+# The helper for the keys: Windows + E, and keys of one's own.
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class St {
@@ -207,32 +207,29 @@ function Kepts { @(Get-Process Kept -ErrorAction SilentlyContinue | Where-Object
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 $f = "$env:LOCALAPPDATA\Kept\settings.txt"
 $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|back|folders|font|text|room|color|tag|preview|view|folder|language|sizes|start|wine|hotkey)=' }
-[IO.File]::WriteAllLines($f, @($keep) + @("start=1", "wine=1", "hotkey=Ctrl+Alt+K"))
+[IO.File]::WriteAllLines($f, @($keep) + @("wine=1", "hotkey=Ctrl+Alt+K"))
+# What a version with the clipboard history left behind: its line among what starts with Windows, and what it kept.
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Kept\clipboard" | Out-Null; Set-Content "$env:LOCALAPPDATA\Kept\clipboard\list.bin" "old"
+Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" "KeptClip" "`"$Exe`" --clip"
+$old = Start-Process $Exe "--clip" -PassThru; Start-Sleep 3
+Check ($old.HasExited -and -not (Test-Path "$env:LOCALAPPDATA\Kept\clipboard") -and $null -eq (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run").KeptClip) "what the clipboard history left behind is cleared away, and nothing opens for it"
 Start-Process $Exe "--start"; Start-Sleep 4
-Check ((Menu) -ne [IntPtr]::Zero -and -not [St]::IsWindowVisible((Menu))) "the helper for the Windows key waits unseen"
-Tap @(0x5B); Start-Sleep 5; Shot "start"
-Check ([St]::IsWindowVisible((Menu))) "the Windows key alone opens Kept's Start menu"
-Check ([St]::GetForegroundWindow() -eq (Menu)) "the Start menu has the keyboard"
-Keys "notepad" 2000; Shot "start-typed"; Keys "{ENTER}" 4000
-Check (@(Get-Process notepad -ErrorAction SilentlyContinue).Count -ge 1) "typing a name and Enter starts the program"
-Check (-not [St]::IsWindowVisible((Menu))) "the Start menu closes after that"
-Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
-Tap @(0x5B); Start-Sleep 2; $open = [St]::IsWindowVisible((Menu)); Tap @(0x5B); Start-Sleep 2
-Check ($open -and -not [St]::IsWindowVisible((Menu))) "the Windows key again closes it"
+Check ((Menu) -ne [IntPtr]::Zero -and -not [St]::IsWindowVisible((Menu))) "the helper for the keys waits unseen"
+Tap @(0x5B); Start-Sleep 4; Shot "windows-key"
+Check (-not [St]::IsWindowVisible((Menu)) -and (Kepts) -eq 0) "the Windows key alone stays with Windows"; Tap @(0x5B); Start-Sleep 2; Keys "{ESC}" 1000
 Tap @(0x5B, 0x45); Start-Sleep 5; Shot "win-e"
-Check ((Kepts) -eq 1 -and -not [St]::IsWindowVisible((Menu))) "Windows + E opens Kept and not the Start menu ($(Kepts))"
+Check ((Kepts) -eq 1) "Windows + E opens Kept ($(Kepts))"
 Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "* - Kept" } | Stop-Process -Force; Start-Sleep 2
 Tap @(0x11, 0x12, 0x4B); Start-Sleep 5
 Check ((Kepts) -eq 1) "keys of one's own open Kept from anywhere ($(Kepts))"
 Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "* - Kept" } | Stop-Process -Force; Start-Sleep 1
 [IO.File]::WriteAllLines($f, @($keep)); [St]::PostMessage((Menu), 0x8004, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3
-Check ((Menu) -eq [IntPtr]::Zero) "with nothing left to do the helper ends, and the Windows key is Windows' own again"
-Tap @(0x5B); Start-Sleep 3; Shot "start-off"; Tap @(0x5B); Start-Sleep 1
+Check ((Menu) -eq [IntPtr]::Zero) "with nothing left to do the helper ends"
 
 function Front($h) { $shell = New-Object -ComObject WScript.Shell; $id = (Get-Process | Where-Object { $_.MainWindowHandle -eq $h } | Select-Object -First 1).Id; if ($id) { $shell.AppActivate($id) | Out-Null }; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 300 }
 # Kept for the Open window of a program: Notepad asks for a file, Kept comes forward, and the file chosen there opens in Notepad.
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
-[IO.File]::WriteAllLines($f, @($keep) + @("dialogs=1", "clipboard=0"))
+[IO.File]::WriteAllLines($f, @($keep) + @("dialogs=1"))
 Set-Content "$work\chosen in kept.txt" "this came through Kept"
 $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
 $np = Start-Process notepad -PassThru; Start-Sleep 4; Front ($np.MainWindowHandle) | Out-Null; Start-Sleep 1

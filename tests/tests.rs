@@ -224,29 +224,6 @@ fn phone(root: &str) {
     check!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
 }
 
-fn start_menu() {
-    use kept::start::*;
-    let p = |name: &str, id: &str| Program { name: name.into(), id: id.into(), ..Default::default() };
-    let all: Vec<Program> = [p("Adobe Illustrator", "ai"), p("Notepad", "np"), p("Paint", "pt"), p("Snipping Tool", "st"), p("Visual Studio Code", "vs")].into_iter().map(|mut p| { p.set_name(); p }).collect();
-    let names = |typed: &str, uses: &[(&str, u32)]| fitting(&all, typed, &uses.iter().map(|(i, n)| (i.to_string(), *n)).collect()).iter().map(|&i| all[i].id.clone()).collect::<Vec<_>>().join(" ");
-    check!(names("", &[]) == "ai np pt st vs" && names("", &[("pt", 3), ("vs", 1)]) == "pt vs ai np st");
-    // The start of the name first, then the start of a word, then anywhere.
-    check!(names("s", &[]) == "st vs ai" && names("STU", &[]) == "vs" && names("pa", &[]) == "pt np" && names("zzz", &[]).is_empty() && names(" note ", &[]) == "np");
-    check!(names("p", &[("np", 9)]) == "pt np st");
-    let uses = read_uses("3\tpt\r\n1\tMicrosoft.Windows!App\r\nnonsense");
-    check!(uses.len() == 2 && uses["pt"] == 3 && read_uses(&write_uses(&uses)) == uses);
-    // What Windows lists on this very PC.
-    let _com = kept::files::Com::start();
-    let real = programs();
-    println!("programs: {} such as {:?}", real.len(), real.iter().take(12).map(|p| p.name.as_str()).collect::<Vec<_>>());
-    // Each can be found again by what is kept for its icon.
-    let parses = |path: &str| unsafe { windows::Win32::UI::Shell::SHCreateItemFromParsingName::<_, _, windows::Win32::UI::Shell::IShellItem>(&windows::core::HSTRING::from(path), None).is_ok() };
-    let lost = real.iter().filter(|p| !parses(&p.path)).count();
-    println!("first: {:?} {:?}; not found again: {lost}", real[0].id, real[0].path);
-    check!(lost == 0);
-    check!(real.len() >= 5 && real.iter().all(|p| !p.name.is_empty() && !p.id.is_empty()) && real.iter().any(|p| p.name.eq_ignore_ascii_case("notepad")));
-}
-
 fn own_keys() {
     use kept::keys::*;
     check!(combination("Ctrl+Shift+N") == Some(CONTROL | SHIFT | 0x4E) && combination(" alt + 1 ") == Some(ALT | 0x31) && combination("F9") == Some(0x78) && combination("Delete") == Some(0x2E));
@@ -989,108 +966,6 @@ fn packing_speed(root: &str) {
     _ = std::fs::remove_dir_all(&f);
 }
 
-fn clipboard() {
-    use kept::clip::*;
-    // The look of its own comes back from its file as it was, and a broken file is the look of Kept.
-    {
-        use kept::look::{Style, Theme};
-        let own = Own { same: false, theme: Theme { style: Style::Kashkool, dark: Some(true), palette: 9, accent: Some(0x57B26A), back: 3, font: "Readex Pro".into(), text: 1.25, ..Default::default() }, size: 2, place: 3 };
-        check!(read_look(&write_look(&own)) == own && read_look(&write_look(&Own::default())) == Own::default());
-        check!(read_look("") == Own::default() && read_look("size=99\npalette=-4\nplace=x\nnonsense\naccent=zz") == Own { size: 2, ..Default::default() });
-        // The first choice about the look starts from what Kept looks like, and makes it this window's own.
-        let kept = Theme { palette: 4, font: "Arial".into(), ..Default::default() };
-        let mut own = Own::default();
-        choose(&mut own, &kept, SIZE, 0);
-        check!(own.same && own.size == 0 && own.theme == Theme::default());
-        choose(&mut own, &kept, LIGHT, 2);
-        check!(!own.same && own.theme.dark == Some(true) && own.theme.palette == 4 && own.theme.font == "Arial");
-        choose(&mut own, &kept, LOOK, 7);
-        check!(own.theme.style == Style::Kashkool && own.theme.palette == 9 && own.theme.back == 1 && own.theme.dark.is_none());
-        choose(&mut own, &kept, ACCENT, 4);
-        check!(own.theme.accent == Some(0x57B26A));
-        choose(&mut own, &kept, ACCENT, 0);
-        choose(&mut own, &kept, FONT, 0);
-        check!(own.theme.accent.is_none() && own.theme.font.is_empty());
-        // Back to Kept's look, and off again: it starts from Kept's once more.
-        choose(&mut own, &kept, SAME, 0);
-        check!(own.same);
-        choose(&mut own, &kept, SAME, 0);
-        check!(!own.same && own.theme == kept);
-    }
-    // What looks like a password, a key or a card number is never kept.
-    for secret in ["Tr0ub4dor&3xyz", "hunter2!Hunter", "4111 1111 1111 1111", "5500-0000-0000-0004", "ghp_16C7e42F292c6912E7710c838347Ae178B4a", "-----BEGIN RSA PRIVATE KEY-----\nabc", "  xK9#mP2$vL5n  "] {
-        check(looks_secret(secret), secret, line!());
-    }
-    for plain in ["Hello there, how are you?", "invoice", "https://example.com/A1b2C3d4?x=Y9", "C:\\Work\\Poster_v2-Final.psd", "bashar@example.com", "Poster_v2-Final.psd", "#D97757", "1234 5678 9012 3456", "مرحبا بالعالم 123!", "12345678", "the quick brown fox", "/usr/local/bin/Tool2"] {
-        check(!looks_secret(plain), plain, line!());
-    }
-    // The list comes back from disk as it was, also with Arabic, line breaks and nothing in it.
-    let clip = |kind, text: &str, time, mark: &str, pinned| Clip { kind, text: text.into(), time, mark: mark.into(), pinned };
-    let list = vec![clip(Kind::Text, "first\nsecond line\n", 5, "", false), clip(Kind::Files, "C:\\Work\\a.png\nC:\\Work\\شعار.ai", 4, "", true), clip(Kind::Picture, "1920 × 1080", 3, "00ff00ff00ff00ff00000010", false), clip(Kind::Text, "", 2, "", false), clip(Kind::Text, "شعار مشيّد", 1, "", false)];
-    check!(read_list(&write_list(&list)) == list && read_list(b"").is_empty() && read_list(b"1\n").is_empty());
-    let mut cut = write_list(&list);
-    cut.truncate(cut.len() - 8);
-    check!(read_list(&cut) == list[..4] && read_list(b"1\nt 5 0 - 999\nshort\n").is_empty() && read_list(b"nonsense without an end").is_empty());
-    // Only this Windows account can read the file, and it is not readable text on disk.
-    let sealed = locked(&write_list(&list), true).unwrap_or_default();
-    check!(!sealed.is_empty() && !sealed.windows(5).any(|w| w == b"first") && locked(&sealed, false).is_some_and(|open| read_list(&open) == list) && locked(b"not ours", false).is_none());
-
-    // The newest first; the same again moves up and keeps its pin.
-    let mut l = Vec::new();
-    for (i, word) in ["one", "two", "three"].into_iter().enumerate() {
-        add(&mut l, clip(Kind::Text, word, 0, "", false), 1000 + i as u64);
-    }
-    l[2].pinned = true;
-    add(&mut l, clip(Kind::Text, "one", 0, "", false), 2000);
-    let order = |l: &Vec<Clip>| l.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" ");
-    check!(order(&l) == "one three two" && l[0].pinned && l[0].time == 2000 && l.len() == 3);
-    // Too many: the oldest go, the pinned stay, and the pictures that go are named so their files can go.
-    for i in 0..MOST + 20 {
-        add(&mut l, clip(Kind::Text, &format!("n{i}"), 0, "", false), 3000 + i as u64);
-    }
-    check!(l.len() == MOST + 1 && l.iter().any(|c| c.text == "one" && c.pinned) && !l.iter().any(|c| c.text == "two" || c.text == "n0") && l[0].text == format!("n{}", MOST + 19));
-    let mut p = Vec::new();
-    let mut gone = Vec::new();
-    for i in 0..MOST_PICTURES + 3 {
-        gone.extend(add(&mut p, clip(Kind::Picture, "10 × 10", 0, &format!("m{i}"), false), 10 + i as u64));
-    }
-    check!(p.len() == MOST_PICTURES && gone == ["m0", "m1", "m2"]);
-    // After thirty days it is forgotten, unless it is pinned.
-    let day = 86_400_000u64;
-    let mut old = vec![clip(Kind::Text, "fresh", 40 * day, "", false), clip(Kind::Picture, "1 × 1", 5 * day, "gone", false), clip(Kind::Text, "kept", day, "", true)];
-    check!(trim(&mut old, 40 * day) == ["gone"] && order(&old) == "fresh kept");
-
-    // Search and the tabs.
-    let found = |typed: &str, tab: usize| fitting(&list, typed, tab).iter().map(|i| i.to_string()).collect::<String>();
-    check!(found("", 0) == "01234" && found("", 1) == "1" && found("", 2) == "034" && found("", 3) == "2" && found("", 4) == "1");
-    check!(found("SECOND", 0) == "0" && found("work png", 0) == "1" && found("شعار", 0) == "14" && found("مشيد", 2) == "4" && found("zzz", 0).is_empty() && found("1920", 3) == "2");
-    check!(preview("  a\r\n\tb   c  ") == "a b c" && preview(&"word ".repeat(500)).len() <= 404 && preview("").is_empty());
-    check!(ago(10 * 60_000, 10 * 60_000 - 5) == "now" && ago(10 * 60_000, 3 * 60_000) == "7 min" && ago(200 * 60_000, 0) == "3 h" && ago(3 * day, 0) == "3 d" && ago(0, 500) == "now");
-    check!(mark_of(b"abc") == mark_of(b"abc") && mark_of(b"abc") != mark_of(b"abd") && mark_of(b"").len() == 24 && mark_of(&[0; 9]) != mark_of(&[0; 10]));
-
-    // A picture as programs put it on the clipboard becomes a file Windows can open, and goes back on white.
-    let mut held = Vec::new();
-    for (number, size) in [(40u32, 4), (2, 4), (1, 4), (1, 2), (32, 2), (0, 4), (8, 4), (0, 4), (0, 4), (0, 4), (0, 4)] {
-        held.extend(&number.to_le_bytes()[..size]);
-    }
-    held.extend([1, 2, 3, 255, 4, 5, 6, 255]);
-    let file = bmp_file(&held);
-    check!(file.len() == 14 + 48 && &file[..2] == b"BM" && file[10] == 54 && file[2] == 62 && bmp_file(&held[..39]).is_empty() && bmp_file(&[0; 64]).is_empty());
-    let pixels = kept::convert::Pixels { width: 1, height: 2, data: vec![10, 20, 30, 255, 0, 0, 0, 0], dpi: 96. };
-    let back = dib(&pixels);
-    check!(back.len() == 48 && back[4] == 1 && back[8] == 2 && back[14] == 32 && back[40..] == [255, 255, 255, 255, 10, 20, 30, 255]);
-    // Emoji: by name, those that start with what was typed first, and none that Windows cannot draw.
-    let found = |typed: &str| emoji_fitting(typed).iter().map(|e| e.as_str()).collect::<Vec<_>>();
-    check!(found("").len() > 1200 && found("")[0] == "\u{1F600}" && found("red heart")[0] == "\u{2764}\u{FE0F}" && found("zzzz").is_empty());
-    check!(found("fire")[0] == "\u{1F525}" && found("FIRE").len() > 1 && found("thumbsup")[0] == "\u{1F44D}" && found("flag").contains(&"\u{1F3C1}") && !found("saudi").contains(&"\u{1F1F8}\u{1F1E6}"));
-    check!(TABS[EMOJI] == "Emoji" && fitting(&list, "", EMOJI).len() == list.len());
-    // A copied file that is a picture is shown, others are named.
-    check!(shows_picture("C:\\Work\\Snipt 2026.PNG") && !shows_picture("a.psd") && shows_picture("clip.mp4") && !shows_picture("notes.txt") && !shows_picture("C:\\Work\\png"));
-    // Files, the way File Explorer lists them.
-    let block = files_block(&["C:\\a", "b"]);
-    check!(block.len() == 20 + 10 + 4 + 2 && block[0] == 20 && block[16] == 1 && block[20] == b'C' && block[block.len() - 4..] == [0; 4]);
-}
-
 fn main() {
     let given: Vec<String> = std::env::args().skip(1).collect();
     if given.first().is_some_and(|w| w == "update") {
@@ -1121,8 +996,6 @@ fn main() {
     println!("names");
     names();
     own_keys();
-    start_menu();
-    clipboard();
     phone(&root);
     servers(&root);
     println!("packing");

@@ -33,7 +33,6 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] } # t
 sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["compress"] }
 qrcodegen = "1.8"
 rar-reader = "0.1.0" # reads RAR in safe Rust with nothing below it; Windows' own tar.exe spoils Arabic names
-emojis = "0.9.1"
 
 [dependencies.windows]
 version = "0.101"

@@ -7,7 +7,6 @@ pub mod bin;
 pub mod net;
 pub mod ftp;
 pub mod base;
-pub mod clip;
 pub mod convert;
 pub mod copy;
 pub mod describe;
