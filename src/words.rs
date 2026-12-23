@@ -397,4 +397,13 @@ const ARABIC: &[(&str, &str)] = &[
     ("About", "حول"),
     ("Emoji", "إيموجي"),
     ("Search emoji by their English name", "ابحث عن إيموجي باسمه الإنجليزي"),
+    ("Look of this window", "مظهر هذه النافذة"),
+    ("Same look as Kept", "المظهر نفسه كما في Kept"),
+    ("Turn it off, or change anything below, and this window gets a look of its own.", "أوقفه أو غيّر أي شيء في الأسفل، فتأخذ هذه النافذة مظهرًا خاصًّا بها."),
+    ("Window size", "حجم النافذة"),
+    ("Where it opens", "أين تُفتح"),
+    ("Where I type", "حيث أكتب"),
+    ("At the mouse", "عند مؤشر الفأرة"),
+    ("Middle of the screen", "وسط الشاشة"),
+    ("Bottom corner", "الزاوية السفلى"),
 ];

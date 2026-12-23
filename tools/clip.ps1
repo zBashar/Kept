@@ -14,6 +14,9 @@ public static class C {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
 }
 "@
 [C]::SetProcessDPIAware() | Out-Null
@@ -37,6 +40,11 @@ function Sta($code) {
 }
 function Copy-Text($t) { Sta "[Windows.Forms.Clipboard]::SetText('$t')" }
 function Pasted { Sta "`$global:got = [Windows.Forms.Clipboard]::GetText(); [IO.File]::WriteAllText('C:\Clip\got.txt', `$global:got)"; Get-Content C:\Clip\got.txt -Raw }
+# The look the clipboard window has for itself; with nothing, it looks like Kept.
+function Own($lines) { $f = "$env:LOCALAPPDATA\Kept\clipboard\look.txt"; if ($lines) { [IO.File]::WriteAllLines($f, $lines) } else { Remove-Item $f -ErrorAction SilentlyContinue } }
+function Place { $r = New-Object int[] 4; [C]::GetWindowRect((Panel), $r) | Out-Null; $r }
+function Click($x, $y) { $r = Place; [C]::SetCursorPos($r[0] + $x, $r[1] + $y) | Out-Null; Start-Sleep -Milliseconds 300; [C]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 80; [C]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 900 }
+function Setup { [C]::PostMessage((Panel), 0x8005, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3 }
 function Settings($lines) { [IO.File]::WriteAllLines("$env:LOCALAPPDATA\Kept\settings.txt", @("clipboard=1") + $lines) }
 # What the history holds on disk, read the way only this Windows account can.
 function Held {
@@ -100,6 +108,36 @@ Settings @("style=1", "dark=0", "palette=2", "font=Georgia", "text=110", "accent
 Settings @("style=1", "dark=1", "palette=7"); Open; Shot "clip-midnight"; Keys "{ESC}" 1200
 Settings @("language=ar"); Open; Shot "clip-arabic"; Keys "{ESC}" 1200
 Settings @("language=ar", "dark=1", "palette=4"); Open; Keys "{TAB}"; Keys "{TAB}" 1200; Shot "clip-arabic-dark"; Keys "{ESC}" 1200
+
+# A look of its own, whatever Kept looks like: square and dark, large, in the middle of the screen.
+Settings @()
+Own @("same=0", "style=2", "palette=9", "dark=1", "size=2", "place=2"); Open; Shot "clip-own-kashkool"
+$r = Place; "place " + ($r -join " ")
+Check (($r[2] - $r[0]) -eq 480 -and ($r[3] - $r[1]) -eq 680) "the window has the size that was chosen for it"
+Check ([Math]::Abs(($r[0] + $r[2]) / 2 - 512) -le 2) "and opens in the middle of the screen when asked to"
+Keys "{ESC}" 1200
+Own @("same=1", "size=0", "place=3"); Open; Shot "clip-own-small-corner"; Keys "{ESC}" 1200
+# Glass and Mica, where this Windows shows them.
+Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize EnableTransparency 1 -ErrorAction SilentlyContinue
+Own @("same=0", "style=1", "palette=5", "back=3"); Open; Shot "clip-own-liquid"; Keys "{ESC}" 1200
+Own @("same=0", "back=2"); Open; Shot "clip-own-mica"; Keys "{ESC}" 1200
+Own @("same=0", "style=3", "palette=10", "back=3", "dark=1"); Open; Shot "clip-own-aero"; Keys "{ESC}" 1200
+Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize EnableTransparency 0 -ErrorAction SilentlyContinue
+
+# The page where the look is chosen: Kept's settings ask for it, and a press there changes the window at once.
+Own $null; Setup
+Check (Seen) "asked for by Kept's settings, the window opens on its page of looks"
+Shot "clip-setup"
+$r = Place; Click ($r[2] - $r[0] - 37) 81
+Check ((Get-Content "$env:LOCALAPPDATA\Kept\clipboard\look.txt" -Raw) -match "same=0") "the switch gives the window a look of its own, kept in its file"
+Shot "clip-setup-own"
+[C]::mouse_event(0x0800, 0, 0, -600, 0); Start-Sleep 1; Shot "clip-setup-lower"
+Keys "{ESC}" 1200
+Check (Seen) "Esc on the page of looks leads back to what was copied"
+Shot "clip-setup-back"; Keys "{ESC}" 1200
+Check (-not (Seen)) "and Esc again closes the window"
+Settings @("language=ar"); Own $null; Setup; Shot "clip-setup-arabic"; Keys "{ESC}"; Keys "{ESC}" 1200
+Settings @(); Own $null
 
 Start-Sleep 3 # so that it is written
 $raw = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes("$env:LOCALAPPDATA\Kept\clipboard\list.bin"))

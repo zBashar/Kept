@@ -971,6 +971,32 @@ fn packing_speed(root: &str) {
 
 fn clipboard() {
     use kept::clip::*;
+    // The look of its own comes back from its file as it was, and a broken file is the look of Kept.
+    {
+        use kept::look::{Style, Theme};
+        let own = Own { same: false, theme: Theme { style: Style::Kashkool, dark: Some(true), palette: 9, accent: Some(0x57B26A), back: 3, font: "Readex Pro".into(), text: 1.25, ..Default::default() }, size: 2, place: 3 };
+        check!(read_look(&write_look(&own)) == own && read_look(&write_look(&Own::default())) == Own::default());
+        check!(read_look("") == Own::default() && read_look("size=99\npalette=-4\nplace=x\nnonsense\naccent=zz") == Own { size: 2, ..Default::default() });
+        // The first choice about the look starts from what Kept looks like, and makes it this window's own.
+        let kept = Theme { palette: 4, font: "Arial".into(), ..Default::default() };
+        let mut own = Own::default();
+        choose(&mut own, &kept, SIZE, 0);
+        check!(own.same && own.size == 0 && own.theme == Theme::default());
+        choose(&mut own, &kept, LIGHT, 2);
+        check!(!own.same && own.theme.dark == Some(true) && own.theme.palette == 4 && own.theme.font == "Arial");
+        choose(&mut own, &kept, LOOK, 7);
+        check!(own.theme.style == Style::Kashkool && own.theme.palette == 9 && own.theme.back == 1 && own.theme.dark.is_none());
+        choose(&mut own, &kept, ACCENT, 4);
+        check!(own.theme.accent == Some(0x57B26A));
+        choose(&mut own, &kept, ACCENT, 0);
+        choose(&mut own, &kept, FONT, 0);
+        check!(own.theme.accent.is_none() && own.theme.font.is_empty());
+        // Back to Kept's look, and off again: it starts from Kept's once more.
+        choose(&mut own, &kept, SAME, 0);
+        check!(own.same);
+        choose(&mut own, &kept, SAME, 0);
+        check!(!own.same && own.theme == kept);
+    }
     // What looks like a password, a key or a card number is never kept.
     for secret in ["Tr0ub4dor&3xyz", "hunter2!Hunter", "4111 1111 1111 1111", "5500-0000-0000-0004", "ghp_16C7e42F292c6912E7710c838347Ae178B4a", "-----BEGIN RSA PRIVATE KEY-----\nabc", "  xK9#mP2$vL5n  "] {
         check(looks_secret(secret), secret, line!());

@@ -17,8 +17,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
-use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ValidateRect};
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::{DEFAULT_CHARSET, LOGFONTW, ClientToScreen, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ValidateRect};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
@@ -26,6 +26,8 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Controls::Dialogs::*;
+use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -39,13 +41,15 @@ const WM_ADDED: u32 = WM_APP + 2;
 const WM_THUMB: u32 = WM_APP + 3;
 /// The settings changed: read them again.
 const WM_READ: u32 = WM_APP + 4;
+/// Kept's settings ask for the page where the look of this window is chosen.
+const WM_SETUP: u32 = WM_APP + 5;
+/// The person asked for the list of fonts.
+const WM_FONT: u32 = WM_APP + 6;
 const T_SAVE: usize = 1;
 const T_PASTE: usize = 2;
 const T_AGAIN: usize = 3;
 /// Marks the keys this program presses itself, so that it does not answer to them.
 const MINE: usize = 0x4B43_6C70;
-const WIDTH: f32 = 400.;
-const HEIGHT: f32 = 560.;
 const GAP: f32 = 6.;
 const THUMB: f32 = 96.;
 
@@ -368,6 +372,119 @@ fn dimensions(text: &str) -> (f32, f32) {
     (numbers.next().unwrap_or(1.).max(1.), numbers.next().unwrap_or(1.).max(1.))
 }
 
+// ---------------------------------------------------------------- a look of its own
+
+/// The whole looks, as Kept's settings offer them: the name, the shapes, the colours, whether it is always dark, and
+/// what is behind the window.
+pub const WHOLE: [(&str, Style, usize, bool, usize); 8] = [
+    ("Windows", Style::Windows, 0, false, 0),
+    ("Mac", Style::Mac, 0, false, 0),
+    ("Liquid", Style::Mac, 5, false, 3),
+    ("Aero", Style::Aero, 10, false, 3),
+    ("Vista", Style::Aero, 11, true, 3),
+    ("Sand", Style::Windows, 2, false, 1),
+    ("Midnight", Style::Mac, 7, true, 2),
+    ("Kashkool", Style::Kashkool, 9, false, 1),
+];
+pub const TEXT_SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.25, "Larger"), (1.5, "Largest")];
+/// How big the window is, before the zoom of the screen.
+pub const SIZES: [(&str, f32, f32); 3] = [("Small", 340., 460.), ("Normal", 400., 560.), ("Large", 480., 680.)];
+pub const PLACES: [&str; 4] = ["Where I type", "At the mouse", "Middle of the screen", "Bottom corner"];
+
+/// What the person chose for this window alone. It is kept in a file of its own, `clipboard\look.txt`, as Kept writes
+/// its settings whole and would not know these lines.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Own {
+    /// Looks like Kept does, whatever that is set to. Then `theme` waits unused.
+    pub same: bool,
+    pub theme: Theme,
+    /// A place in SIZES.
+    pub size: usize,
+    /// A place in PLACES.
+    pub place: usize,
+}
+impl Default for Own {
+    fn default() -> Self {
+        Own { same: true, theme: Theme::default(), size: 1, place: 0 }
+    }
+}
+
+pub fn read_look(text: &str) -> Own {
+    let mut own = Own::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let (value, t) = (value.trim(), &mut own.theme);
+        let n = value.parse::<i32>().unwrap_or(0);
+        match key.trim() {
+            "same" => own.same = n != 0,
+            "style" => t.style = [Style::Windows, Style::Mac, Style::Kashkool, Style::Aero][n.clamp(0, 3) as usize],
+            "back" => t.back = n.clamp(0, 3) as usize,
+            "dark" => t.dark = Some(n != 0),
+            "palette" => t.palette = n.clamp(0, PALETTES.len() as i32 - 1) as usize,
+            "accent" => t.accent = u32::from_str_radix(value, 16).ok().filter(|c| *c <= 0xFFFFFF),
+            "font" => t.font = value.chars().take(64).collect(),
+            "text" => t.text = n.clamp(85, 150) as f32 / 100.,
+            "size" => own.size = n.clamp(0, SIZES.len() as i32 - 1) as usize,
+            "place" => own.place = n.clamp(0, PLACES.len() as i32 - 1) as usize,
+            _ => {}
+        }
+    }
+    own
+}
+
+pub fn write_look(own: &Own) -> String {
+    let t = &own.theme;
+    let mut text = format!("same={}\nstyle={}\nback={}\npalette={}\ntext={}\nsize={}\nplace={}\n", own.same as i32, t.style as i32, t.back, t.palette, (t.text * 100.).round() as i32, own.size, own.place);
+    if let Some(dark) = t.dark {
+        text += &format!("dark={}\n", dark as i32);
+    }
+    if let Some(accent) = t.accent {
+        text += &format!("accent={accent:06X}\n");
+    }
+    if !t.font.is_empty() {
+        text += &format!("font={}\n", t.font);
+    }
+    text
+}
+
+/// What one press on the page of looks changes: the group, and the place in it.
+pub fn choose(own: &mut Own, kept: &Theme, group: usize, i: usize) {
+    // Anything about the look makes it this window's own, starting from what Kept looks like now.
+    if own.same && group <= FONT {
+        own.theme = kept.clone();
+    }
+    let t = &mut own.theme;
+    match group {
+        SAME => return own.same = !own.same,
+        LOOK if i < WHOLE.len() => {
+            let (_, style, palette, dark, back) = WHOLE[i];
+            (t.style, t.palette, t.accent, t.back, t.dark) = (style, palette, None, back, dark.then_some(true));
+        }
+        LIGHT => t.dark = [None, Some(false), Some(true)][i.min(2)],
+        PALETTE => t.palette = i.min(PALETTES.len() - 1),
+        ACCENT => t.accent = i.checked_sub(1).and_then(|i| crate::paint::FOLDER_COLORS.get(i)).map(|c| c.1),
+        BACK => t.back = i.min(3),
+        FONT => t.font.clear(),
+        TEXT => t.text = TEXT_SIZES[i.min(TEXT_SIZES.len() - 1)].0,
+        SIZE => own.size = i.min(SIZES.len() - 1),
+        PLACE => own.place = i.min(PLACES.len() - 1),
+        _ => {}
+    }
+    if group <= FONT {
+        own.same = false;
+    }
+}
+pub const SAME: usize = 0;
+pub const LOOK: usize = 1;
+pub const LIGHT: usize = 2;
+pub const PALETTE: usize = 3;
+pub const ACCENT: usize = 4;
+pub const BACK: usize = 5;
+pub const TEXT: usize = 6;
+pub const FONT: usize = 7;
+pub const SIZE: usize = 8;
+pub const PLACE: usize = 9;
+
 // ---------------------------------------------------------------- on disk, locked
 
 fn place() -> String {
@@ -654,6 +771,10 @@ enum Act {
     Tab(usize),
     Emoji(usize),
     Clear,
+    /// The page where the look of this window is chosen, and back.
+    Setup,
+    /// A choice on that page: the group, and the place in it.
+    Set(usize, usize),
 }
 
 struct Panel {
@@ -688,6 +809,23 @@ struct Panel {
     typing: Option<String>,
     /// Where the window stands when it is not moving.
     home: (i32, i32),
+    /// The look this window was given for itself.
+    choice: Own,
+    /// The page of looks is shown instead of the entries.
+    setup: bool,
+    /// The list of fonts of Windows is open, which must not send this window away.
+    asking: bool,
+    /// Where the typing was when the window was asked for, with the height of the line, and where the mouse was.
+    caret: Option<(POINT, i32)>,
+    mouse: POINT,
+}
+
+/// One line of the page of looks.
+enum Row {
+    Switch(&'static str, &'static str, bool),
+    Chips(String, usize, Vec<(String, bool)>),
+    /// Round spots of two colours: the ground and what stands out on it.
+    Spots(&'static str, usize, Vec<(Color, Color, bool)>),
 }
 
 thread_local! {
@@ -829,10 +967,214 @@ impl Panel {
     fn refresh(&mut self) {
         let settings = Settings::load();
         crate::words::choose(&settings.language);
-        self.look = Look::read(&settings.theme);
-        self.look.solid();
-        self.text = settings.theme.text;
-        _ = self.canvas.set_fonts(&settings.theme);
+        self.choice = std::fs::read_to_string(join(&place(), "look.txt")).map_or(Own::default(), |t| read_look(&t));
+        let theme = if self.choice.same { settings.theme } else { self.choice.theme.clone() };
+        self.dress(&theme);
+    }
+
+    /// Puts on a look: the colours, the fonts, and what Windows shows behind the window and around it.
+    fn dress(&mut self, theme: &Theme) {
+        self.look = Look::read(theme);
+        unsafe {
+            let dark = BOOL::from(self.look.dark);
+            _ = DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
+            let behind = if !self.look.glass { DWMSBT_NONE } else if self.look.near { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_MAINWINDOW };
+            let got = DwmSetWindowAttribute(self.hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &behind as *const _ as *const _, 4).is_ok();
+            if !(got && self.canvas.glass()) {
+                self.look.solid();
+            }
+            let all = if self.look.glass { -1 } else { 0 };
+            _ = DwmExtendFrameIntoClientArea(self.hwnd, &MARGINS { cxLeftWidth: all, cxRightWidth: all, cyTopHeight: all, cyBottomHeight: all });
+            // Rounded corners on a Windows that has them, square ones for a look that is square.
+            let corners = if self.look.radius == 0. { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
+            _ = DwmSetWindowAttribute(self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as *const _, 4);
+        }
+        self.text = theme.text;
+        _ = self.canvas.set_fonts(theme);
+    }
+
+    /// A corner of this roundness, or a square one in a look that is square.
+    fn round(&self, radius: f32) -> f32 {
+        if self.look.radius == 0. { 0. } else { radius }
+    }
+
+    /// Puts the window where the person wants it, `far` below that while it arrives or leaves.
+    fn settle(&mut self, far: i32) {
+        unsafe {
+            let s = self.canvas.scale();
+            let (mut at, mut below) = (self.mouse, 12);
+            if self.choice.place == 0 && let Some((caret, tall)) = self.caret {
+                (at, below) = (caret, tall + 6);
+            }
+            let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            _ = GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut screen);
+            let area = screen.rcWork;
+            let (_, wide, tall) = SIZES[self.choice.size.min(SIZES.len() - 1)];
+            let (w, h) = (((wide * s) as i32).min(area.right - area.left - 16), ((tall * s) as i32).min(area.bottom - area.top - 16));
+            let (mut x, mut y) = match self.choice.place {
+                2 => ((area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2),
+                3 => (if arabic() { area.left + 12 } else { area.right - w - 12 }, area.bottom - h - 12),
+                // Beside the place where the person types, when Windows knows it, else beside the mouse.
+                _ => (if arabic() { at.x - w } else { at.x }, if at.y + below + h > area.bottom - 8 { at.y - h - 8 } else { at.y + below }),
+            };
+            x = x.clamp(area.left + 8, (area.right - w - 8).max(area.left + 8));
+            y = y.clamp(area.top + 8, (area.bottom - h - 8).max(area.top + 8));
+            self.home = (x, y);
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y + far, w, h, SWP_NOACTIVATE);
+            self.canvas.resize();
+        }
+    }
+
+    /// A choice on the page of looks: it is kept, and the window changes at once.
+    fn set(&mut self, group: usize, i: usize) {
+        if group == FONT && i == 1 {
+            // The list of fonts is a window of Windows, which is asked for once this press is done with.
+            unsafe { _ = PostMessageW(Some(self.hwnd), WM_FONT, WPARAM(0), LPARAM(0)) }
+            return;
+        }
+        choose(&mut self.choice, &Settings::load().theme, group, i);
+        self.wear();
+    }
+
+    /// Keeps what was chosen, and shows it.
+    fn wear(&mut self) {
+        _ = std::fs::write(join(&place(), "look.txt"), write_look(&self.choice));
+        let theme = if self.choice.same { Settings::load().theme } else { self.choice.theme.clone() };
+        self.dress(&theme);
+        self.settle(0);
+        self.arrange();
+        self.redraw();
+    }
+
+    /// The lines of the page of looks, as they are now.
+    fn rows(&self) -> Vec<Row> {
+        let kept = Settings::load().theme;
+        let t = if self.choice.same { &kept } else { &self.choice.theme };
+        let whole = WHOLE.iter().position(|p| p.1 == t.style && p.2 == t.palette && (p.3 == (t.dark == Some(true)) || !p.3));
+        let chips = |names: &[&str], chosen: Option<usize>| names.iter().enumerate().map(|(i, n)| (n.to_string(), chosen == Some(i))).collect::<Vec<_>>();
+        let dark = self.look.dark;
+        let own_accent = |palette: usize| if palette == 0 { self.look_of(&Theme { dark: Some(dark), ..Default::default() }).accent } else { rgb(PALETTES[palette].1[if dark { 5 } else { 4 }], 1.) };
+        let palettes = (0..PALETTES.len()).map(|i| (rgb(PALETTES[i].1[if dark { 2 } else { 0 }], 1.), own_accent(i), t.palette == i)).collect();
+        let grey = rgb(0x8B94A0, 0.45);
+        let mut accents = vec![(grey, grey, t.accent.is_none())];
+        accents.extend(crate::paint::FOLDER_COLORS.iter().take(8).map(|c| (rgb(c.1, 1.), rgb(c.1, 1.), t.accent == Some(c.1))));
+        let font = if t.font.is_empty() { tr("Font").to_string() } else { format!("{}  \u{00B7}  {}", tr("Font"), t.font) };
+        vec![
+            Row::Switch("Same look as Kept", "Turn it off, or change anything below, and this window gets a look of its own.", self.choice.same),
+            Row::Chips(tr("Whole look").into(), LOOK, chips(&WHOLE.map(|p| p.0), whole)),
+            Row::Chips(tr("Light or dark").into(), LIGHT, chips(&[tr("As Windows"), tr("Light"), tr("Dark")], Some(match t.dark {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            }))),
+            Row::Spots("Colours", PALETTE, palettes),
+            Row::Spots("Accent colour", ACCENT, accents),
+            Row::Chips(tr("Window background").into(), BACK, chips(&[tr("Automatic"), tr("Solid"), tr("Mica"), tr("Glass")], Some(t.back))),
+            Row::Chips(tr("Text size").into(), TEXT, chips(&TEXT_SIZES.map(|s| tr(s.1)), TEXT_SIZES.iter().position(|s| (s.0 - t.text).abs() < 0.02))),
+            Row::Chips(font, FONT, chips(&[tr("As Windows"), tr("Choose a font\u{2026}")], Some(!t.font.is_empty() as usize))),
+            Row::Chips(tr("Window size").into(), SIZE, chips(&SIZES.map(|s| tr(s.0)), Some(self.choice.size))),
+            Row::Chips(tr("Where it opens").into(), PLACE, chips(&PLACES.map(tr), Some(self.choice.place))),
+        ]
+    }
+
+    fn look_of(&self, theme: &Theme) -> Look {
+        Look::read(theme)
+    }
+
+    /// Draws the page of looks into `area`, and notes where each choice is.
+    fn paint_setup(&mut self, area: Rect) {
+        let rows = self.rows();
+        let look = self.look;
+        let (chip, small) = (self.round(14.), self.round(11.));
+        let line = (18. * self.text).round();
+        let tall = (28. * self.text).round();
+        let c = &self.canvas;
+        c.push(area);
+        let mut y = area.t - self.scroll;
+        for row in rows {
+            match row {
+                Row::Switch(title, about, on) => {
+                    let s = rect(area.r - 42., y + 2., area.r, y + 24.);
+                    c.text_in(tr(title), rect(area.l, y, s.l - 12., y + 26.), Font::Strong, look.text, Align::Left, false);
+                    let over = self.hot == Some(Act::Set(SAME, 0));
+                    c.fill(s, if on { look.accent } else if over { look.hover } else { look.field }, small);
+                    if !on {
+                        c.stroke(s, look.field_line, small, 1.);
+                    }
+                    let knob = dot(if on { s.r - 11. } else { s.l + 11. }, s.t + 11.);
+                    let ink = if on { look.on_accent } else { look.dim };
+                    if look.radius == 0. {
+                        c.fill(rect(knob.x - 6., knob.y - 6., knob.x + 6., knob.y + 6.), ink, 0.);
+                    } else {
+                        c.circle(knob, 6., ink);
+                    }
+                    let words = rect(area.l, y + 28., s.l - 12., y + 28. + line * 3.);
+                    c.text_in(tr(about), words, Font::Small, look.dim, Align::Left, true);
+                    self.zones.push((rect(area.l, y.max(area.t), area.r, (y + 28.).min(area.b)), Act::Set(SAME, 0)));
+                    y += 28. + line * 2. + 14.;
+                }
+                Row::Chips(title, group, names) => {
+                    c.text(&title, rect(area.l, y, area.r, y + line + 4.), Font::Small, look.dim);
+                    y += line + 8.;
+                    let mut x = area.l;
+                    for (i, (name, on)) in names.iter().enumerate() {
+                        let wide = c.measure(name, Font::Small) + 24.;
+                        if x + wide > area.r && x > area.l {
+                            (x, y) = (area.l, y + tall + 6.);
+                        }
+                        let r = rect(x, y, x + wide, y + tall);
+                        let over = self.hot == Some(Act::Set(group, i));
+                        c.fill(r, if *on { look.accent } else if over { look.hover } else { look.panel }, chip);
+                        if !on {
+                            c.stroke(r.inset(0.5, 0.5), look.panel_line, chip, 1.);
+                        }
+                        c.text_in(name, r, Font::Small, if *on { look.on_accent } else { look.text }, Align::Center, false);
+                        self.zones.push((rect(r.l, r.t.max(area.t), r.r, r.b.min(area.b)), Act::Set(group, i)));
+                        x += wide + 6.;
+                    }
+                    y += tall + 16.;
+                }
+                Row::Spots(title, group, spots) => {
+                    c.text(tr(title), rect(area.l, y, area.r, y + line + 4.), Font::Small, look.dim);
+                    y += line + 8.;
+                    let mut x = area.l;
+                    for (i, (ground, mark, on)) in spots.iter().enumerate() {
+                        if x + 30. > area.r {
+                            (x, y) = (area.l, y + 36.);
+                        }
+                        let (r, middle) = (rect(x, y, x + 30., y + 30.), dot(x + 15., y + 15.));
+                        if look.radius == 0. {
+                            if *on {
+                                c.stroke(r.inset(0.5, 0.5), look.accent, 0., 2.);
+                            }
+                            c.fill(r.inset(4., 4.), *ground, 0.);
+                            c.stroke(r.inset(4.5, 4.5), look.panel_line, 0., 1.);
+                            c.fill(r.inset(10., 10.), *mark, 0.);
+                        } else {
+                            if *on {
+                                c.circle(middle, 15., look.accent);
+                                c.circle(middle, 13., look.base);
+                            } else if self.hot == Some(Act::Set(group, i)) {
+                                c.circle(middle, 15., look.hover);
+                            }
+                            c.circle(middle, 11., look.panel_line);
+                            c.circle(middle, 10., *ground);
+                            c.circle(middle, 5., *mark);
+                        }
+                        self.zones.push((rect(r.l, r.t.max(area.t), r.r, r.b.min(area.b)), Act::Set(group, i)));
+                        x += 36.;
+                    }
+                    y += 30. + 16.;
+                }
+            }
+        }
+        c.pop();
+        // How far the page can be moved is known once it was drawn.
+        let most = (y + self.scroll - area.t - area.h()).max(0.);
+        if self.scroll > most {
+            self.scroll = most;
+            self.redraw();
+        }
     }
 
     fn line(&self) -> f32 {
@@ -935,34 +1277,20 @@ impl Panel {
             self.refresh();
             self.field.set("", false);
             self.tab = 0;
+            self.setup = false;
             let s = self.canvas.scale();
-            // Beside the place where the person types, when Windows knows it, else beside the mouse.
-            let mut at = POINT::default();
-            _ = GetCursorPos(&mut at);
-            let mut below = 12;
+            // Where the mouse is, and where the person types, when Windows knows it.
+            _ = GetCursorPos(&mut self.mouse);
+            self.caret = None;
             let mut about = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
             if GetGUIThreadInfo(0, &mut about).is_ok() && !about.hwndCaret.is_invalid() && about.rcCaret.bottom > about.rcCaret.top {
                 let mut caret = POINT { x: about.rcCaret.left, y: about.rcCaret.top };
                 if ClientToScreen(about.hwndCaret, &mut caret).as_bool() {
-                    (at, below) = (caret, about.rcCaret.bottom - about.rcCaret.top + 6);
+                    self.caret = Some((caret, about.rcCaret.bottom - about.rcCaret.top));
                 }
             }
-            let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            _ = GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut screen);
-            let area = screen.rcWork;
-            let (w, h) = (((WIDTH * s) as i32).min(area.right - area.left - 16), ((HEIGHT * s) as i32).min(area.bottom - area.top - 16));
-            let mut x = if arabic() { at.x - w } else { at.x };
-            let mut y = at.y + below;
-            if y + h > area.bottom - 8 {
-                y = at.y - h - 8; // no room below: above the line
-            }
-            x = x.clamp(area.left + 8, (area.right - w - 8).max(area.left + 8));
-            y = y.clamp(area.top + 8, (area.bottom - h - 8).max(area.top + 8));
             // Drawn before it is seen, a little below its place, so that it arrives with what it holds.
-            self.home = (x, y);
-            let far = if Self::moves() { (24. * s) as i32 } else { 0 };
-            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y + far, w, h, SWP_NOACTIVATE);
-            self.canvas.resize();
+            self.settle(if Self::moves() { (24. * s) as i32 } else { 0 });
             self.filter(true);
             self.paint();
             _ = ValidateRect(Some(self.hwnd), None);
@@ -989,6 +1317,7 @@ impl Panel {
         }
         unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
         self.armed = false;
+        self.setup = false;
         self.thumbs.clear();
         // While it waits unseen it gives back the memory it does not need.
         unsafe { _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) }
@@ -1115,6 +1444,11 @@ impl Panel {
             }
             Act::Emoji(n) => self.type_emoji(n),
             Act::Clear => self.clear(),
+            Act::Setup => {
+                (self.setup, self.scroll, self.hot) = (!self.setup, 0., None);
+                self.redraw();
+            }
+            Act::Set(group, i) => self.set(group, i),
         }
     }
 
@@ -1122,6 +1456,13 @@ impl Panel {
         let count = self.shown.len();
         let last = count.saturating_sub(1);
         let (control, shift) = (down(VK_CONTROL), down(VK_SHIFT));
+        if self.setup {
+            // On the page of looks the keys only lead back.
+            if matches!(key, VK_ESCAPE | VK_BACK | VK_RETURN) {
+                self.act(Act::Setup);
+            }
+            return;
+        }
         if self.tab == EMOJI && matches!(key, VK_RETURN | VK_DOWN | VK_UP | VK_LEFT | VK_RIGHT | VK_NEXT | VK_PRIOR | VK_DELETE) {
             let last = self.emoji.len().saturating_sub(1);
             let onward = (key == VK_RIGHT) != arabic();
@@ -1203,7 +1544,7 @@ impl Panel {
             return;
         }
         self.canvas.mirror(arabic(), w);
-        if !self.canvas.begin(self.look.base) {
+        if !self.canvas.begin(self.look.clear) {
             return;
         }
         if self.canvas.lost.take() {
@@ -1212,13 +1553,32 @@ impl Panel {
         self.zones.clear();
         let look = self.look;
         let c = &self.canvas;
-        c.stroke(rect(0.5, 0.5, w - 0.5, h - 0.5), look.line, 8., 1.);
+        c.stroke(rect(0.5, 0.5, w - 0.5, h - 0.5), look.line, self.round(8.), 1.);
+
+        // At the far end: the page where the look of this window is chosen.
+        let gear = rect(w - 50., 12., w - 12., 50.);
+        if self.setup {
+            c.fill(gear, look.accent, look.radius + 2.);
+        } else if self.hot == Some(Act::Setup) {
+            c.fill(gear, look.hover, look.radius + 2.);
+        }
+        c.icon(glyph::SETTINGS, gear, 14., if self.setup { look.on_accent } else { look.dim });
+        self.zones.push((gear, Act::Setup));
+        if self.setup {
+            c.text_in(tr("Look of this window"), rect(16., 12., gear.l - 8., 50.), Font::Title, look.text, Align::Left, false);
+            c.line(dot(12., 55.5), dot(w - 12., 55.5), look.line, 1.);
+            self.paint_setup(rect(16., 68., w - 16., h - 12.));
+            if !self.canvas.end() {
+                self.redraw();
+            }
+            return;
+        }
 
         // The search, which has the keyboard all the time.
-        let search = rect(12., 12., w - 12., 50.);
+        let search = rect(12., 12., gear.l - 6., 50.);
         c.fill(search, look.field, look.radius + 2.);
         c.stroke(search, look.field_line, look.radius + 2., 1.);
-        c.fill(rect(search.l + 8., search.b - 2., search.r - 8., search.b), look.accent, 1.);
+        c.fill(rect(search.l + 8., search.b - 2., search.r - 8., search.b), look.accent, self.round(1.));
         c.icon(glyph::SEARCH, rect(search.l + 8., search.t, search.l + 36., search.b), 12., look.dim);
         self.field.draw(c, &look, rect(search.l + 40., search.t + 8., search.r - 12., search.b - 8.), true, tr(if self.tab == EMOJI { "Search emoji by their English name" } else { "Search what you copied" }));
 
@@ -1227,10 +1587,11 @@ impl Panel {
         for (i, name) in TABS.iter().enumerate() {
             let wide = c.measure(tr(name), Font::Small) + 22.;
             let r = rect(x, 60., x + wide, 90.);
+            let round = self.round(15.);
             let (on, over) = (self.tab == i, self.hot == Some(Act::Tab(i)));
-            c.fill(r, if on { look.accent } else if over { look.hover } else { look.panel }, 15.);
+            c.fill(r, if on { look.accent } else if over { look.hover } else { look.panel }, round);
             if !on {
-                c.stroke(r, look.panel_line, 15., 1.);
+                c.stroke(r, look.panel_line, round, 1.);
             }
             c.text_in(tr(name), r, Font::Small, if on { look.on_accent } else { look.text }, Align::Center, false);
             self.zones.push((r, Act::Tab(i)));
@@ -1253,6 +1614,9 @@ impl Panel {
             let r = rect(area.l, top, area.r, bottom);
             let (chosen, over) = (n == self.chosen, matches!(self.hot, Some(Act::Use(m) | Act::Pin(m) | Act::Drop(m)) if m == n));
             c.fill(r, look.panel, look.panel_radius);
+            if look.liquid {
+                c.sheen(r, look.panel_radius, look.dark);
+            }
             if chosen {
                 c.fill(r, look.selected, look.panel_radius);
             } else if over {
@@ -1372,8 +1736,9 @@ impl Panel {
         let words = if self.armed { tr("Press again") } else { tr("Clear all") };
         let wide = c.measure(words, Font::Small) + 42.;
         let r = rect(w - 12. - wide, h - 37., w - 12., h - 9.);
-        c.fill(r, if self.armed { look.danger } else if self.hot == Some(Act::Clear) { look.hover } else { look.panel }, 14.);
-        c.stroke(r, look.panel_line, 14., 1.);
+        let round = self.round(14.);
+        c.fill(r, if self.armed { look.danger } else if self.hot == Some(Act::Clear) { look.hover } else { look.panel }, round);
+        c.stroke(r, look.panel_line, round, 1.);
         let ink = if self.armed { look.base } else { look.text };
         c.icon(glyph::DELETE, rect(r.l + 8., r.t, r.l + 28., r.b), 11., ink);
         c.text_in(words, rect(r.l + 22., r.t, r.r, r.b), Font::Small, ink, Align::Center, false);
@@ -1411,6 +1776,42 @@ unsafe extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> L
                 }
             }
             WM_TOGGLE => _ = with(|p| if p.visible() { p.leave() } else { p.show() }),
+            WM_SETUP => {
+                with(|p| {
+                    if !p.visible() {
+                        p.show();
+                    }
+                    (p.setup, p.scroll) = (true, 0.);
+                    p.redraw();
+                });
+            }
+            WM_FONT => {
+                // Asked outside of `with`, so that the window goes on drawing itself behind the list.
+                let Some(now) = with(|p| {
+                    p.asking = true;
+                    if p.choice.same { Settings::load().theme.font } else { p.choice.theme.font.clone() }
+                }) else {
+                    return LRESULT(0);
+                };
+                let mut font = LOGFONTW { lfHeight: -18, lfCharSet: DEFAULT_CHARSET, ..Default::default() };
+                for (to, from) in font.lfFaceName.iter_mut().zip(now.encode_utf16().take(31)) {
+                    *to = from;
+                }
+                let mut ask = CHOOSEFONTW { lStructSize: size_of::<CHOOSEFONTW>() as u32, hwndOwner: h, lpLogFont: &mut font, Flags: CF_INITTOLOGFONTSTRUCT | CF_NOVERTFONTS | CF_NOSCRIPTSEL | CF_NOSIZESEL | CF_FORCEFONTEXIST, ..Default::default() };
+                let chosen = ChooseFontW(&mut ask).as_bool().then(|| text(&font.lfFaceName));
+                with(|p| {
+                    p.asking = false;
+                    if let Some(name) = chosen {
+                        if p.choice.same {
+                            (p.choice.theme, p.choice.same) = (Settings::load().theme, false);
+                        }
+                        p.choice.theme.font = name;
+                        p.wear();
+                    }
+                    _ = SetForegroundWindow(p.hwnd);
+                    _ = SetFocus(Some(p.hwnd));
+                });
+            }
             WM_TIMER => {
                 _ = KillTimer(Some(h), w.0);
                 with(|p| match w.0 {
@@ -1427,11 +1828,17 @@ unsafe extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> L
             WM_ERASEBKGND => return LRESULT(1),
             WM_SIZE => _ = with(|p| p.canvas.resize()),
             // Anything else in front: the window steps aside.
-            WM_ACTIVATE if w.0 & 0xFFFF == 0 => _ = with(|p| p.hide()),
+            WM_ACTIVATE if w.0 & 0xFFFF == 0 => {
+                with(|p| {
+                    if !p.asking {
+                        p.hide();
+                    }
+                });
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN => _ = with(|p| p.key(VIRTUAL_KEY(w.0 as u16))),
             WM_CHAR => {
                 with(|p| {
-                    if p.field.char(w.0 as u16) {
+                    if !p.setup && p.field.char(w.0 as u16) {
                         p.filter(true);
                     }
                 });
@@ -1503,13 +1910,11 @@ pub fn run() {
             }
         }
         let Some((hwnd, canvas)) = made else { return };
-        let round = 2u32; // rounded corners, on a Windows that has them
-        _ = DwmSetWindowAttribute(hwnd, windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33), &round as *const _ as *const _, 4);
         let mut list = read_locked("list.bin").map_or(Vec::new(), |d| read_list(&d));
         for mark in trim(&mut list, now()) {
             forget_picture(&mark);
         }
-        let mut panel = Panel { hwnd, canvas, look: Look::default(), text: 1., field: Field::default(), list, shown: Vec::new(), tops: Vec::new(), chosen: 0, scroll: 0., tab: 0, thumbs: HashMap::new(), zones: Vec::new(), hot: None, armed: false, before: HWND::default(), own: 0, tries: 0, unsaved: false, emoji: Vec::new(), recent: std::fs::read_to_string(join(&place(), "emoji.txt")).map_or(Vec::new(), |t| t.lines().filter(|l| emojis::get(l).is_some()).take(ACROSS * 2).map(String::from).collect()), typing: None, home: (0, 0) };
+        let mut panel = Panel { hwnd, canvas, look: Look::default(), text: 1., field: Field::default(), list, shown: Vec::new(), tops: Vec::new(), chosen: 0, scroll: 0., tab: 0, thumbs: HashMap::new(), zones: Vec::new(), hot: None, armed: false, before: HWND::default(), own: 0, tries: 0, unsaved: false, emoji: Vec::new(), recent: std::fs::read_to_string(join(&place(), "emoji.txt")).map_or(Vec::new(), |t| t.lines().filter(|l| emojis::get(l).is_some()).take(ACROSS * 2).map(String::from).collect()), typing: None, home: (0, 0), choice: Own::default(), setup: false, asking: false, caret: None, mouse: POINT::default() };
         panel.refresh();
         THE.with(|p| *p.borrow_mut() = Some(panel));
         PANEL.store(hwnd.0 as isize, Ordering::Relaxed);
