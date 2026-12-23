@@ -147,6 +147,8 @@ pub enum Hot {
     Seek,
     /// The pages of a PDF in the preview, which the wheel moves.
     Pages,
+    /// One of the small pages beside a PDF.
+    Leaf,
     /// While a program waits for a file: use this folder, or go back to its own window.
     Pick,
     Sheet,

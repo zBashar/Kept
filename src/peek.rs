@@ -429,29 +429,39 @@ impl Window {
         }
     }
 
-    /// How large the space-bar preview is, which follows what is shown: a video takes the whole window, a sound a
-    /// small card, a page the width of a page, and a picture its own shape.
-    pub(crate) fn look_card(&self, path: &str, item: &Item) -> Rect {
+    /// The space-bar preview takes the size of what it shows and stands in the middle: a picture or a video in its
+    /// own shape with nothing around it, a PDF in the shape of its page, a sound in a small card. Answers the card and
+    /// how much room is kept free inside its edge.
+    pub(crate) fn look_card(&self, path: &str, item: &Item) -> (Rect, f32) {
         let (w, h) = (self.width, self.height);
-        let around = |wide: f32, tall: f32| rect((w - wide) / 2., (h - tall) / 2., (w + wide) / 2., (h + tall) / 2.);
+        let around = |wide: f32, tall: f32| rect(((w - wide) / 2.).round(), ((h - tall) / 2.).round(), ((w + wide) / 2.).round(), ((h + tall) / 2.).round());
         let name = item.name.as_str();
         if item.folder() {
-            return around((w * 0.5).clamp(280., 460.), (h * 0.6).clamp(260., 420.));
+            return (around((w * 0.5).clamp(260., 380.), (h * 0.6).clamp(260., 380.)), 20.);
         }
         if SOUND.contains(&extension(name).as_str()) {
-            return around((w * 0.7).min(620.), (h * 0.6).min(280.));
+            return (around((w * 0.7).min(620.), (h * 0.6).min(280.)), 20.);
         }
-        if is_played(name) {
-            return rect(10., 10., w - 10., h - 10.);
+        if is_words(name) {
+            return (around((w * 0.92).min(900.), h * 0.94), 20.);
         }
-        if is_words(name) || is_pdf(name) {
-            return around((w * 0.92).min(900.), h * 0.94);
+        if is_pdf(name) {
+            // The shape of the first page; the others are fitted into it.
+            let pdf = self.pdf.borrow();
+            let shape = pdf.shapes.first().copied().unwrap_or(1.414).clamp(0.2, 5.);
+            let strip = if pdf.shapes.len() > 1 { 104. } else { 0. };
+            let tall = (h * 0.94 - 34.).min((w * 0.9 - strip) * shape);
+            return (around(tall / shape + strip + 8., tall + 34.), 0.);
         }
-        // A picture: as large as fits, in its own shape.
-        let (room_w, room_h) = (w * 0.9 - 40., h * 0.92 - 40.);
-        let shape = self.shape_of(path, item).unwrap_or(room_w / room_h);
-        let wide = room_w.min(room_h * shape);
-        around(wide.max(240.) + 40., (wide / shape).max(180.) + 40.)
+        let Some((wide, tall)) = self.size_of(path, item) else {
+            return (around(360., 360.), 20.);
+        };
+        let played = is_played(name);
+        // As large as it is, and smaller when the window has less room. A video keeps to the middle of the window.
+        let room = if played { 0.62 } else { 0.86 };
+        let fit = (w * room / wide).min((h * room - if played { 44. } else { 0. }) / tall).min(1.);
+        let (wide, tall) = ((wide * fit).max(160.), (tall * fit).max(120.));
+        (around(wide, tall + if played { 44. } else { 0. }), 0.)
     }
 
     /// A press on the line: go to that moment.
@@ -489,6 +499,11 @@ pub struct Pdf {
     /// For each page, how tall it is for one unit of width.
     pub shapes: Vec<f32>,
     pub pages: std::collections::HashMap<u32, ID2D1Bitmap>,
+    /// Small pictures of the pages, for the strip beside them.
+    pub thumbs: std::collections::HashMap<u32, ID2D1Bitmap>,
+    /// Where each page starts, as last drawn, and which page is in the middle now (from 1).
+    pub tops: Vec<f32>,
+    pub at: usize,
     pub asked: std::collections::HashSet<u32>,
     /// The thread that holds the file open draws the pages asked for here. It ends when this is gone.
     pub ask: Option<std::sync::mpsc::Sender<u32>>,
@@ -520,10 +535,12 @@ fn serve_pdf(path: &str, wide: u32, key: &str, wanted: std::sync::mpsc::Receiver
     tell();
     let folder = format!("{}Kept", std::env::temp_dir().to_string_lossy());
     _ = std::fs::create_dir_all(&folder);
-    while let Ok(i) = wanted.recv() {
+    while let Ok(asked) = wanted.recv() {
+        // The highest bit asks for the small picture of the page.
+        let (i, small) = (asked & 0x7FFF_FFFF, asked >> 31 == 1);
         let page = document.GetPage(i)?;
         let options = PdfPageRenderOptions::new()?;
-        options.SetDestinationWidth(wide)?;
+        options.SetDestinationWidth(if small { 200 } else { wide })?;
         let stream = InMemoryRandomAccessStream::new()?;
         page.RenderWithOptionsToStreamAsync(&stream, &options)?.join()?;
         let size = stream.Size()? as u32;
@@ -536,7 +553,7 @@ fn serve_pdf(path: &str, wide: u32, key: &str, wanted: std::sync::mpsc::Receiver
         _ = std::fs::write(&temp, &bytes);
         let read = crate::convert::read(&temp);
         _ = std::fs::remove_file(&temp);
-        DRAWN.lock().unwrap().push((key.to_string(), Drawn::Page(i, read?)));
+        DRAWN.lock().unwrap().push((key.to_string(), Drawn::Page(asked, read?)));
         tell();
     }
     Ok(())
@@ -579,7 +596,7 @@ impl Window {
                     Drawn::Page(i, p) => {
                         let picture = crate::pictures::Picture { width: p.width as i32, height: p.height as i32, pixels: p.data, ..Default::default() };
                         if let Some(bitmap) = c.bitmap(&picture) {
-                            pdf.pages.insert(i, bitmap);
+                            if i >> 31 == 1 { pdf.thumbs.insert(i & 0x7FFF_FFFF, bitmap) } else { pdf.pages.insert(i, bitmap) };
                         }
                     }
                 }
@@ -592,8 +609,44 @@ impl Window {
             self.paint_large(path, item, r, size);
             return;
         }
+        // With room for it, a strip of small pages stands at the side: a press on one goes to that page.
+        let all = r;
+        let strip = if pdf.shapes.len() > 1 && r.w() > 460. { 104. } else { 0. };
+        let r = rect(r.l + strip, r.t, r.r, r.b);
+        if strip > 0. {
+            let side = rect(all.l, all.t, all.l + strip - 6., all.b);
+            c.push(side);
+            let small = strip - 30.;
+            let tops: Vec<f32> = pdf.shapes.iter().scan(8f32, |sum, s| { let top = *sum; *sum += small * s + 22.; Some(top) }).collect();
+            let now = pdf.at.max(1) - 1;
+            let whole = tops.last().map_or(0., |t| t + small * pdf.shapes[pdf.shapes.len() - 1] + 22.);
+            let scroll = (tops.get(now).copied().unwrap_or(0.) - side.h() / 2. + 40.).clamp(0., (whole - side.h()).max(0.));
+            for (i, shape) in pdf.shapes.clone().iter().enumerate() {
+                let top = side.t + tops[i] - scroll;
+                if top > side.b || top + small * shape + 22. < side.t {
+                    continue;
+                }
+                let place = rect(side.l + 12., top, side.l + 12. + small, top + small * shape);
+                match pdf.thumbs.get(&(i as u32)) {
+                    Some(page) => c.image(page, place, 1.),
+                    None => {
+                        c.fill(place, rgb(0xFFFFFF, 1.), 0.);
+                        if pdf.asked.insert(i as u32 | 1 << 31)
+                            && let Some(ask) = &pdf.ask
+                        {
+                            _ = ask.send(i as u32 | 1 << 31);
+                        }
+                    }
+                }
+                c.stroke(place.inset(-1., -1.), if i == now { look.accent } else { look.field_line }, 2., if i == now { 2. } else { 1. });
+                c.text_in(&(i + 1).to_string(), rect(place.l, place.b + 2., place.r, place.b + 18.), Font::Small, if i == now { look.text } else { look.faint }, Align::Center, false);
+                self.add(Hot::Leaf, rect(side.l, top - 4., side.r, place.b + 18.), i, "");
+            }
+            c.pop();
+        }
         c.push(r);
         let wide = r.w() - 8.;
+        pdf.tops = pdf.shapes.iter().scan(0f32, |sum, s| { let top = *sum; *sum += wide * s + 10.; Some(top) }).collect();
         let tall: f32 = pdf.shapes.iter().map(|s| wide * s + 10.).sum();
         pdf.scroll = pdf.scroll.clamp(0., (tall - r.h()).max(0.));
         let mut y = r.t - pdf.scroll;
@@ -624,20 +677,38 @@ impl Window {
         if pdf.pages.len() > 24 {
             pdf.pages.retain(|i, _| near.contains(i));
             let kept: Vec<u32> = pdf.pages.keys().copied().collect();
-            pdf.asked.retain(|i| kept.contains(i) || near.contains(i));
+            pdf.asked.retain(|i| i >> 31 == 1 || kept.contains(i) || near.contains(i));
         }
         c.pop();
+        pdf.at = pdf.shapes.iter().scan(0f32, |sum, s| { *sum += wide * s + 10.; Some(*sum) }).position(|end| end > pdf.scroll + r.h() / 2.).unwrap_or(0) + 1;
         if tall > r.h() {
             let top = r.t + pdf.scroll / tall * r.h();
             c.fill(rect(r.r - 4., top, r.r - 1., top + r.h() * r.h() / tall), look.faint, 2.);
-            let page = pdf.shapes.iter().scan(0f32, |sum, s| { *sum += wide * s + 10.; Some(*sum) }).position(|end| end > pdf.scroll + r.h() / 2.).unwrap_or(0) + 1;
-            let words = format!("{page} / {}", pdf.shapes.len());
-            let w = c.measure(&words, Font::Small) + 16.;
-            let tag = rect(r.l + 8., r.b - 30., r.l + 8. + w, r.b - 8.);
-            c.fill(tag, rgb(0, 0.55), 11.);
-            c.text_in(&words, tag, Font::Small, rgb(0xFFFFFF, 1.), Align::Center, false);
+            if !self.looking {
+                let words = format!("{} / {}", pdf.at, pdf.shapes.len());
+                let w = c.measure(&words, Font::Small) + 16.;
+                let tag = rect(r.l + 8., r.b - 30., r.l + 8. + w, r.b - 8.);
+                c.fill(tag, rgb(0, 0.55), 11.);
+                c.text_in(&words, tag, Font::Small, rgb(0xFFFFFF, 1.), Align::Center, false);
+            }
         }
         self.add(Hot::Pages, r, 0, "");
+    }
+
+    /// A press on a small page: that page comes to the top.
+    pub fn pdf_go(&mut self, page: usize) {
+        let mut pdf = self.pdf.borrow_mut();
+        if let Some(top) = pdf.tops.get(page).copied() {
+            pdf.scroll = top;
+        }
+        drop(pdf);
+        self.redraw();
+    }
+
+    /// For the bar above a PDF: which page of how many, once that is known.
+    pub(crate) fn pdf_count(&self) -> String {
+        let pdf = self.pdf.borrow();
+        if pdf.shapes.is_empty() { String::new() } else { format!("{} / {}", pdf.at.max(1), pdf.shapes.len()) }
     }
 
     pub fn scroll_pdf(&mut self, by: f32) {

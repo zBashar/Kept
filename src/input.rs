@@ -785,6 +785,7 @@ impl Window {
                 self.answer_pick(Some(&folder));
             }
             Hot::Pick => self.answer_pick(None),
+            Hot::Leaf => self.pdf_go(z.index),
             Hot::Seek => self.seek(self.mouse.x),
             Hot::Set => self.set(z.index),
             Hot::ViewList => self.set_view(0),

@@ -174,12 +174,24 @@ impl Window {
         None
     }
 
-    /// Width over height of a file's picture, once it is known.
-    pub(crate) fn shape_of(&self, path: &str, item: &Item) -> Option<f32> {
+    /// How wide and tall a file's picture is on screen at its own size, once that is known: what Windows says its
+    /// dimensions are, or else the size of the picture Windows made of it.
+    pub(crate) fn size_of(&self, path: &str, item: &Item) -> Option<(f32, f32)> {
         let size = (self.width.max(self.height).clamp(256., 1600.) / 256.).round() * 256.;
-        let bitmap = self.picture(path, Some(item), size, true, true)?.bitmap.as_ref()?;
-        let real = unsafe { bitmap.GetPixelSize() };
-        (real.height > 0).then(|| real.width as f32 / real.height as f32)
+        let found = self.picture(path, Some(item), size, true, true)?;
+        let real = unsafe { found.bitmap.as_ref()?.GetPixelSize() };
+        if real.height == 0 || real.width == 0 {
+            return None;
+        }
+        let s = self.canvas.scale();
+        let numbers: Vec<f32> = found.dimensions.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+        let shape = real.width as f32 / real.height as f32;
+        match numbers[..] {
+            // Only believed when it has the shape of the picture: a turned photo says its sizes the other way round.
+            [w, h] if h > 0. && ((w / h) / shape - 1.).abs() < 0.05 => Some((w / s, h / s)),
+            [w, h] if w > 0. && ((h / w) / shape - 1.).abs() < 0.05 => Some((h / s, w / s)),
+            _ => Some((real.width as f32 / s, real.height as f32 / s)),
+        }
     }
 
     /// In the middle of the box, never larger than it really is.
@@ -1367,13 +1379,26 @@ impl Window {
         self.zones.borrow_mut().clear();
         self.add(Hot::Look, all, 0, "");
         c.fill(all, look.scrim, 0.);
-        let card = self.look_card(&path, item);
-        c.fill(card, look.card, look.panel_radius);
-        c.stroke(card, look.line, look.panel_radius, 1.);
         let details = app().settings.details;
-        let r = rect(card.l + 20., card.t + 20., card.r - 20., card.b - if details { 60. } else { 20. });
+        let (mut card, pad) = self.look_card(&path, item);
+        if details && pad == 0. {
+            card.b += 56.; // the details stand below what is shown, not on it
+        }
+        let radius = if pad == 0. { look.radius } else { look.panel_radius };
+        c.fill(card, look.card, radius);
+        let pdf = !item.folder() && crate::peek::is_pdf(&item.name);
+        let top = if pdf { 34. } else { pad };
+        let r = rect(card.l + pad, card.t + top, card.r - pad, card.b - if details { 60. } else { pad });
         let size = (self.width.max(self.height).clamp(256., 1600.) / 256.).round() * 256.;
         let (dimensions, _) = self.paint_peek(&path, item, r, size);
+        if pdf {
+            // The name, and which page of how many, in a thin bar above the pages.
+            let count = self.pdf_count();
+            let wide = c.measure(&count, Font::Small);
+            c.text_in(&item.name, rect(card.l + 14., card.t, card.r - wide - 28., card.t + 34.), Font::Small, look.text, Align::Left, false);
+            c.text_in(&count, rect(card.r - wide - 16., card.t, card.r - 12., card.t + 34.), Font::Small, look.dim, Align::Right, false);
+        }
+        c.stroke(card, look.line, radius, 1.);
         self.info_button(dot(card.r - 8., card.b - 8.), details);
         if !details {
             return;
