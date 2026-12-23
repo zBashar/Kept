@@ -2,6 +2,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod app;
+pub mod archive;
 pub mod base;
 pub mod convert;
 pub mod copy;

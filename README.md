@@ -47,4 +47,4 @@ These stay with Windows: the taskbar, the desktop and Start, the Open and Save w
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Kept uses the `windows` crates (MIT or Apache 2.0), `memchr` (MIT or Unlicense) and libwebp through the `webp` crate (BSD 3-Clause, Copyright 2010 Google Inc.).
+MIT, see [LICENSE](LICENSE). Kept uses the `windows` crates (MIT or Apache 2.0), `memchr` (MIT or Unlicense), `flate2` with `miniz_oxide` (MIT, Apache 2.0 or Zlib) and libwebp through the `webp` crate (BSD 3-Clause, Copyright 2010 Google Inc.).

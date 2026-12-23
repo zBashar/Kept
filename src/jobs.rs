@@ -26,6 +26,10 @@ pub enum Kind {
     Undo,
     /// Pictures into the kind named in `names`. Done in convert.rs.
     Convert,
+    /// Into one ZIP or 7z file, the kind named in `names`. Done in archive.rs.
+    Pack,
+    /// Every archive into a new folder next to it.
+    Unpack,
 }
 
 /// The place of a file in the Recycle Bin.
@@ -214,8 +218,10 @@ pub fn item_at(path: &str) -> Option<IShellItem> {
 
 /// On a thread with COM started.
 pub fn run(job: Job) -> Done {
-    if job.kind == Kind::Convert {
-        return convert(job);
+    match job.kind {
+        Kind::Convert => return convert(job),
+        Kind::Pack | Kind::Unpack => return pack(job),
+        _ => {}
     }
     let Some((mut done, left)) = crate::copy::fast(&job) else { return run_with_windows(job) };
     // Windows tries the ones that failed. It can say why, wait for a file that is in use, or ask for an administrator.
@@ -362,6 +368,60 @@ fn convert(job: Job) -> Done {
         ([one], _) => format!("{} could not be read as a picture", leaf(one)),
         (many, _) => format!("{} files could not be read as pictures", many.len()),
     };
+    done.job = job;
+    done
+}
+
+fn pack(job: Job) -> Done {
+    use crate::archive;
+    let mut done = Done::default();
+    let mut said = String::new();
+    let stopped = |e: &std::io::Error| e.kind() == std::io::ErrorKind::Interrupted;
+    if job.kind == Kind::Pack {
+        let kind = job.names.first().cloned().unwrap_or_default();
+        let first = &job.paths[0];
+        let name = if job.paths.len() == 1 { if is_folder(first) { leaf(first) } else { stem(leaf(first)) } } else { leaf(parent(first)) };
+        let to = free_name(parent(first), if name.is_empty() || name.ends_with(':') { "Archive" } else { name }, &kind);
+        let result = if kind == ".7z" {
+            let work = crate::copy::begin(1, "Packing");
+            archive::seven(&job.paths, &to, || work.going())
+        } else {
+            let work = crate::copy::begin(archive::count_files(&job.paths), "Packing");
+            archive::zip(&job.paths, &to, || work.step())
+        };
+        match result {
+            Ok(()) => {
+                done.note = format!("Made {}", leaf(&to));
+                done.made.push(to);
+            }
+            Err(e) => {
+                done.stopped = true;
+                said = if stopped(&e) { "Stopped, nothing was made".into() } else { format!("Could not pack: {e}") };
+            }
+        }
+    } else {
+        for path in &job.paths {
+            let to = free_name(parent(path), stem(leaf(path)), "");
+            let all = if extension(path) == ".zip" { archive::count(path).unwrap_or(1) } else { 1 };
+            let work = crate::copy::begin(all, "Unpacking");
+            let zip = extension(path) == ".zip";
+            match archive::unpack(path, &to, || if zip { work.step() } else { work.going() }) {
+                Ok(()) => done.made.push(to),
+                Err(e) => {
+                    done.stopped = true;
+                    said = if stopped(&e) { "Stopped, nothing was unpacked".into() } else { format!("{}: {e}", leaf(path)) };
+                    break;
+                }
+            }
+        }
+        if said.is_empty() {
+            done.note = if done.made.len() == 1 { format!("Unpacked into {}", leaf(&done.made[0])) } else { format!("Unpacked {} files", done.made.len()) };
+        }
+    }
+    if !said.is_empty() {
+        done.note = said;
+    }
+    done.undo = done.made.iter().map(|path| Step::Remove { path: path.clone() }).collect();
     done.job = job;
     done
 }

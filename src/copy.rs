@@ -26,6 +26,13 @@ pub fn progress() -> Option<(usize, usize)> {
     (all > 0).then(|| (COPIED.load(Ordering::Relaxed), all))
 }
 
+static WORD: Mutex<&'static str> = Mutex::new("Copying");
+
+/// What the bar calls the work.
+pub fn word() -> &'static str {
+    *WORD.lock().unwrap()
+}
+
 pub fn stop() {
     STOP.store(1, Ordering::Relaxed);
 }
@@ -139,4 +146,34 @@ pub fn fast(job: &Job) -> Option<(Done, Vec<(String, String)>)> {
         }
     }
     Some((done, failed))
+}
+
+/// Other long jobs show in the same bar and stop with the same button. One at a time.
+pub struct Work(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+pub fn begin(all: usize, word: &'static str) -> Work {
+    let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    *WORD.lock().unwrap() = word;
+    STOP.store(0, Ordering::Relaxed);
+    COPIED.store(0, Ordering::Relaxed);
+    ALL.store(all.max(1), Ordering::Relaxed);
+    Work(one)
+}
+
+impl Work {
+    /// One more is done. Answers whether to go on.
+    pub fn step(&self) -> bool {
+        COPIED.fetch_add(1, Ordering::Relaxed);
+        self.going()
+    }
+    pub fn going(&self) -> bool {
+        STOP.load(Ordering::Relaxed) == 0
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        *WORD.lock().unwrap() = "Copying";
+        ALL.store(0, Ordering::Relaxed);
+    }
 }

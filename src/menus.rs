@@ -49,6 +49,8 @@ const SIZE: u32 = 95; // five
 const ROOM: u32 = 105; // three
 const COLOR: u32 = 110; // none, the nine, another one
 const CONVERT: u32 = 130; // four
+const PACK: u32 = 134; // two
+const UNPACK: u32 = 136;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
 const SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.2, "Larger"), (1.35, "Largest")];
@@ -352,6 +354,12 @@ impl Window {
                 let kinds = ["PNG", "JPG", "WebP", "PDF, one page for each"].iter().enumerate().map(|(i, k)| line(CONVERT + i as u32, k)).collect();
                 extras.push(Line { text: "Convert to".into(), below: kinds, ..Default::default() });
             }
+            if !t.drives() && !paths.is_empty() {
+                if paths.iter().all(|p| crate::archive::KINDS.contains(&extension(p).as_str()) && !is_folder(p)) {
+                    extras.push(line(UNPACK, if paths.len() == 1 { "Unpack into a folder" } else { "Unpack each into a folder" }));
+                }
+                extras.push(Line { text: "Pack into".into(), below: vec![line(PACK, "ZIP"), line(PACK + 1, "7z")], ..Default::default() });
+            }
             if !paths.is_empty() && !t.query.is_empty() {
                 extras.push(line(SHOW_IN_FOLDER, "Show in its folder"));
             }
@@ -373,6 +381,11 @@ impl Window {
             match choice {
                 Choice::Nothing => {}
                 Choice::Ours(id) if id >= TOOL => use_tool(h, &actions[(id - TOOL) as usize], &paths),
+                Choice::Ours(id) if (PACK..=UNPACK).contains(&id) => {
+                    let kind = if id == UNPACK { crate::jobs::Kind::Unpack } else { crate::jobs::Kind::Pack };
+                    let names = vec![if id == PACK { ".zip" } else { ".7z" }.to_string()];
+                    with(h, |w| w.start(crate::jobs::Job { kind, paths, names, ..Default::default() }));
+                }
                 Choice::Ours(id) if id >= CONVERT => {
                     let kind = [".png", ".jpg", ".webp", ".pdf"][(id - CONVERT) as usize].to_string();
                     with(h, |w| w.start(crate::jobs::Job { kind: crate::jobs::Kind::Convert, paths, names: vec![kind], ..Default::default() }));

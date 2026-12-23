@@ -807,10 +807,11 @@ impl Window {
         let note = !self.notice.is_empty() && ticks() - self.notice_at < 6000;
         let color = if !note { look.dim } else if self.notice_good { look.text } else { look.warn };
         if let Some((done, all)) = copy::progress() {
+            let done = done.min(all);
             let (x, middle) = (self.sidebar + 14., y + STATUS / 2.);
             c.fill(rect(x, middle - 2., x + 180., middle + 2.), look.line, 2.);
             c.fill(rect(x, middle - 2., x + (180. * done as f32 / all as f32).max(4.), middle + 2.), look.accent, 2.);
-            let words = format!("Copying, {} of {}", count_text(done), count_text(all));
+            let words = format!("{}, {} of {}", copy::word(), count_text(done), count_text(all));
             let end = x + 194. + c.measure(&words, Font::Small);
             c.text(&words, rect(x + 192., y, end + 10., self.height), Font::Small, look.text);
             self.button(Hot::StopWork, glyph::CLOSE, rect(end + 12., y + 3., end + 36., self.height - 3.), "Stop copying", true, false);

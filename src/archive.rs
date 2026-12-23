@@ -1,0 +1,546 @@
+//! Packing and unpacking. ZIP files are written and read here. The other kinds (7z, RAR, tar) go through the
+//! tar.exe that comes with Windows, which is only started when one of them is used.
+
+use crate::base::*;
+use std::fs::File;
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+
+/// What can be unpacked.
+pub const KINDS: [&str; 10] = [".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".cab"];
+/// These are packed already, so they go in as they are, which is much faster.
+const PACKED: [&str; 22] = [
+    ".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".mp4", ".mov", ".mkv", ".avi", ".webm", ".mp3", ".m4a", ".aac", ".ogg", ".flac", ".zip", ".7z", ".rar", ".gz", ".docx",
+    ".pptx",
+];
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn FileTimeToLocalFileTime(from: *const u64, to: *mut u64) -> i32;
+    fn LocalFileTimeToFileTime(from: *const u64, to: *mut u64) -> i32;
+    fn FileTimeToDosDateTime(from: *const u64, date: *mut u16, time: *mut u16) -> i32;
+    fn DosDateTimeToFileTime(date: u16, time: u16, to: *mut u64) -> i32;
+    fn MultiByteToWideChar(page: u32, flags: u32, from: *const u8, len: i32, to: *mut u16, room: i32) -> i32;
+}
+
+fn open_path(path: &str) -> String {
+    long(path).to_string_lossy()
+}
+
+fn other(text: &str) -> io::Error {
+    io::Error::other(text.to_string())
+}
+
+/// Said when a ZIP uses something only tar.exe may know.
+fn unknown() -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, "packed in a way Kept does not read")
+}
+
+fn stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "stopped")
+}
+
+/// The date and time the way a ZIP keeps them: local, two seconds apart.
+fn dos_time(modified: u64) -> (u16, u16) {
+    let (mut local, mut date, mut time) = (0u64, 0u16, 0u16);
+    unsafe {
+        if FileTimeToLocalFileTime(&modified, &mut local) == 0 || FileTimeToDosDateTime(&local, &mut date, &mut time) == 0 {
+            return (0x21, 0); // the first day a ZIP knows
+        }
+    }
+    (date, time)
+}
+
+fn file_time(date: u16, time: u16) -> Option<std::time::SystemTime> {
+    let (mut local, mut utc) = (0u64, 0u64);
+    unsafe {
+        if DosDateTimeToFileTime(date, time, &mut local) == 0 || LocalFileTimeToFileTime(&local, &mut utc) == 0 {
+            return None;
+        }
+    }
+    let since = utc.checked_sub(116_444_736_000_000_000)?;
+    Some(std::time::UNIX_EPOCH + std::time::Duration::from_nanos(since * 100))
+}
+
+struct Entry {
+    /// With `/` between the parts, and one at the end of a folder.
+    name: String,
+    method: u16,
+    date: u16,
+    time: u16,
+    crc: u32,
+    packed: u64,
+    size: u64,
+    at: u64,
+    attributes: u32,
+    flags: u16,
+}
+
+/// Every file and folder below `paths`, with the name it gets in the ZIP. Links are left out.
+fn gather(paths: &[String]) -> Vec<(String, String, std::fs::Metadata)> {
+    fn walk(path: &str, name: &str, out: &mut Vec<(String, String, std::fs::Metadata)>) {
+        let Ok(data) = std::fs::symlink_metadata(open_path(path)) else { return };
+        if data.file_type().is_symlink() {
+            return;
+        }
+        if data.is_dir() {
+            out.push((path.to_string(), format!("{name}/"), data));
+            let Ok(inside) = std::fs::read_dir(open_path(path)) else { return };
+            let mut names: Vec<String> = inside.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort_by_key(|n| n.to_lowercase());
+            for n in names {
+                walk(&join(path, &n), &format!("{name}/{n}"), out);
+            }
+        } else {
+            out.push((path.to_string(), name.to_string(), data));
+        }
+    }
+    let mut out = Vec::new();
+    paths.iter().for_each(|p| walk(p, leaf(p), &mut out));
+    out
+}
+
+/// How many files and folders packing these will go through.
+pub fn count_files(paths: &[String]) -> usize {
+    gather(paths).len()
+}
+
+struct Counted<W: Write> {
+    to: W,
+    count: u64,
+}
+
+impl<W: Write> Write for Counted<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let n = self.to.write(bytes)?;
+        self.count += n as u64;
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.to.flush()
+    }
+}
+
+const BIG: u64 = 0xFFFF_FFFF;
+
+/// Packs `paths` into the new file `to`. `each` is told after every file and answers whether to go on.
+/// When it stops or fails, nothing stays behind.
+pub fn zip(paths: &[String], to: &str, mut each: impl FnMut() -> bool) -> io::Result<()> {
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(to))?;
+    let done = write_zip(paths, to, file, &mut each);
+    if done.is_err() {
+        _ = std::fs::remove_file(open_path(to));
+    }
+    done
+}
+
+fn write_zip(paths: &[String], to: &str, file: File, each: &mut dyn FnMut() -> bool) -> io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    let mut out = BufWriter::with_capacity(1 << 20, file);
+    let mut entries = Vec::new();
+    let mut at = 0u64;
+    let mut buffer = vec![0u8; 1 << 18];
+    for (path, name, data) in gather(paths) {
+        if same_path(&path, to) {
+            continue; // the ZIP itself, when its own folder is packed
+        }
+        let folder = data.is_dir();
+        let (date, time) = dos_time(data.last_write_time());
+        let size = if folder { 0 } else { data.len() };
+        let wide = size >= BIG - (1 << 20); // room for a file that grows a little when packed
+        let method = if folder || size == 0 || PACKED.contains(&extension(&name).as_str()) { 0u16 } else { 8 };
+        let mut e = Entry { name, method, date, time, crc: 0, packed: 0, size, at, attributes: data.file_attributes(), flags: 0x800 };
+        let mut head = Vec::with_capacity(64 + e.name.len());
+        head.extend(0x0403_4b50u32.to_le_bytes());
+        head.extend((if wide { 45u16 } else { 20 }).to_le_bytes());
+        head.extend(e.flags.to_le_bytes());
+        head.extend(e.method.to_le_bytes());
+        head.extend(e.time.to_le_bytes());
+        head.extend(e.date.to_le_bytes());
+        head.extend([0u8; 12]); // the sum and the two sizes, filled in below
+        head.extend((e.name.len() as u16).to_le_bytes());
+        head.extend((if wide { 20u16 } else { 0 }).to_le_bytes());
+        head.extend(e.name.as_bytes());
+        if wide {
+            head.extend(1u16.to_le_bytes());
+            head.extend(16u16.to_le_bytes());
+            head.extend([0u8; 16]);
+        }
+        if e.name.len() > 0xFFFF {
+            return Err(other("a name is too long for a ZIP"));
+        }
+        out.write_all(&head)?;
+        at += head.len() as u64;
+        if !folder {
+            let mut from = File::open(open_path(&path))?;
+            let mut sum = flate2::Crc::new();
+            let mut read_all = 0u64;
+            let mut counted = Counted { to: &mut out, count: 0 };
+            if method == 8 {
+                let mut packer = flate2::write::DeflateEncoder::new(&mut counted, flate2::Compression::new(6));
+                loop {
+                    let n = from.read(&mut buffer)?;
+                    if n == 0 {
+                        break;
+                    }
+                    sum.update(&buffer[..n]);
+                    read_all += n as u64;
+                    packer.write_all(&buffer[..n])?;
+                }
+                packer.finish()?;
+            } else {
+                loop {
+                    let n = from.read(&mut buffer)?;
+                    if n == 0 {
+                        break;
+                    }
+                    sum.update(&buffer[..n]);
+                    read_all += n as u64;
+                    counted.write_all(&buffer[..n])?;
+                }
+            }
+            (e.crc, e.packed, e.size) = (sum.sum(), counted.count, read_all);
+            if !wide && (e.packed >= BIG || e.size >= BIG) {
+                return Err(other("a file grew while it was packed"));
+            }
+            at += e.packed;
+            // Back to the head of this file, to write what is known now.
+            out.seek(SeekFrom::Start(e.at + 14))?;
+            out.write_all(&e.crc.to_le_bytes())?;
+            if wide {
+                out.write_all(&[0xFF; 8])?;
+                out.seek(SeekFrom::Start(e.at + 30 + e.name.len() as u64 + 4))?;
+                out.write_all(&e.size.to_le_bytes())?;
+                out.write_all(&e.packed.to_le_bytes())?;
+            } else {
+                out.write_all(&(e.packed as u32).to_le_bytes())?;
+                out.write_all(&(e.size as u32).to_le_bytes())?;
+            }
+            out.seek(SeekFrom::Start(at))?;
+        }
+        entries.push(e);
+        if !each() {
+            return Err(stopped());
+        }
+    }
+    // The list at the end, which is what programs read first.
+    let list_at = at;
+    for e in &entries {
+        let mut extra = Vec::new();
+        for v in [e.size, e.packed, e.at] {
+            if v >= BIG {
+                extra.extend(v.to_le_bytes());
+            }
+        }
+        let mut line = Vec::with_capacity(80 + e.name.len());
+        line.extend(0x0201_4b50u32.to_le_bytes());
+        line.extend(45u16.to_le_bytes());
+        line.extend((if extra.is_empty() { 20u16 } else { 45 }).to_le_bytes());
+        line.extend(e.flags.to_le_bytes());
+        line.extend(e.method.to_le_bytes());
+        line.extend(e.time.to_le_bytes());
+        line.extend(e.date.to_le_bytes());
+        line.extend(e.crc.to_le_bytes());
+        line.extend((e.packed.min(BIG) as u32).to_le_bytes());
+        line.extend((e.size.min(BIG) as u32).to_le_bytes());
+        line.extend((e.name.len() as u16).to_le_bytes());
+        line.extend((if extra.is_empty() { 0u16 } else { extra.len() as u16 + 4 }).to_le_bytes());
+        line.extend([0u8; 8]); // no comment, first disk, nothing known about the inside
+        line.extend((e.attributes & 0xFF).to_le_bytes());
+        line.extend((e.at.min(BIG) as u32).to_le_bytes());
+        line.extend(e.name.as_bytes());
+        if !extra.is_empty() {
+            line.extend(1u16.to_le_bytes());
+            line.extend((extra.len() as u16).to_le_bytes());
+            line.extend(extra);
+        }
+        out.write_all(&line)?;
+        at += line.len() as u64;
+    }
+    let (count, list_size) = (entries.len() as u64, at - list_at);
+    if count >= 0xFFFF || list_size >= BIG || list_at >= BIG {
+        let mut end = Vec::new();
+        end.extend(0x0606_4b50u32.to_le_bytes());
+        end.extend(44u64.to_le_bytes());
+        end.extend(45u16.to_le_bytes());
+        end.extend(45u16.to_le_bytes());
+        end.extend([0u8; 8]);
+        end.extend(count.to_le_bytes());
+        end.extend(count.to_le_bytes());
+        end.extend(list_size.to_le_bytes());
+        end.extend(list_at.to_le_bytes());
+        end.extend(0x0706_4b50u32.to_le_bytes());
+        end.extend(0u32.to_le_bytes());
+        end.extend(at.to_le_bytes());
+        end.extend(1u32.to_le_bytes());
+        out.write_all(&end)?;
+    }
+    let mut end = Vec::new();
+    end.extend(0x0605_4b50u32.to_le_bytes());
+    end.extend([0u8; 4]);
+    end.extend((count.min(0xFFFF) as u16).to_le_bytes());
+    end.extend((count.min(0xFFFF) as u16).to_le_bytes());
+    end.extend((list_size.min(BIG) as u32).to_le_bytes());
+    end.extend((list_at.min(BIG) as u32).to_le_bytes());
+    end.extend(0u16.to_le_bytes());
+    out.write_all(&end)?;
+    out.flush()
+}
+
+fn u16_at(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([b[at], b[at + 1]])
+}
+
+fn u32_at(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+}
+
+fn u64_at(b: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
+}
+
+/// A name that is not marked as UTF-8: UTF-8 all the same when it reads as such, else the old DOS letters of this PC.
+fn old_name(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_string();
+    }
+    let mut wide = vec![0u16; bytes.len()];
+    let n = unsafe { MultiByteToWideChar(1, 0, bytes.as_ptr(), bytes.len() as i32, wide.as_mut_ptr(), wide.len() as i32) };
+    String::from_utf16_lossy(&wide[..n.max(0) as usize])
+}
+
+fn entries(file: &mut File) -> io::Result<Vec<Entry>> {
+    let bad = || other("this is not a ZIP file, or it is damaged");
+    let length = file.seek(SeekFrom::End(0))?;
+    let tail_at = length.saturating_sub(66_000);
+    let mut tail = vec![0u8; (length - tail_at) as usize];
+    file.seek(SeekFrom::Start(tail_at))?;
+    file.read_exact(&mut tail)?;
+    let end = (0..tail.len().saturating_sub(21)).rev().find(|&i| tail[i..i + 4] == [0x50, 0x4b, 5, 6]).ok_or_else(bad)?;
+    let (mut count, mut size, mut at) = (u16_at(&tail, end + 10) as u64, u32_at(&tail, end + 12) as u64, u32_at(&tail, end + 16) as u64);
+    if end >= 20 && tail[end - 20..end - 16] == [0x50, 0x4b, 6, 7] {
+        let wide_at = u64_at(&tail, end - 12);
+        let mut wide = [0u8; 56];
+        file.seek(SeekFrom::Start(wide_at))?;
+        file.read_exact(&mut wide)?;
+        if wide[..4] != [0x50, 0x4b, 6, 6] {
+            return Err(bad());
+        }
+        (count, size, at) = (u64_at(&wide, 32), u64_at(&wide, 40), u64_at(&wide, 48));
+    }
+    if at.checked_add(size).is_none_or(|e| e > length) || size > (1 << 31) {
+        return Err(bad());
+    }
+    let mut list = vec![0u8; size as usize];
+    file.seek(SeekFrom::Start(at))?;
+    file.read_exact(&mut list)?;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while (out.len() as u64) < count {
+        if i + 46 > list.len() || list[i..i + 4] != [0x50, 0x4b, 1, 2] {
+            return Err(bad());
+        }
+        let (name_len, extra_len, comment_len) = (u16_at(&list, i + 28) as usize, u16_at(&list, i + 30) as usize, u16_at(&list, i + 32) as usize);
+        if i + 46 + name_len + extra_len + comment_len > list.len() {
+            return Err(bad());
+        }
+        let flags = u16_at(&list, i + 8);
+        let raw = &list[i + 46..i + 46 + name_len];
+        let mut e = Entry {
+            name: if flags & 0x800 != 0 { String::from_utf8_lossy(raw).into_owned() } else { old_name(raw) },
+            method: u16_at(&list, i + 10),
+            time: u16_at(&list, i + 12),
+            date: u16_at(&list, i + 14),
+            crc: u32_at(&list, i + 16),
+            packed: u32_at(&list, i + 20) as u64,
+            size: u32_at(&list, i + 24) as u64,
+            attributes: u32_at(&list, i + 38),
+            at: u32_at(&list, i + 42) as u64,
+            flags,
+        };
+        let extra = &list[i + 46 + name_len..i + 46 + name_len + extra_len];
+        let mut x = 0;
+        while x + 4 <= extra.len() {
+            let (id, len) = (u16_at(extra, x), u16_at(extra, x + 2) as usize);
+            let Some(body) = extra.get(x + 4..x + 4 + len) else { break };
+            if id == 1 {
+                let mut b = 0;
+                for v in [&mut e.size, &mut e.packed, &mut e.at] {
+                    if *v == BIG && b + 8 <= body.len() {
+                        *v = u64_at(body, b);
+                        b += 8;
+                    }
+                }
+            } else if id == 0x7075 && len > 5 && body[0] == 1 && flags & 0x800 == 0 {
+                // The name once more in UTF-8, as Info-ZIP and others add it.
+                if let Ok(name) = std::str::from_utf8(&body[5..]) {
+                    e.name = name.to_string();
+                }
+            }
+            x += 4 + len;
+        }
+        out.push(e);
+        i += 46 + name_len + extra_len + comment_len;
+    }
+    Ok(out)
+}
+
+/// Where a name from an archive lands below the folder. None when it tries to leave the folder.
+fn safe(name: &str) -> Option<Vec<String>> {
+    let mut parts = Vec::new();
+    for part in name.split(['/', '\\']) {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return None;
+        }
+        let mut clean: String = part.chars().map(|c| if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || c < ' ' { '_' } else { c }).collect();
+        while clean.ends_with(['.', ' ']) {
+            clean.pop();
+        }
+        if clean.is_empty() {
+            clean.push('_');
+        }
+        parts.push(clean);
+    }
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// How many files and folders the ZIP holds.
+pub fn count(from: &str) -> io::Result<usize> {
+    entries(&mut File::open(open_path(from))?).map(|e| e.len())
+}
+
+/// Unpacks a ZIP into `folder`, which this makes. `each` is told after every file and answers whether to go on.
+pub fn unzip(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Result<()> {
+    let mut file = File::open(open_path(from))?;
+    let list = entries(&mut file)?;
+    if list.iter().any(|e| e.flags & 1 != 0) {
+        return Err(other("this ZIP is locked with a password, which Kept cannot open yet"));
+    }
+    if list.iter().any(|e| !matches!(e.method, 0 | 8)) {
+        return Err(unknown());
+    }
+    std::fs::create_dir(open_path(folder))?;
+    let mut buffer = vec![0u8; 1 << 18];
+    let mut made = std::collections::HashSet::new();
+    for e in &list {
+        let Some(parts) = safe(&e.name) else { return Err(other("this ZIP tries to write outside its folder, so Kept did not unpack it")) };
+        let is_folder = e.name.ends_with(['/', '\\']) || e.attributes & 0x10 != 0 && e.size == 0;
+        let mut path = folder.to_string();
+        let last = parts.len() - 1;
+        for (i, part) in parts.iter().enumerate() {
+            path = join(&path, part);
+            if (i < last || is_folder) && made.insert(key(&path)) {
+                match std::fs::create_dir(open_path(&path)) {
+                    Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
+                    _ => {}
+                }
+            }
+        }
+        if !is_folder {
+            let mut head = [0u8; 30];
+            file.seek(SeekFrom::Start(e.at))?;
+            file.read_exact(&mut head)?;
+            if head[..4] != [0x50, 0x4b, 3, 4] {
+                return Err(other("this ZIP is damaged"));
+            }
+            file.seek(SeekFrom::Current(u16_at(&head, 26) as i64 + u16_at(&head, 28) as i64))?;
+            // Two files with one name in a ZIP: the later one does not replace the first.
+            let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(&path))?);
+            let mut sum = flate2::Crc::new();
+            let mut size = 0u64;
+            let packed = BufReader::with_capacity(1 << 18, (&mut file).take(e.packed));
+            let mut from: Box<dyn Read> = if e.method == 8 { Box::new(flate2::read::DeflateDecoder::new(packed)) } else { Box::new(packed) };
+            loop {
+                let n = from.read(&mut buffer)?;
+                if n == 0 {
+                    break;
+                }
+                size += n as u64;
+                if size > e.size {
+                    return Err(other("this ZIP is damaged")); // also stops a file that unpacks without end
+                }
+                sum.update(&buffer[..n]);
+                to.write_all(&buffer[..n])?;
+            }
+            drop(from);
+            if size != e.size || sum.sum() != e.crc {
+                return Err(other("this ZIP is damaged"));
+            }
+            let to = to.into_inner().map_err(|e| e.into_error())?;
+            if let Some(time) = file_time(e.date, e.time) {
+                _ = to.set_modified(time);
+            }
+        }
+        if !each() {
+            return Err(stopped());
+        }
+    }
+    Ok(())
+}
+
+fn tar() -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut c = std::process::Command::new(join(&std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()), "System32\\tar.exe"));
+    c.creation_flags(0x0800_0000); // no black window
+    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+    c
+}
+
+/// Runs it to the end, looking now and then whether to stop.
+fn run(mut c: std::process::Command, mut going: impl FnMut() -> bool) -> io::Result<()> {
+    let mut child = c.spawn().map_err(|_| other("this needs the tar.exe of Windows 10 or 11, which is not on this PC"))?;
+    let mut errors = child.stderr.take();
+    let said = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(e) = &mut errors {
+            _ = e.read_to_string(&mut text);
+        }
+        text
+    });
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let text = said.join().unwrap_or_default();
+            return if status.success() { Ok(()) } else { Err(other(text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Windows could not read this file").trim())) };
+        }
+        if !going() {
+            _ = child.kill();
+            _ = child.wait();
+            return Err(stopped());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+}
+
+/// Unpacks any kind into the new `folder`. Nothing stays behind when it fails.
+pub fn unpack(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Result<()> {
+    let mut done = if extension(from) == ".zip" { unzip(from, folder, &mut each) } else { Err(unknown()) };
+    if done.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::Unsupported) {
+        _ = std::fs::remove_dir_all(open_path(folder));
+        done = std::fs::create_dir(open_path(folder)).and_then(|()| {
+            let mut c = tar();
+            c.arg("-xf").arg(from).arg("-C").arg(folder);
+            run(c, || each())
+        });
+    }
+    if done.is_err() && exists(folder) {
+        _ = std::fs::remove_dir_all(open_path(folder)); // only what was just made here
+    }
+    done
+}
+
+/// Packs into a 7z file with the tar.exe of Windows.
+pub fn seven(paths: &[String], to: &str, going: impl FnMut() -> bool) -> io::Result<()> {
+    if exists(to) {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    let mut c = tar();
+    c.arg("-a").arg("-cf").arg(to).arg("-C").arg(parent(&paths[0]));
+    paths.iter().for_each(|p| _ = c.arg(leaf(p)));
+    let done = run(c, going);
+    if done.is_err() {
+        _ = std::fs::remove_file(open_path(to));
+    }
+    done
+}

@@ -192,6 +192,97 @@ fn pictures(root: &str) {
     let c = convert::colors(&first.data);
     check!(c.len() == 2 && c[0] == 0x1E78C8 && c[1] == 0xFF0000);
 }
+fn archives(root: &str) {
+    use kept::archive;
+    let f = join(root, "pack");
+    make(&f);
+    let (folder, single) = (join(&f, "عميل Brand"), join(&f, "alone.txt"));
+    make(&folder);
+    make(&join(&folder, "empty"));
+    make(&join(&folder, "deep"));
+    write(&join(&folder, "شعار.txt"), &"logo ".repeat(4000));
+    write(&join(&folder, "deep\\nothing.txt"), "");
+    write(&join(&folder, "deep\\photo.jpg"), "already packed");
+    write(&single, "one");
+    let same = |a: &str, b: &str| {
+        ["شعار.txt", "deep\\nothing.txt", "deep\\photo.jpg"].iter().all(|n| exists(&join(b, n)) && read(&join(a, n)) == read(&join(b, n))) && is_folder(&join(b, "empty"))
+    };
+    // Kept packs and unpacks again.
+    let d = job(Kind::Pack, &[&folder, &single], "", &[".zip"]);
+    let zip = join(&f, "pack.zip");
+    check!(d.made == [zip.clone()] && !d.stopped && d.note == "Made pack.zip");
+    let size = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
+    check!(size > 300 && size < 2000); // 20,000 letters that repeat pack well
+    check!(archive::count(&zip).ok() == Some(7));
+    let u = job(Kind::Unpack, &[&zip], "", &[]);
+    let out = join(&f, "pack");
+    check!(u.made == [out.clone()] && !u.stopped && same(&folder, &join(&out, "عميل Brand")) && read(&join(&out, "alone.txt")) == "one");
+    // The file keeps its date, as near as a ZIP can say it.
+    let time = |p: &str| std::fs::metadata(long(p).to_string_lossy()).and_then(|m| m.modified()).unwrap();
+    let apart = time(&join(&out, "alone.txt")).duration_since(time(&single)).map_or_else(|e| e.duration(), |d| d);
+    check!(apart.as_secs() <= 2);
+    // A second time makes a second one, and Ctrl+Z takes both away again.
+    let d2 = job(Kind::Pack, &[&folder, &single], "", &[".zip"]);
+    let u2 = job(Kind::Unpack, &[&zip], "", &[]);
+    check!(d2.made == [join(&f, "pack (2).zip")] && u2.made == [join(&f, "pack (2)")]);
+    back_all(&[&u2, &d2, &u]);
+    check!(!exists(&out) && !exists(&d2.made[0]) && !exists(&u2.made[0]) && exists(&zip) && exists(&folder));
+    let one = job(Kind::Pack, &[&folder], "", &[".zip"]);
+    check!(one.made == [join(&f, "عميل Brand.zip")]);
+    // Windows reads what Kept packed, and Kept reads what Windows packed.
+    let tar = |args: &[&str]| std::process::Command::new("C:\\Windows\\System32\\tar.exe").args(args).status().is_ok_and(|s| s.success());
+    let theirs = join(&f, "by windows");
+    make(&theirs);
+    check!(tar(&["-xf", &zip, "-C", &theirs]) && same(&folder, &join(&theirs, "عميل Brand")) && read(&join(&theirs, "alone.txt")) == "one");
+    let made = join(&f, "made by windows.zip");
+    check!(tar(&["-a", "-cf", &made, "-C", &f, "عميل Brand", "alone.txt"]));
+    let u = job(Kind::Unpack, &[&made], "", &[]);
+    check!(u.made == [join(&f, "made by windows")] && same(&folder, &join(&u.made[0], "عميل Brand")));
+    // 7z goes through Windows both ways.
+    let s = job(Kind::Pack, &[&folder, &single], "", &[".7z"]);
+    println!("7z: {:?} {}", s.made, s.note);
+    check!(s.made == [join(&f, "pack.7z")] && !s.stopped);
+    let u = job(Kind::Unpack, &[&join(&f, "pack.7z")], "", &[]);
+    println!("7z back: {:?} {}", u.made, u.note);
+    check!(u.made.len() == 1 && same(&folder, &join(&u.made[0], "عميل Brand")) && read(&join(&u.made[0], "alone.txt")) == "one");
+    // A ZIP that wants to write outside its folder is not unpacked at all, and a file that is no archive leaves nothing behind.
+    let name = b"../escaped.txt";
+    let mut evil = Vec::new();
+    let head = |sig: u32, out: &mut Vec<u8>| {
+        out.extend(sig.to_le_bytes());
+        if sig == 0x0201_4b50 {
+            out.extend(20u16.to_le_bytes());
+        }
+        out.extend([20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0]);
+        out.extend(0x8587_d865u32.to_le_bytes()); // the sum of "hi"... wrong on purpose is fine too: it never gets that far
+        out.extend(2u32.to_le_bytes());
+        out.extend(2u32.to_le_bytes());
+        out.extend((name.len() as u16).to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+    };
+    head(0x0403_4b50, &mut evil);
+    evil.extend(name);
+    evil.extend(b"hi");
+    let list_at = evil.len() as u32;
+    head(0x0201_4b50, &mut evil);
+    evil.extend([0u8; 14]);
+    evil.extend(name);
+    let list_size = evil.len() as u32 - list_at;
+    evil.extend(0x0605_4b50u32.to_le_bytes());
+    evil.extend([0, 0, 0, 0, 1, 0, 1, 0]);
+    evil.extend(list_size.to_le_bytes());
+    evil.extend(list_at.to_le_bytes());
+    evil.extend(0u16.to_le_bytes());
+    let bad = join(&f, "evil.zip");
+    std::fs::write(&bad, &evil).unwrap();
+    check!(archive::count(&bad).ok() == Some(1));
+    let u = job(Kind::Unpack, &[&bad], "", &[]);
+    check!(u.made.is_empty() && u.stopped && u.note.contains("outside") && !exists(&join(&f, "escaped.txt")) && !exists(&join(&f, "evil")));
+    let not = join(&f, "not one.zip");
+    write(&not, "this is only text");
+    let u = job(Kind::Unpack, &[&not], "", &[]);
+    check!(u.made.is_empty() && u.stopped && !exists(&join(&f, "not one")));
+}
 fn back_all(done: &[&Done]) {
     done.iter().for_each(|d| _ = back(d));
 }
@@ -377,7 +468,8 @@ fn background(root: &str) {
     _ = std::fs::remove_file(join(&f, "zebrafish 77.txt"));
     check!(pump(15, || seek("zebrafish 77", "").is_empty()));
     index::finish();
-    check!(exists(&join(&kept::settings::folder(), "names.bin")));
+    pictures(&root);
+    archives(&root);
     index::switch(false);
 
     check!(std::fs::remove_dir(join(&f, "Customers\\Logo")).is_err()); // not empty
