@@ -679,7 +679,7 @@ impl Window {
             at = up;
         }
         above.retain(|a| wanted.iter().any(|w| *w == a.path));
-        let hidden = app().settings.hidden;
+        let (hidden, extensions) = (app().settings.hidden, app().settings.extensions);
         for (i, path) in wanted.iter().enumerate() {
             if above.get(i).is_none_or(|a| a.path != *path) {
                 let mut items = Vec::new();
@@ -716,7 +716,7 @@ impl Window {
                 let middle = (r.t + r.b) / 2.;
                 let path = join(&a.path, &item.name);
                 self.draw_item(&path, item, rect(r.l + 8., middle - 8., r.l + 24., middle + 8.), 16., false, 1.);
-                c.text(&item.name, rect(r.l + 32., r.t + 2., r.r - if item.folder() { 18. } else { 6. }, r.b - 2.), Font::Body, if item.folder() { look.text } else { look.dim });
+                c.text(shown(item, extensions), rect(r.l + 32., r.t + 2., r.r - if item.folder() { 18. } else { 6. }, r.b - 2.), Font::Body, if item.folder() { look.text } else { look.dim });
                 if item.folder() {
                     c.icon(glyph::CHEVRON_RIGHT, rect(r.r - 18., r.t, r.r - 4., r.b), 8., look.faint);
                 }
