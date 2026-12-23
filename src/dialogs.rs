@@ -163,12 +163,25 @@ pub fn give_folder(dialog: HWND, folder: &str) -> bool {
         }
         if length > 0 && !name[..length.min(name.len())].contains(&(b'\\' as u16)) {
             let (dialog, field) = (dialog.0 as isize, field.0 as isize);
+            let sent = wide(folder);
             std::thread::spawn(move || {
-                // Once the window has gone to the folder, it answers again, and the name goes back in.
-                std::thread::sleep(std::time::Duration::from_millis(350));
+                // The window goes to the folder in its own time. Only when the folder's path has left the field is
+                // that done, and if the field is then empty, the name goes back in.
                 let (dialog, field) = (HWND(dialog as *mut _), HWND(field as *mut _));
-                if IsWindowVisible(dialog).as_bool() {
-                    _ = SendMessageTimeoutW(field, WM_SETTEXT, WPARAM(0), LPARAM(name.as_ptr() as isize), SMTO_ABORTIFHUNG, 3000, None);
+                for _ in 0..40 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    if !IsWindowVisible(dialog).as_bool() {
+                        return;
+                    }
+                    let mut now = [0u16; 520];
+                    let mut length = 0;
+                    _ = SendMessageTimeoutW(field, WM_GETTEXT, WPARAM(now.len()), LPARAM(now.as_mut_ptr() as isize), SMTO_ABORTIFHUNG, 2000, Some(&mut length));
+                    if now[..length.min(now.len())] != sent[..sent.len() - 1] {
+                        if length == 0 {
+                            _ = SendMessageTimeoutW(field, WM_SETTEXT, WPARAM(0), LPARAM(name.as_ptr() as isize), SMTO_ABORTIFHUNG, 3000, None);
+                        }
+                        return;
+                    }
                 }
             });
         }
