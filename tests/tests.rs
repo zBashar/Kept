@@ -419,6 +419,42 @@ fn archives(root: &str) {
     write(&not, "this is only text");
     let u = job(Kind::Unpack, &[&not], "", &[]);
     check!(u.made.is_empty() && u.stopped && !exists(&join(&f, "not one")));
+    // A RAR with Arabic names, written here byte by byte (nothing packed, as RAR 5 keeps it): Kept reads it itself.
+    let sum = |bytes: &[u8]| {
+        let mut c = flate2::Crc::new();
+        c.update(bytes);
+        c.sum()
+    };
+    let block = |rar: &mut Vec<u8>, body: &[u8], data: &[u8]| {
+        let mut sized = vec![body.len() as u8]; // every block here is shorter than 128 bytes
+        sized.extend(body);
+        rar.extend(sum(&sized).to_le_bytes());
+        rar.extend(sized);
+        rar.extend(data);
+    };
+    let mut rar = vec![0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00];
+    block(&mut rar, &[1, 0, 0], &[]);
+    let folder_name = "مجلد عربي";
+    let mut body = vec![2, 0, 1, 0, 0x10, 0, 0, folder_name.len() as u8];
+    body.extend(folder_name.as_bytes());
+    block(&mut rar, &body, &[]);
+    let (file_name, text) = (format!("{folder_name}/ملف.txt"), "مرحبا من داخل الملف");
+    let mut body = vec![2, 2, text.len() as u8, 4, text.len() as u8, 0x20];
+    body.extend(sum(text.as_bytes()).to_le_bytes());
+    body.extend([0, 0, file_name.len() as u8]);
+    body.extend(file_name.as_bytes());
+    block(&mut rar, &body, text.as_bytes());
+    block(&mut rar, &[5, 0, 0], &[]);
+    let arabic = join(&f, "أرشيف.rar");
+    std::fs::write(&arabic, &rar).unwrap();
+    let u = job(Kind::Unpack, &[&arabic], "", &[]);
+    check!(u.made == [join(&f, "أرشيف")] && !u.stopped);
+    check!(read(&join(&f, "أرشيف\\مجلد عربي\\ملف.txt")) == text);
+    // One that is cut off in the middle leaves nothing behind.
+    let cut = join(&f, "cut.rar");
+    std::fs::write(&cut, &rar[..rar.len() - 30]).unwrap();
+    let u = job(Kind::Unpack, &[&cut], "", &[]);
+    check!(u.made.is_empty() && u.stopped && !exists(&join(&f, "cut")));
 }
 fn sizes(root: &str) {
     let f = join(root, "sizes");

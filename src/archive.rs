@@ -1,5 +1,6 @@
-//! Packing and unpacking. ZIP files are written and read here. The other kinds (7z, RAR, tar) go through the
-//! tar.exe that comes with Windows, which is only started when one of them is used.
+//! Packing and unpacking. ZIP files are written and read here, 7z and RAR by their own readers. The other kinds (tar
+//! and the like, and a RAR its reader does not know) go through the tar.exe that comes with Windows, which is only
+//! started when one of them is used.
 
 use crate::base::*;
 use std::fs::File;
@@ -825,11 +826,66 @@ pub fn count_in(from: &str) -> usize {
     }
 }
 
+/// Unpacks a RAR into `folder`, which this makes. What this reader does not know is said as "not read", so that
+/// Windows' own tar.exe gets a try at it.
+fn unrar(from: &str, folder: &str, each: &mut dyn FnMut() -> bool) -> io::Result<()> {
+    let not_read = |e: rar_reader::Error| match e {
+        rar_reader::Error::Output(e) => e, // the disk is full, or the like: no other reader would do better
+        _ => unknown(),
+    };
+    // The reader's own bounds on memory and on how far a file may grow stay; only the sizes are the PC owner's business.
+    let mut limits = rar_reader::Limits::default();
+    (limits.max_entry_size, limits.max_total_size) = (u64::MAX, u64::MAX);
+    let mut archive = rar_reader::Archive::open_path(open_path(from), limits).map_err(not_read)?;
+    std::fs::create_dir(open_path(folder))?;
+    let mut made = std::collections::HashSet::new();
+    for index in 0..archive.entries().len() {
+        let entry = archive.entries()[index].clone();
+        if entry.is_link() {
+            continue; // never followed, never made
+        }
+        let path = place(folder, &entry.name, entry.is_dir(), &mut made)?;
+        if entry.is_file() {
+            let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(&path))?);
+            archive.extract(index, &mut to).map_err(not_read)?;
+            let to = to.into_inner().map_err(|e| e.into_error())?;
+            if let Some(when) = entry.modified.as_ref().and_then(rar_time) {
+                _ = to.set_modified(when);
+            }
+        }
+        if !each() {
+            return Err(stopped());
+        }
+    }
+    Ok(())
+}
+
+/// The time a RAR keeps for a file. Older ones keep the time of the clock on the wall, without saying where.
+fn rar_time(t: &rar_reader::DateTime) -> Option<std::time::SystemTime> {
+    // Days since 1970, by the usual count over 400-year rounds.
+    let (y, m) = (i64::from(t.year) - i64::from(t.month <= 2), i64::from(t.month));
+    let era = y.div_euclid(400);
+    let of_era = y.rem_euclid(400);
+    let of_year = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(t.day) - 1;
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
+    let seconds = days * 86_400 + i64::from(t.hour) * 3600 + i64::from(t.minute) * 60 + i64::from(t.second);
+    let mut ticks = u64::try_from(seconds + 11_644_473_600).ok()? * 10_000_000 + u64::from(t.nanosecond / 100);
+    if !t.utc {
+        let local = ticks;
+        if unsafe { LocalFileTimeToFileTime(&local, &mut ticks) } == 0 {
+            return None;
+        }
+    }
+    let since = ticks.checked_sub(116_444_736_000_000_000)?;
+    Some(std::time::UNIX_EPOCH + std::time::Duration::new(since / 10_000_000, (since % 10_000_000) as u32 * 100))
+}
+
 /// Unpacks any kind into the new `folder`. Nothing stays behind when it fails. `each` is asked after every file of a ZIP or 7z, and now and then for the others.
 pub fn unpack(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Result<()> {
     let mut done = match extension(from).as_str() {
         ".zip" => unzip(from, folder, &mut each),
         ".7z" => unseven(from, folder, &mut each),
+        ".rar" => unrar(from, folder, &mut each),
         _ => Err(unknown()),
     };
     if done.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::Unsupported) {
