@@ -679,7 +679,10 @@ impl Window {
             at = up;
         }
         above.retain(|a| wanted.iter().any(|w| *w == a.path));
-        let (hidden, extensions) = (app().settings.hidden, app().settings.extensions);
+        let (hidden, extensions) = {
+            let a = app();
+            (a.settings.hidden, a.settings.extensions)
+        };
         for (i, path) in wanted.iter().enumerate() {
             if above.get(i).is_none_or(|a| a.path != *path) {
                 let mut items = Vec::new();
