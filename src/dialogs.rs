@@ -23,6 +23,48 @@ pub struct Pick {
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
+
+/// Where the windows of Windows stood before Kept put them out of sight, to put them back.
+static PLACES: std::sync::Mutex<Vec<(isize, i32, i32)>> = std::sync::Mutex::new(Vec::new());
+
+/// Puts the window of Windows out of sight, so that only Kept shows. It stays open and keeps the keyboard of its
+/// program: Esc in that program still closes it, also when Kept is gone.
+fn put_away(dialog: HWND) {
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(dialog, &mut r).is_err() || r.left <= -30000 {
+            return;
+        }
+        PLACES.lock().unwrap().push((dialog.0 as isize, r.left, r.top));
+        _ = SetWindowPos(dialog, None, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+/// Puts it back where it stood, in front.
+pub fn bring_back(dialog: HWND) {
+    let mut places = PLACES.lock().unwrap();
+    let Some(at) = places.iter().position(|p| p.0 == dialog.0 as isize) else { return };
+    let (_, x, y) = places.remove(at);
+    drop(places);
+    unsafe {
+        if IsWindow(Some(dialog)).as_bool() {
+            _ = SetWindowPos(dialog, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+            _ = SetForegroundWindow(dialog);
+        }
+    }
+}
+
+impl Drop for Pick {
+    /// However the choosing ended: a window of Windows that is still open a moment later has something to say or
+    /// to ask, and shows again.
+    fn drop(&mut self) {
+        let dialog = self.dialog;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            bring_back(HWND(dialog as *mut _));
+        });
+    }
+}
 static HOME: AtomicIsize = AtomicIsize::new(0);
 
 fn class_of(h: HWND) -> String {
@@ -66,6 +108,7 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
         let h = HWND(h as *mut _);
         for _ in 0..60 {
             if is_file_window(h) {
+                put_away(h);
                 _ = PostMessageW(Some(HWND(HOME.load(Ordering::Relaxed) as *mut _)), WM_PICK, WPARAM(h.0 as usize), LPARAM(0));
                 return;
             }
@@ -101,6 +144,16 @@ pub fn is_on() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
+/// Whether Kept should take the place of these windows: as chosen in the settings, and until someone chose, whenever
+/// Kept is in the place of File Explorer.
+pub fn wanted() -> bool {
+    let chosen = {
+        let a = app();
+        a.settings.dialogs_chosen.then_some(a.settings.dialogs)
+    };
+    chosen.unwrap_or_else(crate::explorer::is_on)
+}
+
 fn forward(window: HWND, beside: HWND) {
     unsafe {
         let (ours, theirs) = (GetCurrentThreadId(), GetWindowThreadProcessId(beside, None));
@@ -117,7 +170,7 @@ fn forward(window: HWND, beside: HWND) {
 /// A program asks for a file: a window of Kept comes forward to choose it in.
 pub fn offer(dialog: HWND) {
     if !is_on() || !is_file_window(dialog) {
-        return;
+        return bring_back(dialog);
     }
     let mut title = [0u16; 200];
     let owner = unsafe { GetWindow(dialog, GW_OWNER) }.unwrap_or(dialog);
@@ -231,12 +284,26 @@ impl Window {
         let Some(pick) = self.pick.take() else { return };
         let dialog = HWND(pick.dialog as *mut _);
         match path {
-            Some(path) if (if std::path::Path::new(path).is_dir() { give_folder(dialog, path) } else { give(dialog, path) }) => {}
+            Some(path) if std::path::Path::new(path).is_dir() && give_folder(dialog, path) => bring_back(dialog), // the name is typed and Save pressed there
+            Some(path) if !std::path::Path::new(path).is_dir() && give(dialog, path) => {}
             Some(_) => {
+                bring_back(dialog);
                 unsafe { _ = SetForegroundWindow(dialog) }
                 self.say(tr("That window did not take the file from Kept. Choose it there instead."), false);
             }
-            None => unsafe { _ = SetForegroundWindow(dialog) },
+            // Nothing chosen: the program is told so, as with Cancel in the window of Windows.
+            None => unsafe {
+                _ = SetForegroundWindow(dialog);
+                _ = PostMessageW(Some(dialog), WM_COMMAND, WPARAM(2), LPARAM(0));
+            },
+        }
+        self.redraw();
+    }
+
+    /// The window of Windows after all: it shows again and Kept steps back.
+    pub fn pick_back(&mut self) {
+        if let Some(pick) = self.pick.take() {
+            bring_back(HWND(pick.dialog as *mut _));
         }
         self.redraw();
     }

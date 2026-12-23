@@ -316,8 +316,8 @@ impl Window {
                 p.toggle(
                     DIALOGS,
                     tr("Kept for the Open and Save windows of programs"),
-                    tr("When a program asks for a file, Kept comes forward. Choose the file there, or press Esc for the window of Windows, which stays open behind. New, so it starts off."),
-                    settings.dialogs,
+                    tr("When a program asks for a file, only Kept shows: choose the file there. Esc cancels, and one button brings the window of Windows instead. On by itself while Kept is in the place of File Explorer."),
+                    if settings.dialogs_chosen { settings.dialogs } else { explorer::is_on() },
                 );
                 p.action(EVERYWHERE, tr("Make Kept the default everywhere"), tr("Turns on all of the above that take the place of Windows' own, in one press."), tr("Use Kept everywhere"));
                 p.note(
@@ -466,6 +466,7 @@ impl Window {
             REPLACE => {
                 let on = !explorer::is_on();
                 let done = if on { explorer::turn_on() } else { explorer::turn_off() };
+                crate::dialogs::sync(crate::dialogs::wanted());
                 if !done {
                     self.say(tr("Windows did not allow that change, so nothing is different."), false);
                 }
@@ -487,12 +488,13 @@ impl Window {
                 helpers();
             }
             DIALOGS => {
-                change(&|s| s.dialogs = !s.dialogs);
-                let on = app().settings.dialogs;
-                crate::dialogs::sync(on);
+                let now = crate::dialogs::wanted();
+                change(&|s| (s.dialogs, s.dialogs_chosen) = (!now, true));
+                crate::dialogs::sync(!now);
             }
             EVERYWHERE => {
                 let done = explorer::is_on() || explorer::turn_on();
+                crate::dialogs::sync(crate::dialogs::wanted());
                 change(&|s| (s.win_e, s.start, s.clipboard) = (true, true, true));
                 helpers();
                 self.say(if done { tr("Kept is now the default wherever Windows allows it.") } else { tr("Windows did not allow that change, so nothing is different.") }, done);

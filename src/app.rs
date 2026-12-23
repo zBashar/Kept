@@ -247,7 +247,7 @@ pub fn run() {
         }
         index::switch(find);
         explorer::start();
-        let dialogs = app().settings.dialogs;
+        let dialogs = crate::dialogs::wanted();
         crate::dialogs::sync(dialogs);
         let settings = app().settings.clone();
         // The helpers for the Windows key and for the clipboard history, if they are wanted and not there.

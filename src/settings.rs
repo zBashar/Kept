@@ -53,6 +53,8 @@ pub struct Settings {
     pub motion: bool,
     /// When a program asks for a file, Kept comes forward to choose it in.
     pub dialogs: bool,
+    /// Whether that was ever chosen in the settings. Until then it follows the File Explorer switch.
+    pub dialogs_chosen: bool,
     /// A preview shows the details of the file below it.
     pub details: bool,
     /// The settings were shown once, on the first start.
@@ -114,6 +116,7 @@ impl Settings {
             start: false,
             motion: true,
             dialogs: false,
+            dialogs_chosen: false,
             details: false,
             seen: false,
             clipboard: true,
@@ -148,7 +151,7 @@ impl Settings {
                 "find" => s.find = n != 0,
                 "start" => s.start = n != 0,
                 "motion" => s.motion = n != 0,
-                "dialogs" => s.dialogs = n != 0,
+                "dialogs" => (s.dialogs, s.dialogs_chosen) = (n != 0, true),
                 "details" => s.details = n != 0,
                 "seen" => s.seen = n != 0,
                 "wine" => s.win_e = n != 0,
@@ -218,7 +221,9 @@ impl Settings {
         put("find", on(self.find));
         put("start", on(self.start));
         put("motion", on(self.motion));
-        put("dialogs", on(self.dialogs));
+        if self.dialogs_chosen {
+            put("dialogs", on(self.dialogs));
+        }
         put("details", on(self.details));
         put("seen", on(self.seen));
         put("wine", on(self.win_e));

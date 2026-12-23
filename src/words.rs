@@ -278,6 +278,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Block", "مربّع"),
     ("Pocket", "جيب"),
     ("Clean up", "ترتيب"),
+    ("When a program asks for a file, only Kept shows: choose the file there. Esc cancels, and one button brings the window of Windows instead. On by itself while Kept is in the place of File Explorer.", "عندما يطلب برنامج ملفًا يظهر Kept وحده: اختر الملف فيه. مفتاح Esc يلغي، وزرّ واحد يعيد نافذة Windows. يعمل تلقائيًا ما دام Kept مكان مستكشف الملفات."),
     // The clipboard history
     ("Search what you copied", "ابحث في ما نسخته"),
     ("All", "الكل"),

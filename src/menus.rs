@@ -368,6 +368,7 @@ impl Window {
             REPLACE => {
                 let on = !explorer::is_on();
                 let done = if on { explorer::turn_on() } else { explorer::turn_off() };
+                self.later(|_| crate::dialogs::sync(crate::dialogs::wanted()));
                 self.say(
                     match (done, on) {
                         (true, true) => tr("Folders now open in Kept. The same line in this menu turns it off again."),

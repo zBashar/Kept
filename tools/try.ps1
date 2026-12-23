@@ -218,7 +218,7 @@ $titles = (Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { 
 Check ($titles -like "*chosen in kept*") "the file chosen in Kept opens in Notepad: $titles"
 # With Esc the window of Windows is back, as if Kept had never come.
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^o" 4000; Keys "{ESC}" 2000; Shot "pick-back"
-$k.Refresh(); Check ([St]::GetForegroundWindow() -ne $k.MainWindowHandle) "Esc gives the window of Windows back"
+$k.Refresh(); Check (-not ((Get-Process notepad | Select-Object -First 1).MainWindowTitle -like "Open*") -and @(Get-Process notepad).Count -ge 1) "Esc cancels, and Notepad goes on"
 Keys "{ESC}" 1000
 # The Save window: Kept comes, "Use this folder" takes the window there, and the name that was typed stays.
 New-Item -ItemType Directory "$work\Fresh\saved here" -Force | Out-Null

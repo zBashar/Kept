@@ -784,7 +784,7 @@ impl Window {
                 let folder = self.tab().path.clone();
                 self.answer_pick(Some(&folder));
             }
-            Hot::Pick => self.answer_pick(None),
+            Hot::Pick => self.pick_back(),
             Hot::Leaf => self.pdf_go(z.index),
             Hot::Seek => self.seek(self.mouse.x),
             Hot::Set => self.set(z.index),
