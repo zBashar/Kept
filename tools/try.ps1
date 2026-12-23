@@ -100,6 +100,7 @@ function Look($name, $lines) {
   $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh()
   [W]::SetForegroundWindow($q.MainWindowHandle) | Out-Null; Keys "poster 2" 2500; Shot $name
   Check ($q.MainWindowTitle -eq "Work - Kept") "the look '$name' opens"
+  if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
   $q.CloseMainWindow() | Out-Null; Start-Sleep 2
 }
 Look "mac-light" "style=1", "dark=0", "preview=1", "color=EE8B3A c:\work\clients", "color=57B26A c:\work\exports"
