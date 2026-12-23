@@ -44,3 +44,7 @@ These stay with Windows: the taskbar, the desktop and Start, the Open and Save w
 - Folder colours show only in Kept.
 - Screen readers can't read the window yet.
 - English only.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Kept uses the `windows` crates (MIT or Apache 2.0), `memchr` (MIT or Unlicense) and libwebp through the `webp` crate (BSD 3-Clause, Copyright 2010 Google Inc.).

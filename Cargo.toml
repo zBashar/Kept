@@ -1,6 +1,7 @@
 [package]
 name = "kept"
 version = "0.2.0"
+license = "MIT"
 edition = "2024"
 description = "A file explorer for Windows"
 publish = false
