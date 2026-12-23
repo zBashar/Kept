@@ -183,6 +183,8 @@ pub struct Place {
     pub path: String,
     pub line: bool,
     pub pinned: bool,
+    /// One of the folders at the top, which can be put in another order by dragging.
+    pub quick: bool,
     /// One of `look::TAGS`: pressing it shows everything that carries the tag.
     pub tag: Option<usize>,
 }
@@ -195,6 +197,8 @@ pub enum Hold {
     Marquee,
     Scroll,
     Sidebar,
+    /// A folder of the sidebar is held, to be put elsewhere in it.
+    Place,
     Pane,
     Column,
     Text,
@@ -280,6 +284,12 @@ pub struct Window {
 
     /// The folder a drag is over.
     pub drop_on: Option<String>,
+    /// Where the rows of the sidebar are: which place, its top and its bottom.
+    pub place_rows: RefCell<Vec<(usize, f32, f32)>>,
+    /// Where in the sidebar a folder would land: before this place.
+    pub slot: Option<usize>,
+    /// The files that are dragged would be put where the mouse is, within their own folder.
+    pub loose: bool,
     pub dropping: bool,
     pub dragging: bool,
 
@@ -303,6 +313,7 @@ pub struct Window {
     pub sheet: Option<crate::sheet::Sheet>,
     /// The text file that is previewed: what it is, and its first part.
     pub peek_words: RefCell<crate::peek::Words>,
+    pub waves: RefCell<(String, std::sync::Arc<std::sync::Mutex<Vec<f32>>>)>,
     pub player: RefCell<Option<crate::peek::Player>>,
     pub seek_line: Cell<(f32, f32)>,
     pub pdf: RefCell<crate::peek::Pdf>,
@@ -536,6 +547,9 @@ impl Window {
                 before: HashSet::new(),
                 jumped: false,
                 grab: 0.,
+                place_rows: Default::default(),
+                slot: None,
+                loose: false,
                 pressed_index: None,
                 single: false,
                 drop_on: None,
@@ -555,6 +569,7 @@ impl Window {
                 sharing: None,
                 sheet: None,
                 peek_words: Default::default(),
+                waves: Default::default(),
                 player: Default::default(),
                 seek_line: Default::default(),
                 pdf: Default::default(),
@@ -734,7 +749,10 @@ impl Window {
                         a.windows.push(me);
                     }
                     self.redraw();
-                    Some(DefWindowProcW(self.hwnd, message, w, LPARAM(-1)).0) // -1: do not paint the old frame
+                    // Windows takes Mica and glass away from a window it holds for not in use. Told that the window
+                    // is still in use, it leaves them.
+                    let told = if self.look.glass { WPARAM(1) } else { w };
+                    Some(DefWindowProcW(self.hwnd, message, told, LPARAM(-1)).0) // -1: do not paint the old frame
                 }
                 WM_PAINT => {
                     _ = ValidateRect(Some(self.hwnd), None);
@@ -1411,18 +1429,23 @@ impl Window {
         let place = |name: &str, path: &str| Place { name: name.into(), path: path.into(), ..Default::default() };
         let line = || Place { line: true, ..Default::default() };
         let mut places = vec![place(tr("This PC"), ""), line()];
-        places.extend(a.settings.pins.iter().map(|p| Place { pinned: true, ..place(leaf(p), p) }));
+        let mut quick: Vec<Place> = a.settings.pins.iter().map(|p| Place { pinned: true, ..place(leaf(p), p) }).collect();
         let known = [(&FOLDERID_Desktop, tr("Desktop")), (&FOLDERID_Downloads, tr("Downloads")), (&FOLDERID_Documents, tr("Documents")), (&FOLDERID_Pictures, tr("Pictures")), (&FOLDERID_Music, tr("Music")), (&FOLDERID_Videos, tr("Videos"))];
         for (id, name) in known {
             let path = known_folder(id);
-            if !path.is_empty() {
-                places.push(place(name, &path));
+            if !path.is_empty() && !quick.iter().any(|q| same_path(&q.path, &path)) {
+                quick.push(place(name, &path));
             }
         }
         let cloud = known_folder(&FOLDERID_SkyDrive);
         if !cloud.is_empty() && is_folder(&cloud) {
-            places.push(place("OneDrive", &cloud));
+            quick.push(place("OneDrive", &cloud));
         }
+        // The order they were dragged into. What is not in it yet follows, as it came.
+        let order = &a.settings.order;
+        quick.sort_by_key(|q| order.iter().position(|o| same_path(o, &q.path)).unwrap_or(usize::MAX));
+        quick.iter_mut().for_each(|q| q.quick = true);
+        places.extend(quick);
         self.tools = crate::tools::all();
         places.extend(self.tools.iter().flat_map(|t| t.places.iter()).map(|(name, path)| place(name, path)));
         places.push(line());
@@ -1435,6 +1458,80 @@ impl Window {
         places.push(line());
         places.push(place(tr("Recycle Bin"), "::{645FF040-5081-101B-9F08-00AA002F954E}"));
         self.places = places;
+    }
+
+    /// Before which place of the sidebar a folder dragged to this height would land. Only between the folders at
+    /// the top; over the middle of a row there is none, since that means "into this folder".
+    pub fn slot_at(&self, y: f32, between_only: bool) -> Option<usize> {
+        let rows = self.place_rows.borrow();
+        let quick: Vec<&(usize, f32, f32)> = rows.iter().filter(|r| self.places.get(r.0).is_some_and(|p| p.quick)).collect();
+        let (first, last) = (quick.first()?, quick.last()?);
+        if y < first.1 - 6. || y > last.2 + 12. {
+            return None;
+        }
+        for r in &quick {
+            let edge = if between_only { (r.2 - r.1) * 0.28 } else { (r.2 - r.1) * 0.5 };
+            if y < r.1 + edge {
+                return Some(r.0);
+            }
+            if y < r.2 - edge {
+                return None;
+            }
+        }
+        Some(last.0 + 1)
+    }
+
+    /// Puts folders into the sidebar before the place `slot`: new ones are pinned, and one that is there moves.
+    pub fn place_into(&mut self, paths: &[String], slot: usize) {
+        {
+            let mut order: Vec<String> = self.places.iter().filter(|p| p.quick).map(|p| p.path.clone()).collect();
+            let before = self.places.get(slot).filter(|p| p.quick).map(|p| p.path.clone());
+            order.retain(|o| !paths.iter().any(|p| same_path(p, o)));
+            let at = before.and_then(|b| order.iter().position(|o| same_path(o, &b))).unwrap_or(order.len());
+            order.splice(at..at, paths.iter().cloned());
+            let mut a = app();
+            for p in paths {
+                if !self.places.iter().any(|q| q.quick && same_path(&q.path, p)) {
+                    a.settings.pins.push(p.clone());
+                }
+            }
+            a.settings.order = order;
+            a.settings.save();
+        }
+        self.slot = None;
+        self.later(|_| {
+            each(|w| {
+                w.find_places();
+                w.redraw();
+            })
+        });
+    }
+
+    /// The chosen files were dragged within their own folder and let go at `at`: they stay where they were put.
+    pub fn place_free(&mut self, at: Dot) {
+        let t = self.tab();
+        let g = self.grid(t);
+        let (dx, dy) = (at.x - self.pressed.x, at.y - self.pressed.y);
+        let spots: Vec<(String, (f32, f32))> = t
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.selected)
+            .map(|(i, item)| {
+                let now = g.place(t, i);
+                let x = (now.l - g.area.l + dx).clamp(0., (g.area.w() - g.width).max(0.));
+                (item.name.clone(), (x, (now.t - g.area.t + t.scroll + dy).max(0.)))
+            })
+            .collect();
+        crate::spots::set(&t.path, &spots);
+        self.redraw();
+    }
+
+    /// Whether files dragged within this folder can be put anywhere: only where the icons are large.
+    pub fn takes_spots(&self) -> bool {
+        let t = self.tab();
+        let g = self.grid(t);
+        self.dragging && !g.details && !t.drives() && !t.packed && t.query.is_empty()
     }
 
     pub fn pin(&mut self, path: &str, on: bool) {
@@ -1850,7 +1947,7 @@ impl Window {
 
     pub fn reveal(&mut self, index: usize) {
         let g = self.grid(self.tab());
-        let top = g.top + (index / g.columns) as f32 * g.height;
+        let top = g.spot(self.tab(), index).map_or(g.top + (index / g.columns) as f32 * g.height, |s| s.1);
         let t = self.tab_mut();
         if top < t.scroll_to {
             t.scroll_to = top - 4.;

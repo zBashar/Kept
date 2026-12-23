@@ -54,8 +54,16 @@ const UPDATE: usize = 500;
 const TESTS: usize = 501;
 
 /// Name, style, colours, always dark, what is behind the window.
-const PRESETS: [(&str, Style, usize, bool, usize); 5] =
-    [("Windows", Style::Windows, 0, false, 0), ("Mac", Style::Mac, 0, false, 0), ("Kashkool", Style::Kashkool, 9, false, 1), ("Aero", Style::Aero, 10, false, 3), ("Vista", Style::Aero, 11, true, 3)];
+const PRESETS: [(&str, Style, usize, bool, usize); 8] = [
+    ("Windows", Style::Windows, 0, false, 0),
+    ("Mac", Style::Mac, 0, false, 0),
+    ("Liquid", Style::Mac, 5, false, 3),
+    ("Aero", Style::Aero, 10, false, 3),
+    ("Vista", Style::Aero, 11, true, 3),
+    ("Sand", Style::Windows, 2, false, 1),
+    ("Midnight", Style::Mac, 7, true, 2),
+    ("Kashkool", Style::Kashkool, 9, false, 1),
+];
 const READY_KEYS: [&str; 2] = ["Ctrl+Alt+E", "Ctrl+Alt+K"];
 const TEXT_SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.25, "Larger"), (1.5, "Largest")];
 
@@ -151,9 +159,14 @@ impl Pen<'_> {
         let (c, look) = (&self.w.canvas, &self.w.look);
         self.y += self.words(title, about, self.r) + 6.;
         let gap = 8.;
-        let wide = ((self.r - self.l + gap) / names.len() as f32 - gap).floor();
+        // More than five go on two lines, so that each stays large enough to tell apart.
+        let each = if names.len() > 5 { names.len().div_ceil(2) } else { names.len() };
+        let wide = ((self.r - self.l + gap) / each as f32 - gap).floor();
         for (i, name) in names.iter().enumerate() {
-            let x = self.l + i as f32 * (wide + gap);
+            if i == each {
+                self.y += 74. + 8.;
+            }
+            let x = self.l + (i % each) as f32 * (wide + gap);
             let r = rect(x, self.y, x + wide, self.y + 52.);
             let (on, over) = (now == Some(i), self.w.is(Hot::Set, first + i));
             let lift = if over && !on { 2. } else { 0. };
@@ -260,8 +273,8 @@ impl Window {
                 let folders: Vec<&str> = FOLDER_LOOKS.iter().map(|n| tr(n)).collect();
                 p.tiles(FOLDER, tr("Folders"), tr("How folders are drawn. Their colours stay yours to give with a right-click."), &folders, Some(t.folder), |i, r| {
                     let box_ = rect((r.l + r.r) / 2. - 20., r.t + 6., (r.l + r.r) / 2. + 20., r.t + 46.);
-                    if i < 4 {
-                        self.draw_folder_as(i, box_, if i == 2 { look.accent } else { rgb(FOLDER_YELLOW, 1.) }, 1.);
+                    if i != 4 {
+                        self.draw_folder_as(i, box_, if i == 2 { look.accent } else { rgb(FOLDER_YELLOW, 1.) }, 1., &[]);
                     } else {
                         c.icon(0xE8B7, box_, 26., look.dim);
                     }
@@ -275,7 +288,6 @@ impl Window {
                     "ar" => 2,
                     _ => 0,
                 }));
-                p.toggle(MOTION, tr("Small animations"), tr("Things react softly under the mouse instead of switching at once."), settings.motion);
             }
             1 => {
                 p.toggle(HIDDEN, tr("Show hidden files"), tr("Files that Windows and programs keep out of sight. Shown paler than the others."), settings.hidden);
@@ -446,7 +458,6 @@ impl Window {
             SIZE..ROOM if id < SIZE + TEXT_SIZES.len() => self.later(move |_| menus::restyle(|t| t.text = TEXT_SIZES[id - SIZE].0)),
             ROOM..LANGUAGE if id < ROOM + 3 => self.later(move |_| menus::restyle(|t| t.room = id - ROOM)),
             LANGUAGE..MOTION if id < LANGUAGE + 3 => self.command(menus::LANGUAGE + (id - LANGUAGE) as u32),
-            MOTION => change(&|s| s.motion = !s.motion),
             HIDDEN => self.command(menus::HIDDEN),
             EXTENSIONS => self.command(menus::EXTENSIONS),
             SIZES => self.command(menus::SIZES_ON),

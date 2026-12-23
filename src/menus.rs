@@ -58,6 +58,7 @@ const TAG: u32 = 140; // the seven, then none
 const UNPACK: u32 = 136;
 const SOUND: u32 = 137;
 const FIND_DOUBLES: u32 = 138;
+const CLEAN_UP: u32 = 139;
 const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
@@ -492,6 +493,9 @@ impl Window {
             }
             if paths.is_empty() {
                 extras.push(line(FIND_DOUBLES, tr("Find files that are here twice")));
+                if crate::spots::any(&t.path) {
+                    extras.push(line(CLEAN_UP, tr("Clean up")));
+                }
                 extras.push(line(NEW_FOLDER, tr("New folder")));
                 if shell::clipboard_has_files() {
                     extras.push(line(PASTE, tr("Paste")));
@@ -517,6 +521,10 @@ impl Window {
                         w.search.set(crate::window::DUPLICATES, false);
                         w.search_changed();
                     });
+                }
+                Choice::Ours(CLEAN_UP) => {
+                    crate::spots::clear(&folder);
+                    each(|w| w.redraw());
                 }
                 Choice::Ours(SOUND) => _ = with(h, |w| w.start(crate::jobs::Job { kind: crate::jobs::Kind::Sound, paths, ..Default::default() })),
                 Choice::Ours(id) if (PACK..=UNPACK).contains(&id) => {

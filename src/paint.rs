@@ -26,6 +26,8 @@ pub struct Grid {
     pub height: f32,
     pub top: f32,
     pub all: f32,
+    /// Some files of this folder lie where they were put, not in the rows.
+    pub free: bool,
     pub details: bool,
     /// Column view: how wide the folders above are, left of the files, and how many of them.
     pub beside: f32,
@@ -64,11 +66,27 @@ impl Grid {
             (g.left, g.top) = (8., 8.);
         }
         g.all = g.top + count.div_ceil(g.columns) as f32 * g.height + 12.;
+        g.free = !details && !t.drives() && !t.packed && t.query.is_empty() && crate::spots::any(&t.path);
+        if g.free {
+            g.all = g.all.max(crate::spots::lowest(&t.path) + g.height + 12.);
+        }
         g
+    }
+
+    /// Where this file was put by hand, if it was: from the corner of the files, before scrolling.
+    pub fn spot(&self, t: &Tab, i: usize) -> Option<(f32, f32)> {
+        if !self.free {
+            return None;
+        }
+        crate::spots::get(&t.path, &t.items.get(i)?.name)
     }
 
     /// On screen.
     pub fn place(&self, t: &Tab, i: usize) -> Rect {
+        if let Some((x, y)) = self.spot(t, i) {
+            let (x, y) = (self.area.l + x, self.area.t + y - t.scroll);
+            return rect(x, y, x + self.width, y + self.height);
+        }
         let x = self.area.l + self.left + (i % self.columns) as f32 * self.width;
         let y = self.area.t + self.top + (i / self.columns) as f32 * self.height - t.scroll;
         rect(x, y, x + self.width, y + self.height)
@@ -104,7 +122,7 @@ pub const FOLDER_COLORS: [(&str, u32); 9] =
     [("Red", 0xE5534B), ("Orange", 0xEE8B3A), ("Yellow", 0xEFC044), ("Green", 0x57B26A), ("Teal", 0x3DB4B0), ("Blue", 0x4C8DF0), ("Purple", 0x9A6BE8), ("Pink", 0xE96AA8), ("Grey", 0x8B94A0)];
 
 /// The folders Kept can draw, and last the one of Windows.
-pub const FOLDER_LOOKS: [&str; 5] = ["Soft", "Flat", "Line", "Glass", "As Windows"];
+pub const FOLDER_LOOKS: [&str; 8] = ["Soft", "Flat", "Line", "Glass", "As Windows", "Paper", "Block", "Pocket"];
 /// The colour of a folder that was given none.
 pub const FOLDER_YELLOW: u32 = 0xF2B63C;
 
@@ -156,6 +174,14 @@ impl Window {
         None
     }
 
+    /// Width over height of a file's picture, once it is known.
+    pub(crate) fn shape_of(&self, path: &str, item: &Item) -> Option<f32> {
+        let size = (self.width.max(self.height).clamp(256., 1600.) / 256.).round() * 256.;
+        let bitmap = self.picture(path, Some(item), size, true, true)?.bitmap.as_ref()?;
+        let real = unsafe { bitmap.GetPixelSize() };
+        (real.height > 0).then(|| real.width as f32 / real.height as f32)
+    }
+
     /// In the middle of the box, never larger than it really is.
     fn draw_picture(&self, bitmap: Option<&ID2D1Bitmap>, r: Rect, opacity: f32) {
         let Some(bitmap) = bitmap else { return };
@@ -172,53 +198,169 @@ impl Window {
     /// A folder drawn by Kept, for those with a colour of their own.
     fn draw_folder(&self, r: Rect, color: Color, opacity: f32) {
         let design = app().settings.theme.folder;
-        self.draw_folder_as(design, r, color, opacity);
+        self.draw_folder_as(design, r, color, opacity, &[]);
     }
 
-    /// One of the folders Kept draws: 0 soft, 1 flat, 2 line, 3 glass.
-    pub(crate) fn draw_folder_as(&self, design: usize, r: Rect, color: Color, opacity: f32) {
+    /// One of the folders Kept draws: 0 soft, 1 flat, 2 line, 3 glass, 5 paper, 6 block, 7 pocket. What is given as
+    /// inside stands in the folder, between its back and its front.
+    pub(crate) fn draw_folder_as(&self, design: usize, r: Rect, color: Color, opacity: f32, inside: &[&ID2D1Bitmap]) {
         let side = r.w().min(r.h());
         let (x, y) = (r.l + (r.w() - side) / 2., r.t + (r.h() - side) / 2.);
         let at = |a: f32, b: f32, c: f32, d: f32| rect(x + a * side, y + b * side, x + c * side, y + d * side);
         let shade = |m: f32| Color { r: color.r * m, g: color.g * m, b: color.b * m, a: opacity };
         let light = |m: f32| Color { r: color.r + (1. - color.r) * m, g: color.g + (1. - color.g) * m, b: color.b + (1. - color.b) * m, a: opacity };
+        let white = |a: f32| Color { r: 1., g: 1., b: 1., a: opacity * a };
         let c = &self.canvas;
+        // The back, with the tab.
         match design {
             1 => {
-                // Flat: two plain tones, straight edges.
                 let round = (side * 0.04).min(3.);
                 c.fill(at(0.08, 0.2, 0.46, 0.4), shade(0.75), round);
                 c.fill(at(0.08, 0.27, 0.92, 0.83), shade(0.75), round);
-                c.fill(at(0.08, 0.36, 0.92, 0.83), Color { a: opacity, ..color }, round);
             }
             2 => {
-                // Line: an outline with a light fill.
                 let width = (side * 0.05).clamp(1., 6.);
-                let tint = Color { a: opacity * 0.22, ..color };
-                let line = Color { a: opacity, ..color };
-                c.fill(at(0.11, 0.19, 0.5, 0.45), tint, side * 0.07);
-                c.stroke(at(0.11, 0.19, 0.5, 0.45), line, side * 0.07, width);
-                c.fill(at(0.11, 0.28, 0.89, 0.83), tint, side * 0.08);
+                c.fill(at(0.11, 0.19, 0.5, 0.45), Color { a: opacity * 0.22, ..color }, side * 0.07);
+                c.stroke(at(0.11, 0.19, 0.5, 0.45), Color { a: opacity, ..color }, side * 0.07, width);
+            }
+            3 => {
+                c.fill(at(0.09, 0.16, 0.5, 0.5), shade(0.88), side * 0.1);
+                c.fill(at(0.09, 0.25, 0.91, 0.8), shade(0.88), side * 0.1);
+            }
+            6 => {
+                // Block: square, with one strong line around it.
+                let width = (side * 0.045).clamp(1., 5.);
+                c.fill(at(0.1, 0.18, 0.48, 0.4), shade(0.7), 0.);
+                c.stroke(at(0.1, 0.18, 0.48, 0.4), Color { r: 0.05, g: 0.05, b: 0.05, a: opacity }, 0., width);
+                c.fill(at(0.1, 0.28, 0.9, 0.84), shade(0.7), 0.);
+            }
+            7 => {
+                // Pocket: one round shape with a wide tab.
+                c.fill(at(0.08, 0.14, 0.62, 0.5), shade(0.82), side * 0.13);
+                c.fill(at(0.08, 0.24, 0.92, 0.84), shade(0.82), side * 0.13);
+            }
+            _ => {
+                c.fill(at(0.09, 0.16, 0.5, 0.5), shade(0.8), side * 0.09);
+                c.fill(at(0.09, 0.25, 0.91, 0.7), shade(0.8), side * 0.09);
+            }
+        }
+        // What is inside: up to two pictures standing in it. The paper folder always holds two sheets.
+        let front_top = match design {
+            1 => 0.36,
+            2 => 0.4,
+            3 | 7 => 0.39,
+            6 => 0.38,
+            _ => 0.34,
+        };
+        if side >= 40. {
+            let spots = [at(0.18, 0.2, 0.6, 0.78), at(0.4, 0.26, 0.84, 0.78)];
+            c.push(at(0., 0., 1., front_top + 0.05));
+            for (i, spot) in spots.iter().enumerate() {
+                match inside.get(i) {
+                    Some(picture) if i < inside.len() => {
+                        let real = unsafe { picture.GetPixelSize() };
+                        let fit = (spot.w() / real.width as f32).max(spot.h() * 0.6 / real.height as f32);
+                        let (w, h) = ((real.width as f32 * fit).min(spot.w()), real.height as f32 * fit);
+                        let place = rect(spot.l, spot.t, spot.l + w, spot.t + h);
+                        c.fill(place.inset(-1.5, -1.5), white(1.), 2.);
+                        c.push(place);
+                        c.image(picture, rect(spot.l, spot.t, spot.l + real.width as f32 * fit, spot.t + h), opacity);
+                        c.pop();
+                    }
+                    _ if design == 5 => {
+                        c.fill(*spot, white(1.), side * 0.03);
+                        c.stroke(*spot, Color { r: 0., g: 0., b: 0., a: opacity * 0.12 }, side * 0.03, 1.);
+                        for k in 0..3 {
+                            let line = spot.t + side * (0.045 + 0.035 * k as f32);
+                            c.fill(rect(spot.l + side * 0.05, line, spot.r - side * 0.08, line + (side * 0.012).max(1.)), Color { r: 0., g: 0., b: 0., a: opacity * 0.16 }, 0.);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            c.pop();
+        }
+        // The front.
+        match design {
+            1 => c.fill(at(0.08, 0.36, 0.92, 0.83), Color { a: opacity, ..color }, (side * 0.04).min(3.)),
+            2 => {
+                let width = (side * 0.05).clamp(1., 6.);
+                let (tint, line) = (Color { a: opacity * if inside.is_empty() { 0.22 } else { 0.85 }, ..light(0.6) }, Color { a: opacity, ..color });
+                c.fill(at(0.11, 0.28, 0.89, 0.83), if inside.is_empty() { Color { a: opacity * 0.22, ..color } } else { tint }, side * 0.08);
                 c.stroke(at(0.11, 0.28, 0.89, 0.83), line, side * 0.08, width);
                 c.fill(at(0.11, 0.4, 0.89, 0.4 + width / side), line, 0.);
             }
             3 => {
-                // Glass: a see-through front over a solid back.
-                c.fill(at(0.09, 0.16, 0.5, 0.5), shade(0.88), side * 0.1);
-                c.fill(at(0.09, 0.25, 0.91, 0.8), shade(0.88), side * 0.1);
-                c.fill(at(0.22, 0.3, 0.78, 0.46), Color { r: 1., g: 1., b: 1., a: opacity * 0.9 }, side * 0.05);
-                let front = light(0.3);
-                c.fill(at(0.06, 0.39, 0.94, 0.86), Color { a: opacity * 0.82, ..front }, side * 0.12);
-                c.stroke(at(0.06, 0.39, 0.94, 0.86), Color { r: 1., g: 1., b: 1., a: opacity * 0.5 }, side * 0.12, (side * 0.016).max(0.75));
+                if inside.is_empty() {
+                    c.fill(at(0.22, 0.3, 0.78, 0.46), white(0.9), side * 0.05);
+                }
+                c.fill(at(0.06, 0.39, 0.94, 0.86), Color { a: opacity * 0.82, ..light(0.3) }, side * 0.12);
+                c.stroke(at(0.06, 0.39, 0.94, 0.86), white(0.5), side * 0.12, (side * 0.016).max(0.75));
+            }
+            6 => {
+                let width = (side * 0.045).clamp(1., 5.);
+                let ink = Color { r: 0.05, g: 0.05, b: 0.05, a: opacity };
+                c.stroke(at(0.1, 0.28, 0.9, 0.84), ink, 0., width);
+                c.fill(at(0.1, 0.38, 0.9, 0.84), Color { a: opacity, ..color }, 0.);
+                c.stroke(at(0.1, 0.38, 0.9, 0.84), ink, 0., width);
+            }
+            7 => {
+                c.fill(at(0.08, 0.39, 0.92, 0.84), light(0.18), side * 0.13);
+                c.fill(at(0.08, 0.39, 0.92, 0.6), light(0.18), side * 0.03);
+                c.fill(at(0.4, 0.72, 0.6, 0.745), white(0.55), side * 0.0125);
             }
             _ => {
-                // Soft: rounded, with a light edge on top.
-                c.fill(at(0.09, 0.16, 0.5, 0.5), shade(0.8), side * 0.09);
-                c.fill(at(0.09, 0.25, 0.91, 0.7), shade(0.8), side * 0.09);
                 c.fill(at(0.09, 0.34, 0.91, 0.84), light(0.1), side * 0.09);
                 c.fill(at(0.15, 0.375, 0.85, 0.4), light(0.5), side * 0.0125);
             }
         }
+    }
+
+    /// Up to two files of a folder that have a picture to show, for the folder to hold. Looked for on another
+    /// thread, once for each state of the folder; until then, and when there are none, nothing.
+    fn inside_of(&self, path: &str, modified: u64) -> Vec<String> {
+        use std::sync::{Mutex, OnceLock, mpsc};
+        type Found = std::collections::HashMap<String, Vec<String>>;
+        static FOUND: OnceLock<Mutex<Found>> = OnceLock::new();
+        static ASK: OnceLock<Mutex<mpsc::Sender<(String, String, isize)>>> = OnceLock::new();
+        const SHOWN: [&str; 22] = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".psd", ".ai", ".pdf", ".svg", ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".ico", ".eps", ".indd"];
+        let found = FOUND.get_or_init(Default::default);
+        let key = format!("{path}|{modified}");
+        let mut map = found.lock().unwrap();
+        if let Some(names) = map.get(&key) {
+            return names.clone();
+        }
+        if map.len() > 6000 {
+            map.clear();
+        }
+        map.insert(key.clone(), Vec::new());
+        drop(map);
+        let ask = ASK.get_or_init(|| {
+            let (ask, asked) = mpsc::channel::<(String, String, isize)>();
+            std::thread::spawn(move || {
+                while let Ok((key, path, hwnd)) = asked.recv() {
+                    let mut names = Vec::new();
+                    if let Ok(read) = std::fs::read_dir(crate::archive::open_path(&path)) {
+                        for entry in read.flatten().take(400) {
+                            let name = entry.file_name().to_string_lossy().into_owned();
+                            if SHOWN.contains(&extension(&name).as_str()) && !name.starts_with('.') {
+                                names.push(join(&path, &name));
+                                if names.len() == 2 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if !names.is_empty() {
+                        FOUND.get_or_init(Default::default).lock().unwrap().insert(key, names);
+                        unsafe { _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(HWND(hwnd as *mut _)), None, false) };
+                    }
+                }
+            });
+            Mutex::new(ask)
+        });
+        _ = ask.lock().unwrap().send((key, path.to_string(), self.hwnd.0 as isize));
+        Vec::new()
     }
 
     /// The colour in which Kept draws this folder itself, if it does: one that was given a colour, or any plain one unless the
@@ -228,7 +370,7 @@ impl Window {
             return Some(c);
         }
         let (design, accent) = (app().settings.theme.folder, self.look.accent);
-        if design >= 4 || !plain {
+        if design == 4 || !plain {
             return None;
         }
         Some(if design == 2 { accent } else { rgb(FOLDER_YELLOW, 1.) })
@@ -246,7 +388,10 @@ impl Window {
         if item.folder()
             && let Some(c) = self.own_folder(path, path.len() > 3 && item.attributes & (1 | SYSTEM) == 0)
         {
-            self.draw_folder(r, c, opacity);
+            // In the large views a folder holds what is in it, as far as that has a picture.
+            let names = if large && size >= 40. && !self.tab().packed { self.inside_of(path, item.modified) } else { Vec::new() };
+            let pictures: Vec<&ID2D1Bitmap> = names.iter().filter_map(|n| self.picture(n, Some(&Item { name: n.clone(), attributes: 0x80, ..Default::default() }), size, true, false).and_then(|p| p.bitmap.as_ref())).collect();
+            self.draw_folder_as(app().settings.theme.folder, r, c, opacity, &pictures);
             return;
         }
         let picture = (if large { self.picture(path, Some(item), size, true, false) } else { None }).or_else(|| self.picture(path, Some(item), size, false, false)); // the plain icon until the thumbnail is there
@@ -383,7 +528,7 @@ impl Window {
         t.scroll = t.scroll.clamp(0., most);
         self.moving.set(moving);
         // What the mouse is over lights up over a few frames, and what it left fades a little slower.
-        self.lively = app().settings.motion;
+        self.lively = true;
         {
             let mut glow = self.glow.borrow_mut();
             let key = (self.hot.hot, self.hot.index);
@@ -696,11 +841,19 @@ impl Window {
         if look.mac {
             c.fill(rect(8., TOP, self.sidebar - 2., bottom), look.side, look.panel_radius);
             c.stroke(rect(8., TOP, self.sidebar - 2., bottom), look.panel_line, look.panel_radius, 1.);
+            if look.liquid {
+                c.sheen(rect(8., TOP, self.sidebar - 2., bottom), look.panel_radius, look.dark);
+            }
         }
         c.push(rect(0., TOP, self.sidebar, bottom));
         let left = if look.mac { 14. } else { 8. };
         let mut y = TOP + if look.mac { 8. } else { 4. };
+        let mut rows = Vec::new();
+        let mut mark = None;
         for (i, p) in self.places.iter().enumerate() {
+            if self.slot == Some(i) {
+                mark = Some(y);
+            }
             if p.line {
                 c.line(dot(left + 8., y + 8.), dot(self.sidebar - 12., y + 8.), look.line, 1.);
                 y += 17.;
@@ -731,8 +884,15 @@ impl Window {
                 c.icon(glyph::PIN, rect(r.r - 24., y, r.r - 6., r.b), 10., look.faint);
             }
             self.add(Hot::Place, r, i, "");
+            rows.push((i, r.t, r.b));
             y += look.place;
         }
+        if let Some(y) = mark {
+            // Where the folder that is held would land.
+            c.fill(rect(left + 4., y - 2., self.sidebar - 10., y), look.accent, 1.);
+            c.circle(dot(left + 4., y - 1.), 3., look.accent);
+        }
+        *self.place_rows.borrow_mut() = rows;
         c.pop();
         self.add(Hot::PlaceEdge, rect(self.sidebar - 2., TOP, self.sidebar + 6., bottom), 0, "");
     }
@@ -744,6 +904,9 @@ impl Window {
         let panel = rect(g.area.l - g.beside, TOP, g.area.r, g.area.b);
         c.fill(panel, look.panel, look.panel_radius);
         c.stroke(panel, look.panel_line, look.panel_radius, 1.);
+        if look.liquid {
+            c.sheen(panel, look.panel_radius, look.dark);
+        }
         self.add(Hot::List, panel, usize::MAX, "");
         self.paint_above(g, panel);
         if self.is_drop(&t.path) {
@@ -784,8 +947,13 @@ impl Window {
         let first = (((t.scroll - g.top) / g.height).max(0.) as usize) * g.columns;
         let last = ((((t.scroll + g.area.h() - g.top) / g.height).max(0.) as usize + 1) * g.columns).min(count);
         let extensions = app().settings.extensions;
-        for i in first..last {
+        // Those put by hand are drawn last, above the rows, wherever they are.
+        let loose: Vec<usize> = if g.free { (0..count).filter(|&i| g.spot(t, i).is_some()).collect() } else { Vec::new() };
+        for i in (first..last).filter(|i| !loose.contains(i)).chain(loose.iter().copied()) {
             let r = g.place(t, i);
+            if r.b < g.area.t || r.t > g.area.b {
+                continue;
+            }
             if t.drives() {
                 self.paint_drive(i, r);
             } else if g.details {
@@ -1018,6 +1186,9 @@ impl Window {
         let panel = rect(self.width - 8. - self.pane, TOP, self.width - 8., self.height - STATUS);
         c.fill(panel, look.panel, look.panel_radius);
         c.stroke(panel, look.panel_line, look.panel_radius, 1.);
+        if look.liquid {
+            c.sheen(panel, look.panel_radius, look.dark);
+        }
         self.add(Hot::PaneEdge, rect(panel.l - 6., TOP, panel.l + 3., panel.b), 0, "");
         let r = panel.inset(16., 16.);
         let count = t.chosen();
@@ -1196,12 +1367,12 @@ impl Window {
         self.zones.borrow_mut().clear();
         self.add(Hot::Look, all, 0, "");
         c.fill(all, look.scrim, 0.);
-        let card = rect(self.width * 0.08, self.height * 0.06, self.width * 0.92, self.height * 0.94);
+        let card = self.look_card(&path, item);
         c.fill(card, look.card, look.panel_radius);
         c.stroke(card, look.line, look.panel_radius, 1.);
         let details = app().settings.details;
         let r = rect(card.l + 20., card.t + 20., card.r - 20., card.b - if details { 60. } else { 20. });
-        let size = (r.w().max(r.h()).clamp(256., 1600.) / 256.).round() * 256.;
+        let size = (self.width.max(self.height).clamp(256., 1600.) / 256.).round() * 256.;
         let (dimensions, _) = self.paint_peek(&path, item, r, size);
         self.info_button(dot(card.r - 8., card.b - 8.), details);
         if !details {

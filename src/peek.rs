@@ -318,7 +318,9 @@ impl Window {
         } else if let Some(p) = player.as_ref() {
             note(&format!("another file: {} and {path}", p.path));
         }
-        if sound || ours.is_none() {
+        if sound {
+            self.paint_waves(path, stage, ours.map_or(0., |p| p.at()), ours.is_some_and(|p| p.playing()));
+        } else if ours.is_none() {
             self.paint_large(path, item, stage, size);
         }
         if let Some(p) = ours.filter(|_| !sound) {
@@ -351,7 +353,44 @@ impl Window {
             self.add(Hot::Seek, rect(line.l - 6., bar.t, line.r + 6., bar.b), 0, "");
         }
         if playing {
-            self.timer(T_PLAY, 200);
+            self.timer(T_PLAY, if sound { 33 } else { 200 });
+        }
+    }
+
+    /// A sound as bars that move with it: how loud it is just now in the middle, and what was a moment ago to
+    /// both sides. The loudness is read from the file itself, on another thread.
+    fn paint_waves(&self, path: &str, r: Rect, at: f64, playing: bool) {
+        let (c, look) = (&self.canvas, &self.look);
+        let mut waves = self.waves.borrow_mut();
+        if waves.0 != path {
+            let levels = std::sync::Arc::new(Mutex::new(Vec::new()));
+            *waves = (path.to_string(), levels.clone());
+            let path = path.to_string();
+            std::thread::spawn(move || {
+                unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }
+                _ = crate::sound::loudness(&path, |v| levels.lock().unwrap().push(v), || std::sync::Arc::strong_count(&levels) > 1);
+            });
+        }
+        let levels = waves.1.lock().unwrap();
+        let bars = ((r.w() / 9.) as usize).clamp(9, 96) | 1;
+        let (wide, middle) = (r.w() / bars as f32, r.t + r.h() / 2.);
+        let now = at * 20.;
+        let level = |back: f64| -> f32 {
+            let i = now - back;
+            if i < 0. {
+                return 0.;
+            }
+            let (a, b) = (levels.get(i as usize).copied().unwrap_or(0.), levels.get(i as usize + 1).copied().unwrap_or(0.));
+            a + (b - a) * (i.fract() as f32)
+        };
+        for k in 0..bars {
+            let away = (k as isize - bars as isize / 2).unsigned_abs() as f64;
+            // What sounds now is in the middle and runs outward, getting smaller on its way.
+            let fall = 1. - (away / (bars as f64 / 2. + 1.)) as f32;
+            let loud = if at > 0. || playing { level(away * 0.6).powf(0.7) * (0.35 + 0.65 * fall) } else { 0. };
+            let tall = (r.h() * 0.46 * loud).max(1.5);
+            let x = r.l + k as f32 * wide;
+            c.fill(rect(x + wide * 0.22, middle - tall, x + wide * 0.78, middle + tall), alpha(look.accent, 0.45 + 0.55 * fall), wide * 0.28);
         }
     }
 
@@ -378,6 +417,41 @@ impl Window {
         }
         self.timer(T_PLAY, 200);
         self.redraw();
+    }
+
+    /// The space-bar preview plays a video or a sound as soon as it shows.
+    pub fn autoplay(&mut self) {
+        let t = self.tab();
+        let Some(item) = t.focus.and_then(|f| t.items.get(f)) else { return };
+        let path = t.path_of(item);
+        if self.looking && !item.folder() && is_played(&item.name) && self.player.borrow().as_ref().is_none_or(|p| p.path != path || !p.playing()) {
+            self.play();
+        }
+    }
+
+    /// How large the space-bar preview is, which follows what is shown: a video takes the whole window, a sound a
+    /// small card, a page the width of a page, and a picture its own shape.
+    pub(crate) fn look_card(&self, path: &str, item: &Item) -> Rect {
+        let (w, h) = (self.width, self.height);
+        let around = |wide: f32, tall: f32| rect((w - wide) / 2., (h - tall) / 2., (w + wide) / 2., (h + tall) / 2.);
+        let name = item.name.as_str();
+        if item.folder() {
+            return around((w * 0.5).clamp(280., 460.), (h * 0.6).clamp(260., 420.));
+        }
+        if SOUND.contains(&extension(name).as_str()) {
+            return around((w * 0.7).min(620.), (h * 0.6).min(280.));
+        }
+        if is_played(name) {
+            return rect(10., 10., w - 10., h - 10.);
+        }
+        if is_words(name) || is_pdf(name) {
+            return around((w * 0.92).min(900.), h * 0.94);
+        }
+        // A picture: as large as fits, in its own shape.
+        let (room_w, room_h) = (w * 0.9 - 40., h * 0.92 - 40.);
+        let shape = self.shape_of(path, item).unwrap_or(room_w / room_h);
+        let wide = room_w.min(room_h * shape);
+        around(wide.max(240.) + 40., (wide / shape).max(180.) + 40.)
     }
 
     /// A press on the line: go to that moment.

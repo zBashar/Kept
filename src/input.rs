@@ -64,11 +64,17 @@ impl Window {
         let t = self.tab();
         let g = self.grid(t);
         let (x, y) = (p.x - g.area.l - g.left, p.y - g.area.t - g.top + t.scroll);
+        if g.free && g.area.has(p) {
+            // What was put by hand lies on top.
+            if let Some(i) = (0..t.items.len()).rev().find(|&i| g.spot(t, i).is_some() && g.place(t, i).has(p)) {
+                return Some(i);
+            }
+        }
         if !g.area.has(p) || x < 0. || y < 0. || x >= g.columns as f32 * g.width {
             return None;
         }
         let index = (y / g.height) as usize * g.columns + (x / g.width) as usize;
-        (index < t.items.len()).then_some(index)
+        (index < t.items.len() && g.spot(t, index).is_none()).then_some(index)
     }
 
     pub fn scroll_by(&mut self, amount: f32) {
@@ -185,6 +191,7 @@ impl Window {
                 let next = (focus as isize + step).clamp(0, count as isize - 1) as usize;
                 self.select_only(next);
                 self.reveal(next);
+                self.autoplay();
                 return true;
             }
             match key {
@@ -456,6 +463,7 @@ impl Window {
                     self.select_only(focus);
                 }
                 self.looking = !self.looking;
+                self.autoplay();
                 self.redraw();
             }
             return;
@@ -546,6 +554,7 @@ impl Window {
                     self.hold = Hold::Text;
                 }
             }
+            Hot::Place if self.places[hot.index].quick => (self.hold, self.grab) = (Hold::Place, at.y),
             Hot::PlaceEdge => (self.hold, self.grab) = (Hold::Sidebar, at.x - self.sidebar),
             Hot::PaneEdge => (self.hold, self.grab) = (Hold::Pane, at.x + self.pane),
             Hot::ColumnEdge => (self.hold, self.grab) = (Hold::Column, at.x + app().settings.columns[hot.index]),
@@ -626,6 +635,11 @@ impl Window {
                     None => {}
                 }
             }
+            Hold::Place => {
+                if (at.y - self.grab).abs() > 6. || self.slot.is_some() {
+                    self.slot = self.slot_at(at.y, false);
+                }
+            }
             Hold::Sidebar => self.sidebar = (at.x - self.grab).clamp(140., 480f32.min(self.width * 0.5)),
             Hold::Pane => self.pane = (self.grab - at.x).clamp(200., 640f32.min(self.width * 0.5)),
             Hold::Column => app().settings.columns[self.pressed_zone.index] = (self.grab - at.x).clamp(60., 400.),
@@ -686,9 +700,10 @@ impl Window {
         let (l, r, a, b) = (m.l.min(m.r), m.l.max(m.r), m.t.min(m.b), m.t.max(m.b));
         let toggles = down(VK_CONTROL);
         let before = std::mem::take(&mut self.before);
+        let loose: Vec<Option<(f32, f32)>> = if g.free { (0..self.tab().items.len()).map(|i| g.spot(self.tab(), i)).collect() } else { Vec::new() };
         let t = self.tab_mut();
         for (i, item) in t.items.iter_mut().enumerate() {
-            let (x, y) = (g.left + (i % g.columns) as f32 * g.width, g.top + (i / g.columns) as f32 * g.height);
+            let (x, y) = loose.get(i).copied().flatten().unwrap_or((g.left + (i % g.columns) as f32 * g.width, g.top + (i / g.columns) as f32 * g.height));
             let inside = x + 4. < r && x + g.width - 4. > l && y + 4. < b && y + g.height - 4. > a;
             let was = before.contains(&i);
             item.selected = if toggles { inside != was } else { inside || was };
@@ -714,9 +729,18 @@ impl Window {
             (a.settings.sidebar, a.settings.pane) = (self.sidebar, self.pane);
             a.settings.save();
         }
+        if held == Hold::Place
+            && let Some(slot) = self.slot.take()
+        {
+            let path = self.places[was.index].path.clone();
+            if slot != was.index && slot != was.index + 1 {
+                self.place_into(&[path], slot);
+            }
+            return self.redraw();
+        }
         self.hover(at);
         let z = self.zone_at(at);
-        if held == Hold::None && z.hot == was.hot && z.index == was.index {
+        if matches!(held, Hold::None | Hold::Place) && z.hot == was.hot && z.index == was.index {
             self.click(z);
         }
         self.redraw();

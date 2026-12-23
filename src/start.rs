@@ -235,6 +235,8 @@ struct Menu {
     hot: Option<Act>,
     /// Restart or shut down, after the first of two presses.
     armed: Option<usize>,
+    /// Where the window stands when it is fully up.
+    rest: (i32, i32),
 }
 
 thread_local! {
@@ -246,6 +248,27 @@ fn with<R>(f: impl FnOnce(&mut Menu) -> R) -> Option<R> {
 }
 
 const POWER: [&str; 4] = ["Lock", "Sleep", "Restart", "Shut down"];
+/// Their signs in the icon font of Windows.
+const POWER_SIGNS: [u16; 4] = [0xE72E, 0xE708, 0xE777, 0xE7E8];
+
+/// Moves the window from one height to another over some milliseconds, quick at first and slower at the end, one
+/// step for each picture the screen shows.
+fn slide(hwnd: HWND, x: i32, from: i32, to: i32, time: u64) {
+    let began = std::time::Instant::now();
+    loop {
+        let part = (began.elapsed().as_millis() as f32 / time as f32).min(1.);
+        let eased = 1. - (1. - part).powi(3);
+        unsafe {
+            _ = SetWindowPos(hwnd, None, x, from + ((to - from) as f32 * eased).round() as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if part >= 1. {
+                return;
+            }
+            if windows::Win32::Graphics::Dwm::DwmFlush().is_err() {
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+        }
+    }
+}
 
 fn chips() -> Vec<Chip> {
     let mut chips = vec![Chip { name: crate::NAME.into(), target: String::new(), folder: true }];
@@ -304,8 +327,12 @@ impl Menu {
             let centered = crate::switch::number("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "TaskbarAl").unwrap_or(1) != 0;
             let gap = (12. * s) as i32;
             let x = if centered { (area.left + area.right - w) / 2 } else if arabic() { area.right - w - gap } else { area.left + gap };
-            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, area.bottom - h - gap, w, h, SWP_SHOWWINDOW);
+            // It comes up from a little below, as the menu of Windows does.
+            let (y, low) = (area.bottom - h - gap, (24. * s) as i32);
+            self.rest = (x, y);
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y + low, w, h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
             self.canvas.resize();
+            self.paint();
             // Windows gives the keyboard only to the program in front. Being asked for by a key is not always enough for it,
             // so this joins the program that is in front for a moment.
             if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
@@ -317,11 +344,16 @@ impl Menu {
                 _ = AttachThreadInput(own, front, false);
             }
             _ = SetFocus(Some(self.hwnd));
+            slide(self.hwnd, x, y + low, y, 180);
         }
         self.redraw();
     }
 
     fn hide(&mut self) {
+        if self.visible() {
+            let low = (24. * self.canvas.scale()) as i32;
+            slide(self.hwnd, self.rest.0, self.rest.1, self.rest.1 + low, 110);
+        }
         unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
         self.armed = None;
     }
@@ -495,12 +527,14 @@ impl Menu {
         for (i, name) in POWER.iter().enumerate().rev() {
             let armed = self.armed == Some(i);
             let text = if armed { tr("Press again") } else { tr(name) };
-            let wide = c.measure(text, Font::Small) + 26.;
+            let wide = c.measure(text, Font::Small) + 46.;
             let r = rect(x - wide, h - 44., x, h - 12.);
             let over = self.hot == Some(Act::Power(i));
             c.fill(r, if armed { look.danger } else if over { look.hover } else { look.panel }, 16.);
             c.stroke(r, look.panel_line, 16., 1.);
-            c.text_in(text, r, Font::Small, if armed { look.on_accent } else { look.text }, Align::Center, false);
+            let ink = if armed { look.on_accent } else { look.text };
+            c.icon(POWER_SIGNS[i], rect(r.l + 10., r.t, r.l + 30., r.b), 13., if armed { ink } else if i == 3 { look.danger } else { look.dim });
+            c.text_in(text, rect(r.l + 30., r.t, r.r - 12., r.b), Font::Small, ink, Align::Center, false);
             self.zones.push((r, Act::Power(i)));
             x -= wide + 8.;
         }
@@ -645,7 +679,7 @@ pub fn run() {
         _ = DwmSetWindowAttribute(hwnd, windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33), &round as *const _ as *const _, 4);
         let mut look = Look::read(&settings.theme);
         look.solid();
-        let menu = Menu { hwnd, canvas, look, field: Field::default(), all: Vec::new(), shown: Vec::new(), chosen: 0, scroll: 0., uses: HashMap::new(), icons: HashMap::new(), chips: Vec::new(), zones: Vec::new(), hot: None, armed: None };
+        let menu = Menu { hwnd, canvas, look, field: Field::default(), all: Vec::new(), shown: Vec::new(), chosen: 0, scroll: 0., uses: HashMap::new(), icons: HashMap::new(), chips: Vec::new(), zones: Vec::new(), hot: None, armed: None, rest: (0, 0) };
         THE.with(|m| *m.borrow_mut() = Some(menu));
         with(|m| m.refresh());
         MENU.store(hwnd.0 as isize, Ordering::Relaxed);

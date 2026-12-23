@@ -27,6 +27,7 @@ pub mod share;
 pub mod sheet;
 pub mod shell;
 pub mod sound;
+pub mod spots;
 pub mod start;
 pub mod switch;
 pub mod tools;
