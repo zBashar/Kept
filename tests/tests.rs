@@ -233,6 +233,23 @@ fn archives(root: &str) {
     check!(!exists(&out) && !exists(&d2.made[0]) && !exists(&u2.made[0]) && exists(&zip) && exists(&folder));
     let one = job(Kind::Pack, &[&folder], "", &[".zip"]);
     check!(one.made == [join(&f, "عميل Brand.zip")]);
+    // A ZIP opens like a folder: its list, a folder in it, and files brought out of it.
+    let z = &one.made[0];
+    check!(archive::inside(z) == Some((z.clone(), String::new())) && archive::inside(&join(z, "عميل Brand\\deep")) == Some((z.clone(), "عميل Brand/deep".into())));
+    check!(archive::inside(&folder).is_none() && archive::inside(&join(&f, "no.zip\\x")).is_none());
+    let names = |within: &str| archive::list(z, within).map(|l| { let mut n: Vec<String> = l.iter().map(|i| format!("{}{}{}", i.name, if i.folder { "/" } else { "" }, if i.folder { 0 } else { i.size })).collect(); n.sort(); n });
+    println!("in the zip: {:?} {:?}", names(""), names("عميل Brand"));
+    check!(names("").ok() == Some(vec!["عميل Brand/0".to_string()]));
+    check!(names("عميل brand").ok() == Some(vec!["deep/0".to_string(), "empty/0".into(), "شعار.txt20000".into()]));
+    check!(names("عميل Brand/deep").ok() == Some(vec!["nothing.txt0".to_string(), "photo.jpg14".into()]) && names("nowhere").is_err());
+    check!(archive::list(z, "عميل Brand").is_ok_and(|l| l.iter().all(|i| i.folder || i.modified > 130_000_000_000_000_000)));
+    let out = join(&f, "taken");
+    let t = job(Kind::Take, &[&join(z, "عميل Brand\\شعار.txt"), &join(z, "عميل Brand\\deep")], &out, &["copy"]);
+    println!("taken: {:?} {}", t.made, t.note);
+    check!(t.made == [join(&out, "شعار.txt"), join(&out, "deep")] && !t.stopped && t.undo.is_empty());
+    check!(read(&t.made[0]) == read(&join(&folder, "شعار.txt")) && read(&join(&out, "deep\\photo.jpg")) == "already packed" && exists(&join(&out, "deep\\nothing.txt")) && !exists(&join(&out, "empty")));
+    let all = job(Kind::Take, &[&join(z, "عميل Brand")], &join(&f, "taken whole"), &["copy"]);
+    check!(all.made == [join(&f, "taken whole\\عميل Brand")] && same(&folder, &all.made[0]));
     // Windows reads what Kept packed, and Kept reads what Windows packed. Its tar.exe gives up on Arabic names, so plain ones here.
     let tar = |args: &[&str]| std::process::Command::new("C:\\Windows\\System32\\tar.exe").args(args).status().is_ok_and(|s| s.success());
     let plain = join(&f, "plain");

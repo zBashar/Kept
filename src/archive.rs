@@ -428,62 +428,199 @@ pub fn count(from: &str) -> io::Result<usize> {
     entries(&mut File::open(open_path(from))?).map(|e| e.len())
 }
 
-/// Unpacks a ZIP into `folder`, which this makes. `each` is told after every file and answers whether to go on.
-pub fn unzip(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Result<()> {
-    let mut file = File::open(open_path(from))?;
-    let list = entries(&mut file)?;
+/// One file out of the ZIP, checked against its sum.
+fn pull(file: &mut File, e: &Entry, path: &str, buffer: &mut [u8]) -> io::Result<()> {
+    let mut head = [0u8; 30];
+    file.seek(SeekFrom::Start(e.at))?;
+    file.read_exact(&mut head)?;
+    if head[..4] != [0x50, 0x4b, 3, 4] {
+        return Err(other("this ZIP is damaged"));
+    }
+    file.seek(SeekFrom::Current(u16_at(&head, 26) as i64 + u16_at(&head, 28) as i64))?;
+    // Two files with one name in a ZIP: the later one does not replace the first.
+    let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(path))?);
+    let mut sum = flate2::Crc::new();
+    let mut size = 0u64;
+    let packed = BufReader::with_capacity(1 << 18, (&mut *file).take(e.packed));
+    let mut from: Box<dyn Read> = if e.method == 8 { Box::new(flate2::read::DeflateDecoder::new(packed)) } else { Box::new(packed) };
+    loop {
+        let n = from.read(buffer)?;
+        if n == 0 {
+            break;
+        }
+        size += n as u64;
+        if size > e.size {
+            return Err(other("this ZIP is damaged")); // also stops a file that unpacks without end
+        }
+        sum.update(&buffer[..n]);
+        to.write_all(&buffer[..n])?;
+    }
+    drop(from);
+    if size != e.size || sum.sum() != e.crc {
+        return Err(other("this ZIP is damaged"));
+    }
+    let to = to.into_inner().map_err(|e| e.into_error())?;
+    if let Some(time) = file_time(e.date, e.time) {
+        _ = to.set_modified(time);
+    }
+    Ok(())
+}
+
+fn readable(list: &[&Entry]) -> io::Result<()> {
     if list.iter().any(|e| e.flags & 1 != 0) {
         return Err(other("this ZIP is locked with a password, which Kept cannot open yet"));
     }
     if list.iter().any(|e| !matches!(e.method, 0 | 8)) {
         return Err(unknown());
     }
+    Ok(())
+}
+
+fn is_folder(e: &Entry) -> bool {
+    e.name.ends_with(['/', '\\']) || e.attributes & 0x10 != 0 && e.size == 0
+}
+
+/// Unpacks a ZIP into `folder`, which this makes. `each` is told after every file and answers whether to go on.
+pub fn unzip(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Result<()> {
+    let mut file = File::open(open_path(from))?;
+    let list = entries(&mut file)?;
+    readable(&list.iter().collect::<Vec<_>>())?;
     std::fs::create_dir(open_path(folder))?;
     let mut buffer = vec![0u8; 1 << 18];
     let mut made = std::collections::HashSet::new();
     for e in &list {
-        let is_folder = e.name.ends_with(['/', '\\']) || e.attributes & 0x10 != 0 && e.size == 0;
-        let path = place(folder, &e.name, is_folder, &mut made)?;
-        if !is_folder {
-            let mut head = [0u8; 30];
-            file.seek(SeekFrom::Start(e.at))?;
-            file.read_exact(&mut head)?;
-            if head[..4] != [0x50, 0x4b, 3, 4] {
-                return Err(other("this ZIP is damaged"));
-            }
-            file.seek(SeekFrom::Current(u16_at(&head, 26) as i64 + u16_at(&head, 28) as i64))?;
-            // Two files with one name in a ZIP: the later one does not replace the first.
-            let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(&path))?);
-            let mut sum = flate2::Crc::new();
-            let mut size = 0u64;
-            let packed = BufReader::with_capacity(1 << 18, (&mut file).take(e.packed));
-            let mut from: Box<dyn Read> = if e.method == 8 { Box::new(flate2::read::DeflateDecoder::new(packed)) } else { Box::new(packed) };
-            loop {
-                let n = from.read(&mut buffer)?;
-                if n == 0 {
-                    break;
-                }
-                size += n as u64;
-                if size > e.size {
-                    return Err(other("this ZIP is damaged")); // also stops a file that unpacks without end
-                }
-                sum.update(&buffer[..n]);
-                to.write_all(&buffer[..n])?;
-            }
-            drop(from);
-            if size != e.size || sum.sum() != e.crc {
-                return Err(other("this ZIP is damaged"));
-            }
-            let to = to.into_inner().map_err(|e| e.into_error())?;
-            if let Some(time) = file_time(e.date, e.time) {
-                _ = to.set_modified(time);
-            }
+        let path = place(folder, &e.name, is_folder(e), &mut made)?;
+        if !is_folder(e) {
+            pull(&mut file, e, &path, &mut buffer)?;
         }
         if !each() {
             return Err(stopped());
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- a ZIP opened like a folder
+
+/// `C:\Work\Logos.zip\final` is the folder `final` in a ZIP: this answers the ZIP and the place in it, with `/` between the parts.
+pub fn inside(path: &str) -> Option<(String, String)> {
+    let lower = path.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(found) = lower[from..].find(".zip") {
+        let end = from + found + 4;
+        if (end == path.len() || path[end..].starts_with('\\')) && std::fs::metadata(open_path(&path[..end])).is_ok_and(|m| m.is_file()) {
+            return Some((path[..end].to_string(), path[end..].trim_matches('\\').replace('\\', "/")));
+        }
+        from = end;
+    }
+    None
+}
+
+/// One line of a folder in a ZIP.
+pub struct Inside {
+    pub name: String,
+    pub folder: bool,
+    pub size: u64,
+    /// As Windows counts time, or 0.
+    pub modified: u64,
+}
+
+fn parts(name: &str) -> String {
+    name.replace('\\', "/").trim_matches('/').to_string()
+}
+
+/// What is in the folder `within` of a ZIP. Only the list at its end is read, so this is quick for a big one too.
+pub fn list(zip: &str, within: &str) -> io::Result<Vec<Inside>> {
+    let all = entries(&mut File::open(open_path(zip))?)?;
+    let start = if within.is_empty() { String::new() } else { format!("{}/", within.to_lowercase()) };
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    let mut found: Vec<Inside> = Vec::new();
+    let mut missing = !within.is_empty();
+    for e in &all {
+        let name = parts(&e.name);
+        if name.to_lowercase() == within.to_lowercase() {
+            missing = false;
+        }
+        if name.len() <= start.len() || !name.is_char_boundary(start.len()) || name[..start.len()].to_lowercase() != start {
+            continue;
+        }
+        missing = false;
+        let rest = &name[start.len()..];
+        let (first, deeper) = rest.split_once('/').map_or((rest, false), |(f, _)| (f, true));
+        if safe(first).is_none() {
+            continue;
+        }
+        let folder = deeper || is_folder(e);
+        let modified = if deeper { None } else { file_time(e.date, e.time) }.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| (d.as_secs() + 11_644_473_600) * 10_000_000);
+        match seen.get(&first.to_lowercase()) {
+            Some(&at) => {
+                if modified != 0 && found[at].folder {
+                    found[at].modified = modified;
+                }
+            }
+            None => {
+                seen.insert(first.to_lowercase(), found.len());
+                found.push(Inside { name: first.to_string(), folder, size: if folder { 0 } else { e.size }, modified });
+            }
+        }
+    }
+    if missing {
+        return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    Ok(found)
+}
+
+/// How many files `take` would bring out.
+pub fn count_taken(zip: &str, wanted: &[String]) -> usize {
+    let Ok(all) = File::open(open_path(zip)).and_then(|mut f| entries(&mut f)) else { return 0 };
+    all.iter().filter(|e| below(&parts(&e.name), wanted).is_some()).count()
+}
+
+/// The wanted file or folder that `name` is, or lies in.
+fn below<'a>(name: &str, wanted: &'a [String]) -> Option<&'a String> {
+    let lower = name.to_lowercase();
+    wanted.iter().find(|w| {
+        let w = w.to_lowercase();
+        lower == w || lower.len() > w.len() && lower.starts_with(&w) && lower.as_bytes()[w.len()] == b'/'
+    })
+}
+
+/// Brings files and folders out of a ZIP into `folder`, which must be there. `wanted` are places in the ZIP, as `inside` gives them.
+/// Answers where each one is now.
+pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -> bool) -> io::Result<Vec<String>> {
+    let mut file = File::open(open_path(zip))?;
+    let all = entries(&mut file)?;
+    let chosen: Vec<(&Entry, String, &String)> = all.iter().filter_map(|e| {
+        let name = parts(&e.name);
+        below(&name, wanted).map(|w| (e, name, w))
+    }).collect();
+    if chosen.is_empty() {
+        return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    readable(&chosen.iter().map(|c| c.0).collect::<Vec<_>>())?;
+    let mut buffer = vec![0u8; 1 << 18];
+    let mut made = std::collections::HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for (e, name, w) in chosen {
+        // The part of the name from the wanted one on: "a/b/c.txt" wanted as "a/b" lands as "b/c.txt".
+        let keep = w.rfind('/').map_or(0, |i| i + 1);
+        if !name.is_char_boundary(keep) {
+            continue;
+        }
+        let Some(top) = safe(&w[keep..]).map(|p| join(folder, &p[0])) else { continue };
+        if !out.contains(&top) {
+            out.push(top);
+        }
+        let folder_entry = is_folder(e);
+        let path = place(folder, &name[keep..], folder_entry, &mut made)?;
+        if !folder_entry {
+            pull(&mut file, e, &path, &mut buffer)?;
+        }
+        if !each() {
+            return Err(stopped());
+        }
+    }
+    Ok(out)
 }
 
 fn tar() -> std::process::Command {

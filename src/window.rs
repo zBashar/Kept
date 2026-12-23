@@ -52,6 +52,8 @@ pub struct Tab {
     pub query: String,
     /// Search the whole PC, not only this folder.
     pub whole: bool,
+    /// The folder is inside a ZIP: it can be read and copied out of, and nothing else.
+    pub packed: bool,
     pub cancel: Cancel,
     pub watcher: Watcher,
     /// Select these once they are listed.
@@ -986,6 +988,7 @@ impl Window {
         }
         t.query.clear();
         t.whole = false;
+        t.packed = false;
         t.view = view;
         t.items.clear();
         (t.focus, t.anchor, t.scroll, t.scroll_to) = (None, None, 0., 0.);
@@ -1088,7 +1091,7 @@ impl Window {
 
     fn listed(&mut self, mut a: Listing) {
         let Some(index) = self.tabs.iter().position(|t| t.id == a.tab && t.serial == a.serial) else { return };
-        if a.done && !a.search && !a.more && a.error == 0 && app().settings.sizes {
+        if a.done && !a.search && !a.more && !a.packed && a.error == 0 && app().settings.sizes {
             let t = &self.tabs[index];
             let names: Vec<String> = a.items.iter().filter(|i| i.folder() && !i.in_cloud()).map(|i| i.name.clone()).collect();
             if !t.path.is_empty() && !names.is_empty() {
@@ -1097,6 +1100,7 @@ impl Window {
         }
         let t = &mut self.tabs[index];
         t.loading = !a.done;
+        t.packed = a.packed;
         if a.more {
             t.items.append(&mut a.items);
             self.redraw();
@@ -1243,7 +1247,12 @@ impl Window {
         let t = self.tab();
         let Some(item) = t.items.get(index) else { return };
         let path = t.path_of(item);
-        let target = if item.folder() { Some(path.clone()) } else { shell::link_target(&path) };
+        if t.packed && !item.folder() {
+            return self.take(vec![path], "open");
+        }
+        // A ZIP opens like a folder.
+        let zip = !item.folder() && !new_tab && extension(&path) == ".zip";
+        let target = if item.folder() || zip { Some(path.clone()) } else { shell::link_target(&path) };
         match target {
             None => self.later(move |h| shell::open_file(h, &path)),
             Some(target) if new_tab => self.add_tab(&target, false),
@@ -1345,7 +1354,24 @@ impl Window {
         self.redraw();
     }
 
+    /// In a ZIP nothing can be changed. Says so and answers true there.
+    pub fn only_reading(&mut self) -> bool {
+        let packed = self.tab().packed;
+        if packed {
+            self.say(tr("A ZIP can only be looked into and copied from. To change what is in it, unpack it first."), false);
+        }
+        packed
+    }
+
+    /// Brings files out of the ZIP this tab is in, then opens the first or puts them all on the clipboard.
+    pub fn take(&mut self, paths: Vec<String>, then: &str) {
+        self.start(Job { kind: Kind::Take, paths, folder: shell::fresh_temp(), names: vec![then.into()], ..Default::default() });
+    }
+
     pub fn new_folder(&mut self) {
+        if self.only_reading() {
+            return;
+        }
         let t = self.tab();
         if t.path.is_empty() || !t.query.is_empty() {
             return;
@@ -1357,8 +1383,11 @@ impl Window {
     pub fn copy_files(&mut self, cut: bool) {
         let t = self.tab();
         let paths = if t.drives() { Vec::new() } else { t.selected() };
-        if paths.is_empty() {
+        if paths.is_empty() || cut && self.only_reading() {
             return;
+        }
+        if self.tab().packed {
+            return self.take(paths, "copy");
         }
         self.cut.clear();
         if !shell::put_files(&paths, cut) {
@@ -1373,7 +1402,7 @@ impl Window {
 
     pub fn paste_files(&mut self) {
         let folder = self.tab().path.clone();
-        if folder.is_empty() || !self.tab().query.is_empty() {
+        if folder.is_empty() || !self.tab().query.is_empty() || self.only_reading() {
             return;
         }
         let Some((data, paths, cut)) = shell::clipboard_files() else { return };
@@ -1391,7 +1420,7 @@ impl Window {
     pub fn delete_files(&mut self, forever: bool) {
         let t = self.tab();
         let paths = if t.drives() { Vec::new() } else { t.selected() };
-        if !paths.is_empty() {
+        if !paths.is_empty() && !self.only_reading() {
             self.start(Job { kind: if forever { Kind::Destroy } else { Kind::Recycle }, paths, ..Default::default() });
         }
     }
@@ -1413,6 +1442,17 @@ impl Window {
         }
         if !a.note.is_empty() {
             self.say(&a.note, !a.stopped);
+        }
+        if a.job.kind == Kind::Take {
+            if a.job.names.first().is_some_and(|n| n == "open") {
+                if let Some(path) = a.made.first().cloned() {
+                    self.later(move |h| shell::open_file(h, &path));
+                }
+            } else if !a.made.is_empty() {
+                let good = shell::put_files(&a.made, false);
+                self.say(&if good { trf("Copied {} out of the ZIP. Paste it where you want it.", &[&a.made.len().to_string()]) } else { tr("The clipboard is in use by another program. Try again.").to_string() }, good);
+            }
+            return;
         }
         let count = a.undo.len();
         if count > 0 {
@@ -1494,6 +1534,10 @@ impl Window {
     pub fn start_rename(&mut self, index: usize) {
         let t = self.tab();
         let Some(item) = t.items.get(index).filter(|_| !t.drives()) else { return };
+        if t.packed {
+            self.only_reading();
+            return;
+        }
         let extensions = app().settings.extensions;
         let stem = if item.folder() { item.name.as_str() } else { stem(&item.name) };
         let text = if item.folder() || extensions { item.name.clone() } else { stem.into() };

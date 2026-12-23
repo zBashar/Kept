@@ -58,6 +58,8 @@ const UNPACK: u32 = 136;
 const SOUND: u32 = 137;
 const FIND_DOUBLES: u32 = 138;
 const BESIDE: u32 = 139;
+const OPEN_PACKED: u32 = 37;
+const COPY_PACKED: u32 = 38;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
 const SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.2, "Larger"), (1.35, "Largest")];
@@ -267,6 +269,8 @@ impl Window {
                 });
             }
             BESIDE => self.beside(),
+            OPEN_PACKED => self.open_selected(),
+            COPY_PACKED => self.copy_files(false),
             UNDO => self.undo(),
             SELECT_ALL => self.select_all(),
             COPY_PATH => self.copy_path(),
@@ -362,6 +366,13 @@ impl Window {
         let t = self.tab();
         let paths = if on_items { t.selected() } else { Vec::new() };
         if paths.is_empty() && (t.path.is_empty() || !t.query.is_empty()) {
+            return;
+        }
+        if t.packed {
+            // Windows knows nothing about a place inside a ZIP, so this short menu is Kept's own.
+            let lines = vec![line(OPEN_PACKED, tr("Open")).when(!paths.is_empty()), line(COPY_PACKED, &format!("{}\tCtrl+C", tr("Copy"))).when(!paths.is_empty()), gap(), line(SELECT_ALL, &format!("{}\tCtrl+A", tr("Select all")))];
+            let h = self.hwnd;
+            self.later(move |_| choose(h, lines, at));
             return;
         }
         let mut extras = Vec::new();

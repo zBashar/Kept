@@ -14,8 +14,19 @@ use windows::core::*;
 
 impl Window {
     pub fn drag_out(&mut self) {
-        let paths = self.tab().selected();
+        let mut paths = self.tab().selected();
+        let packed = self.tab().packed;
         self.later(move |h| {
+            if packed {
+                // Out of the ZIP first, so that there is a real file to hand over.
+                let Some((zip, _)) = crate::archive::inside(&paths[0]) else { return };
+                let wanted: Vec<String> = paths.iter().filter_map(|p| crate::archive::inside(p)).map(|(_, w)| w).collect();
+                let folder = shell::fresh_temp();
+                match std::fs::create_dir_all(&folder).and_then(|_| crate::archive::take(&zip, &wanted, &folder, || true)) {
+                    Ok(made) => paths = made,
+                    Err(_) => return,
+                }
+            }
             let Some(data) = shell::data_for(&paths) else { return };
             with(h, |w| w.dragging = true);
             // Whoever receives the files moves or copies them. Nothing is deleted here, whatever the answer is.
@@ -69,6 +80,7 @@ impl Target {
                 Hot::Tab | Hot::TabClose => w.tabs[z.index].path.clone(),
                 Hot::Crumb => w.crumbs.borrow().get(z.index).cloned().unwrap_or_default(),
                 Hot::Place => Some(w.places[z.index].path.clone()).filter(|p| !p.starts_with(':')).unwrap_or_default(),
+                Hot::List if w.tab().packed => String::new(),
                 Hot::List => {
                     let area = w.grid(w.tab()).area;
                     if at.y < area.t + 24. {

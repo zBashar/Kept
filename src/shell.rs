@@ -68,6 +68,27 @@ pub fn clipboard_is_ours() -> bool {
     OURS.with_borrow(|o| o.as_ref().is_some_and(|d| unsafe { OleIsCurrentClipboard(d.as_raw()) } == S_OK))
 }
 
+/// A new empty folder for files that are only needed for a moment. Old ones are cleared when Kept starts.
+pub fn fresh_temp() -> String {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    std::env::temp_dir().join("Kept").join(format!("{stamp}-{n}")).to_string_lossy().into_owned()
+}
+
+/// Clears what `fresh_temp` left more than a day ago.
+pub fn clear_temp() {
+    std::thread::spawn(|| {
+        let Ok(all) = std::fs::read_dir(std::env::temp_dir().join("Kept")) else { return };
+        for one in all.flatten() {
+            let old = one.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 86_400);
+            if old {
+                _ = std::fs::remove_dir_all(one.path());
+            }
+        }
+    });
+}
+
 pub fn put_files(paths: &[String], cut: bool) -> bool {
     let Some(data) = data_for(paths) else { return false };
     unsafe {

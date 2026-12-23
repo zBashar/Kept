@@ -81,6 +81,12 @@ Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
 Keys "^t" 2000; Shot "pc"
 Keys "^l"; Keys "c:\windows{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Windows - Kept") "an address can be typed: $($p.MainWindowTitle)"
 Shot "windows"
+New-Item -ItemType Directory C:\Packed\Logos\final -Force | Out-Null; "brief" | Set-Content C:\Packed\Logos\brief.txt; "a" * 5000 | Set-Content C:\Packed\Logos\final\mark.svg
+Compress-Archive -Path C:\Packed\Logos -DestinationPath C:\Packed\Logos.zip -Force
+Keys "^l"; Keys "c:\packed{ENTER}" 2000; Keys "logos.zip" 800; Keys "{ENTER}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Logos.zip - Kept") "a ZIP opens like a folder: $($p.MainWindowTitle)"
+Keys "logos" 800; Keys "{ENTER}" 2000; Shot "zip"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Logos - Kept") "a folder in the ZIP opens: $($p.MainWindowTitle)"
+Keys "brief" 800; Keys "^c" 3000; Check (@(Get-ChildItem "$env:TEMP\Kept\*\brief.txt" -ErrorAction SilentlyContinue).Count -eq 1) "a file is copied out of the ZIP"; Shot "zip-copied"
+Keys "{DELETE}" 1000; Check ((Get-Process Kept).Count -ge 1 -and (Test-Path C:\Packed\Logos.zip)) "nothing in a ZIP can be deleted"
 Keys "^w" 800
 RightClick 500 600; Shot "menu"; Keys "{ESC}" 500; Keys "{ESC}" 500
 Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0

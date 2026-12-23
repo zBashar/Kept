@@ -78,6 +78,8 @@ pub struct Listing {
     pub done: bool,
     /// These come after the ones that arrived before.
     pub more: bool,
+    /// The folder is inside a ZIP.
+    pub packed: bool,
     pub items: Vec<Item>,
 }
 
@@ -367,7 +369,18 @@ pub fn list_in_background(window: Win, message: u32, tab: usize, serial: u32, pa
     std::thread::spawn(move || {
         let _com = Com::start();
         let mut answer = Listing { tab, serial, done: true, ..Default::default() };
-        answer.error = read_folder(&path, hidden, &mut answer.items);
+        match if path.to_ascii_lowercase().contains(".zip") { crate::archive::inside(&path) } else { None } {
+            Some((zip, within)) => {
+                answer.packed = true;
+                let mut types = Types::default();
+                match crate::archive::list(&zip, &within) {
+                    Ok(found) => answer.items.extend(found.into_iter().map(|f| Item { kind: types.of(&f.name, f.folder), name: f.name, attributes: if f.folder { FOLDER } else { 0x80 }, size: f.size, modified: f.modified, ..Default::default() })),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => answer.error = ERROR_PATH_NOT_FOUND.0,
+                    Err(_) => answer.error = ERROR_FILE_CORRUPT.0,
+                }
+            }
+            None => answer.error = read_folder(&path, hidden, &mut answer.items),
+        }
         sort_items(&mut answer.items, by, down);
         window.send(message, 0, answer);
     });

@@ -33,6 +33,8 @@ pub enum Kind {
     Sound,
     /// Every archive into a new folder next to it.
     Unpack,
+    /// Files out of a ZIP that is open like a folder, into `folder`. `names` says what follows: "open" or "copy".
+    Take,
 }
 
 /// The place of a file in the Recycle Bin.
@@ -225,6 +227,7 @@ pub fn run(job: Job) -> Done {
         Kind::Convert => return convert(job),
         Kind::Sound => return sound(job),
         Kind::Pack | Kind::Unpack => return pack(job),
+        Kind::Take => return take(job),
         _ => {}
     }
     let Some((mut done, left)) = crate::copy::fast(&job) else { return run_with_windows(job) };
@@ -446,6 +449,26 @@ fn pack(job: Job) -> Done {
         done.note = said;
     }
     done.undo = done.made.iter().map(|path| Step::Remove { path: path.clone() }).collect();
+    done.job = job;
+    done
+}
+
+/// Out of a ZIP that is open like a folder. All paths are in the same ZIP.
+fn take(job: Job) -> Done {
+    use crate::archive;
+    let mut done = Done::default();
+    let places: Vec<(String, String)> = job.paths.iter().filter_map(|p| archive::inside(p)).collect();
+    if let Some((zip, _)) = places.first().cloned() {
+        let wanted: Vec<String> = places.into_iter().filter(|(z, w)| *z == zip && !w.is_empty()).map(|(_, w)| w).collect();
+        let work = crate::copy::begin(archive::count_taken(&zip, &wanted), tr("Unpacking"));
+        match std::fs::create_dir_all(&job.folder).and_then(|_| archive::take(&zip, &wanted, &job.folder, || work.step())) {
+            Ok(made) => done.made = made,
+            Err(e) => {
+                done.stopped = true;
+                done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped").into() } else { format!("{}: {e}", leaf(&zip)) };
+            }
+        }
+    }
     done.job = job;
     done
 }
