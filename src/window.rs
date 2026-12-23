@@ -1450,7 +1450,13 @@ impl Window {
         if folder.is_empty() || !self.tab().query.is_empty() || self.only_reading() {
             return;
         }
-        let Some((data, paths, cut)) = shell::clipboard_files() else { return };
+        let Some((data, paths, cut)) = shell::clipboard_files() else {
+            // A copied link: the file behind it comes into this folder.
+            if let Some(link) = crate::download::link(&shell::clipboard_text()) {
+                self.start(Job { kind: Kind::Download, folder, names: vec![link], ..Default::default() });
+            }
+            return;
+        };
         if paths.is_empty() {
             self.later(move |h| _ = shell::drop_with_windows(h, &data, &folder));
             return;

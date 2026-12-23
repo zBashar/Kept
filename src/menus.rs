@@ -440,6 +440,8 @@ impl Window {
                 extras.push(line(NEW_FOLDER, tr("New folder")));
                 if shell::clipboard_has_files() {
                     extras.push(line(PASTE, tr("Paste")));
+                } else if crate::download::link(&shell::clipboard_text()).is_some() {
+                    extras.push(line(PASTE, tr("Download the copied link here")));
                 }
                 if !a.undo.is_empty() {
                     extras.push(line(UNDO, tr("Undo")));

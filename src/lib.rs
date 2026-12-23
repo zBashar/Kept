@@ -6,6 +6,7 @@ pub mod archive;
 pub mod base;
 pub mod convert;
 pub mod copy;
+pub mod download;
 pub mod drop;
 pub mod explorer;
 pub mod field;

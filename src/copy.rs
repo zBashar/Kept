@@ -167,6 +167,11 @@ impl Work {
         COPIED.fetch_add(1, Ordering::Relaxed);
         self.going()
     }
+    /// For work that is not counted in files: how far it is, out of what `begin` was told.
+    pub fn at(&self, done: usize) -> bool {
+        COPIED.store(done, Ordering::Relaxed);
+        self.going()
+    }
     pub fn going(&self) -> bool {
         STOP.load(Ordering::Relaxed) == 0
     }

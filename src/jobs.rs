@@ -33,6 +33,8 @@ pub enum Kind {
     Sound,
     /// Every archive into a new folder next to it.
     Unpack,
+    /// The link in `names` into `folder`. Done in download.rs.
+    Download,
     /// Files out of a ZIP that is open like a folder, into `folder`. `names` says what follows: "open" or "copy".
     Take,
 }
@@ -228,6 +230,7 @@ pub fn run(job: Job) -> Done {
         Kind::Sound => return sound(job),
         Kind::Pack | Kind::Unpack => return pack(job),
         Kind::Take => return take(job),
+        Kind::Download => return download(job),
         _ => {}
     }
     let Some((mut done, left)) = crate::copy::fast(&job) else { return run_with_windows(job) };
@@ -447,6 +450,25 @@ fn pack(job: Job) -> Done {
     }
     if !said.is_empty() {
         done.note = said;
+    }
+    done.undo = done.made.iter().map(|path| Step::Remove { path: path.clone() }).collect();
+    done.job = job;
+    done
+}
+
+fn download(job: Job) -> Done {
+    let mut done = Done::default();
+    let work = crate::copy::begin(1000, tr("Downloading"));
+    let address = job.names.first().cloned().unwrap_or_default();
+    match crate::download::fetch(&address, &job.folder, |got, all| if all > 0 { work.at((got * 1000 / all) as usize) } else { work.going() }) {
+        Ok(path) => {
+            done.note = trf("Downloaded {}", &[leaf(&path)]);
+            done.made.push(path);
+        }
+        Err(e) => {
+            done.stopped = true;
+            done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped, nothing was downloaded").into() } else { trf("Could not download: {}", &[&e.to_string()]) };
+        }
     }
     done.undo = done.made.iter().map(|path| Step::Remove { path: path.clone() }).collect();
     done.job = job;

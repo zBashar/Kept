@@ -99,6 +99,26 @@ fn phone(root: &str) {
     check!(put("..%2F..%2Fescape.txt", b"x").starts_with("HTTP/1.1 200") && exists(&join(&f, "in\\escape.txt")) && !exists(&join(&f, "escape.txt")) && !exists(&join(root, "escape.txt")));
     check!(share.told.arrived.lock().unwrap().len() == 3);
     check!(kept::share::clean_name("a/b\\c:d?.txt. ") == "c_d_.txt" && kept::share::clean_name("..") == "file");
+    // A link is downloaded: here from the same little server. The name comes from what the site says.
+    use kept::download::{fetch, link, name_for};
+    make(&join(&f, "down"));
+    let mut heard = (0u64, 0u64);
+    let got = fetch(&format!("{}f/0", share.address), &join(&f, "down"), |done, all| { heard = (done, all); true });
+    println!("download: {got:?} {heard:?}");
+    check!(got.as_deref().ok() == Some(join(&f, "down\\شعار final.txt").as_str()) && read(&join(&f, "down\\شعار final.txt")) == read(&offered[0]) && heard == (25000, 25000));
+    let again = fetch(&format!("{}f/0", share.address), &join(&f, "down"), |_, _| true);
+    check!(again.as_deref().ok() == Some(join(&f, "down\\شعار final (2).txt").as_str()));
+    let missing = fetch(&format!("{}f/9", share.address), &join(&f, "down"), |_, _| true);
+    let stopped = fetch(&format!("{}f/0", share.address), &join(&f, "down"), |_, _| false);
+    println!("download errors: {missing:?} {stopped:?}");
+    check!(missing.is_err_and(|e| e.to_string().contains("404")) && stopped.is_err_and(|e| e.kind() == std::io::ErrorKind::Interrupted));
+    check!(std::fs::read_dir(join(&f, "down")).unwrap().count() == 2); // no half files left
+    let page = job(Kind::Download, &[], &join(&f, "down"), &[&share.address]);
+    println!("download job: {:?} {}", page.made, page.note);
+    check!(page.made.len() == 1 && page.made[0].ends_with(".html") && !page.stopped && page.note.starts_with("Downloaded ") && page.undo.len() == 1);
+    check!(link(" https://example.com/a.png \r\n").as_deref() == Some("https://example.com/a.png") && link("C:\\Work").is_none() && link("https://a.b/c d").is_none() && link("see https://a.b/c").is_none());
+    check!(name_for("attachment; filename=\"Brand Kit.zip\"", "https://x.y/dl?id=4", "") == "Brand Kit.zip" && name_for("", "https://x.y/files/%D8%B4%D8%B9%D8%A7%D8%B1.svg?v=2", "") == "شعار.svg");
+    check!(name_for("", "https://x.y/", "text/html; charset=utf-8") == "download.html" && name_for("", "https://x.y/report", "application/pdf") == "report.pdf" && name_for("attachment; filename=\"..\\..\\evil.exe\"", "", "") == "evil.exe");
     // Closing the card ends it.
     drop(share);
     std::thread::sleep(std::time::Duration::from_millis(300));
