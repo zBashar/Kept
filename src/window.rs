@@ -1583,7 +1583,9 @@ impl Window {
     /// In a ZIP nothing can be changed. Says so and answers true there.
     pub fn only_reading(&mut self) -> bool {
         let packed = self.tab().packed;
-        if packed {
+        if packed && crate::ftp::is(&self.tab().path) {
+            self.say(tr("For now a server can only be looked into and copied from."), false);
+        } else if packed {
             self.say(tr("A ZIP can only be looked into and copied from. To change what is in it, unpack it first."), false);
         }
         packed

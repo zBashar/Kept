@@ -94,6 +94,13 @@ Keys "^l"; Keys "c:\packed{ENTER}" 2000; Keys "logos.zip" 800; Keys "{ENTER}" 20
 Keys "logos" 800; Keys "{ENTER}" 2000; Shot "zip"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Logos - Kept") "a folder in the ZIP opens: $($p.MainWindowTitle)"
 Keys "brief" 800; Keys "^c" 3000; Check (@(Get-ChildItem "$env:TEMP\Kept\*\brief.txt" -ErrorAction SilentlyContinue).Count -eq 1) "a file is copied out of the ZIP"; Shot "zip-copied"
 Keys "{DELETE}" 1000; Check ((Get-Process Kept).Count -ge 1 -and (Test-Path C:\Packed\Logos.zip)) "nothing in a ZIP can be deleted"
+# A server opens like a folder. The small server of the tests plays it.
+$server = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "ftp 2121" -PassThru -WindowStyle Hidden; Start-Sleep 2
+Keys "^l"; Keys "ftp://me:secret@127.0.0.1:2121/{ENTER}" 3000; Shot "ftp"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "ftp://me@127.0.0.1:2121 - Kept") "a server opens like a folder, and the password is not kept in the address: $($p.MainWindowTitle)"
+Keys "{HOME}" 500; Keys "{ENTER}" 3000; Shot "ftp-inside"; $p.Refresh(); Check ($p.MainWindowTitle -like "?????? - Kept") "a folder on the server opens: $($p.MainWindowTitle)"
+Keys "%{UP}" 2500; Keys "read" 800; Keys "^c" 3500; Check (@(Get-ChildItem "$env:TEMP\Kept\*\read me.txt" -ErrorAction SilentlyContinue).Count -eq 1) "a file is copied from the server"
+Keys "^l"; Keys "ftp://nobody@127.0.0.1:2121/{ENTER}" 3000; Shot "ftp-refused"
+$server | Stop-Process -Force -ErrorAction SilentlyContinue
 "F9 = Open: C:\Work\Exports", "Alt+1 = Go up", "F8 = Send to phone" | Set-Content "$env:LOCALAPPDATA\Kept\keys.txt"; Start-Sleep 2
 Keys "{F9}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Exports - Kept") "a shortcut of one's own opens a folder: $($p.MainWindowTitle)"
 Keys "%1" 2000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Work - Kept") "a shortcut of one's own goes up: $($p.MainWindowTitle)"

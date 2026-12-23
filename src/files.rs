@@ -369,6 +369,23 @@ pub fn list_in_background(window: Win, message: u32, tab: usize, serial: u32, pa
     std::thread::spawn(move || {
         let _com = Com::start();
         let mut answer = Listing { tab, serial, done: true, ..Default::default() };
+        if crate::ftp::is(&path) {
+            answer.packed = true;
+            let mut types = Types::default();
+            match crate::ftp::list(&path) {
+                Ok(found) => answer.items.extend(found.into_iter().map(|f| Item { kind: types.of(&f.name, f.folder), name: f.name, attributes: if f.folder { FOLDER } else { 0x80 }, size: f.size, modified: f.modified, ..Default::default() })),
+                Err(e) => {
+                    answer.error = match e.kind() {
+                        std::io::ErrorKind::NotFound => ERROR_PATH_NOT_FOUND.0,
+                        std::io::ErrorKind::PermissionDenied => ERROR_LOGON_FAILURE.0,
+                        _ => ERROR_BAD_NETPATH.0,
+                    }
+                }
+            }
+            sort_items(&mut answer.items, by, down);
+            window.send(message, 0, answer);
+            return;
+        }
         match if path.to_ascii_lowercase().contains(".zip") { crate::archive::inside(&path) } else { None } {
             Some((zip, within)) => {
                 answer.packed = true;

@@ -1430,6 +1430,7 @@ fn shown(i: &Item, extensions: bool) -> &str {
 fn folder_error(code: u32) -> String {
     match WIN32_ERROR(code) {
         ERROR_ACCESS_DENIED => tr("You don't have permission to open this folder.").into(),
+        ERROR_LOGON_FAILURE => tr("The server did not accept the name or password. Write the address as ftp://name:password@server").into(),
         ERROR_PATH_NOT_FOUND | ERROR_FILE_NOT_FOUND | ERROR_INVALID_NAME | ERROR_DIRECTORY => tr("This folder is no longer here.").into(),
         ERROR_NOT_READY => tr("There is no disk in this drive.").into(),
         ERROR_BAD_NETPATH | ERROR_BAD_NET_NAME => tr("The network folder can't be reached.").into(),

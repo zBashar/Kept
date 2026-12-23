@@ -284,6 +284,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Clean up", "ترتيب"),
     ("When a program asks for a file, only Kept shows: choose the file there. Esc cancels, and one button brings the window of Windows instead. On by itself while Kept is in the place of File Explorer.", "عندما يطلب برنامج ملفًا يظهر Kept وحده: اختر الملف فيه. مفتاح Esc يلغي، وزرّ واحد يعيد نافذة Windows. يعمل تلقائيًا ما دام Kept مكان مستكشف الملفات."),
     ("Compare these two folders", "قارن بين هذين المجلدين"),
+    ("For now a server can only be looked into and copied from.", "حاليًا يمكن تصفح الخادم والنسخ منه فقط."),
+    ("The server did not accept the name or password. Write the address as ftp://name:password@server", "لم يقبل الخادم الاسم أو كلمة المرور. اكتب العنوان هكذا: ftp://name:password@server"),
     // The clipboard history
     ("Search what you copied", "ابحث في ما نسخته"),
     ("All", "الكل"),

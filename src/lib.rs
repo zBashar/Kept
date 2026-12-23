@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod archive;
+pub mod ftp;
 pub mod base;
 pub mod clip;
 pub mod convert;

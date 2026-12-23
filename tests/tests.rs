@@ -55,6 +55,105 @@ fn back(d: &Done) -> Done {
 }
 
 /// A phone, played by this test: it opens the page, takes a file and a folder, and sends a file.
+/// A small FTP server for the checks: one folder with an Arabic name, two files. Name "me" with password "secret";
+/// for the name "old" it only knows the listing of older servers.
+fn ftp_server(wanted: u16) -> u16 {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let door = TcpListener::bind(("127.0.0.1", wanted)).unwrap();
+    let port = door.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in door.incoming() {
+            let Ok(mut out) = stream else { break };
+            std::thread::spawn(move || {
+                let mut lines = BufReader::new(out.try_clone().unwrap()).lines();
+                let (mut user, mut at, mut data): (String, String, Option<TcpListener>) = (String::new(), "/".into(), None);
+                _ = out.write_all(b"220-Welcome\r\n220 ready\r\n");
+                while let Some(Ok(line)) = lines.next() {
+                    let (word, rest) = line.split_once(' ').unwrap_or((&line, ""));
+                    let mut send = |d: &mut Option<TcpListener>, bytes: &[u8]| {
+                        _ = out.write_all(b"150 here it comes\r\n");
+                        if let Some((mut to, _)) = d.take().and_then(|d| d.accept().ok()) {
+                            _ = to.write_all(bytes);
+                        }
+                        "226 done".to_string()
+                    };
+                    let answer = match word {
+                        "USER" => {
+                            user = rest.into();
+                            "331 and the password".into()
+                        }
+                        "PASS" => if rest == "secret" { "230 in" } else { "530 no" }.into(),
+                        "CWD" if rest == "/" || rest == "/تصاميم" => {
+                            at = rest.into();
+                            "250 there".into()
+                        }
+                        "CWD" => "550 no such folder".into(),
+                        "PASV" => {
+                            let d = TcpListener::bind("127.0.0.1:0").unwrap();
+                            let p = d.local_addr().unwrap().port();
+                            data = Some(d);
+                            format!("227 Entering Passive Mode (10,9,8,7,{},{})", p / 256, p % 256)
+                        }
+                        "MLSD" if user != "old" => match at.as_str() {
+                            "/" => send(&mut data, "type=cdir;modify=20261223163500; .\r\ntype=dir;modify=20261223163500; تصاميم\r\ntype=file;size=5;modify=20260102030405; read me.txt\r\n".as_bytes()),
+                            _ => send(&mut data, "type=pdir; ..\r\nType=file;Size=19;Modify=20261223163500.123; شعار.txt\r\n".as_bytes()),
+                        },
+                        "LIST" => match at.as_str() {
+                            "/" => send(&mut data, "total 2\r\ndrwxr-xr-x   2 ftp ftp 4096 Dec 23  2025 تصاميم\r\n-rw-r--r--   1 ftp ftp    5 Jan 02 03:04 read me.txt\r\nlrwxrwxrwx   1 ftp ftp    7 Jan 02 03:04 link -> read me.txt\r\n".as_bytes()),
+                            _ => send(&mut data, "12-23-26  04:35PM                   19 شعار.txt\r\n12-23-26  04:35PM       <DIR>          deeper\r\n".as_bytes()),
+                        },
+                        "RETR" if rest == "/read me.txt" => send(&mut data, b"hello"),
+                        "RETR" if rest == "/تصاميم/شعار.txt" => send(&mut data, "شعار من الخادم".as_bytes()),
+                        "RETR" => "550 no such file".into(),
+                        "TYPE" => "200 fine".into(),
+                        "QUIT" => "221 bye".into(),
+                        _ => "500 not known".into(),
+                    };
+                    _ = out.write_all(format!("{answer}\r\n").as_bytes());
+                }
+            });
+        }
+    });
+    port
+}
+
+fn servers(root: &str) {
+    use kept::ftp;
+    let port = ftp_server(0);
+    let home = ftp::typed(&format!("ftp://me:secret@127.0.0.1:{port}/")).unwrap();
+    check!(home == format!("ftp://me@127.0.0.1:{port}"));
+    check!(ftp::typed(&format!(" FTP://me@127.0.0.1:{port}/تصاميم/deeper/ ")).unwrap() == format!("ftp://me@127.0.0.1:{port}\\تصاميم\\deeper"));
+    check!(ftp::typed("C:\\Work").is_none() && ftp::typed("ftp://").is_none() && ftp::typed("ftp://a b").is_none());
+    check!(parent(&join(&home, "تصاميم")) == home && parent(&home).is_empty() && leaf(&home) == home);
+    let found = ftp::list(&home).unwrap();
+    check!(found.len() == 2 && found[0].name == "تصاميم" && found[0].folder && found[1].name == "read me.txt" && !found[1].folder && found[1].size == 5);
+    check!(found[1].modified == 134_117_966_450_000_000); // 2 January 2026, 03:04:05
+    let inside = ftp::list(&join(&home, "تصاميم")).unwrap();
+    check!(inside.len() == 1 && inside[0].name == "شعار.txt" && inside[0].size == 19 && inside[0].modified > 0);
+    check!(ftp::list(&join(&home, "not here")).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+    // Without the password the server says no, and a server that is not there is said to be out of reach.
+    check!(ftp::list(&format!("ftp://you@127.0.0.1:{port}")).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied));
+    check!(ftp::list("ftp://127.0.0.1:1").is_err_and(|e| e.kind() == std::io::ErrorKind::NotConnected));
+    // A file and a whole folder come out, Arabic names and all.
+    let to = join(root, "from the server");
+    make(&to);
+    let made = ftp::take(&[join(&home, "read me.txt"), join(&home, "تصاميم")], &to, || true).unwrap();
+    check!(made == [join(&to, "read me.txt"), join(&to, "تصاميم")]);
+    check!(read(&join(&to, "read me.txt")) == "hello" && read(&join(&to, "تصاميم\\شعار.txt")) == "شعار من الخادم");
+    check!(ftp::take(&[join(&home, "gone.txt")], &to, || true).is_err());
+    // As a job, the way the window asks for it.
+    let d = jobs::run(Job { kind: Kind::Take, paths: vec![join(&home, "read me.txt")], folder: join(root, "taken"), ..Default::default() });
+    check!(!d.stopped && d.made == [join(root, "taken\\read me.txt")]);
+    // An older server, which only has the listing made for people.
+    let old = ftp::typed(&format!("ftp://old:secret@127.0.0.1:{port}")).unwrap();
+    let found = ftp::list(&old).unwrap();
+    check!(found.len() == 3 && found[0].name == "تصاميم" && found[0].folder && found[1].name == "read me.txt" && found[1].size == 5 && found[2].name == "link");
+    check!(found[0].modified == 134_109_216_000_000_000 && found[1].modified > 0); // 23 December 2025
+    let found = ftp::list(&join(&old, "تصاميم")).unwrap();
+    check!(found.len() == 2 && found[0].name == "شعار.txt" && found[0].size == 19 && found[1].name == "deeper" && found[1].folder);
+}
+
 fn phone(root: &str) {
     use std::io::{Read, Write};
     let f = join(root, "phone");
@@ -934,6 +1033,12 @@ fn main() {
         println!("{} {version}", what as i32);
         return;
     }
+    // The small server alone, for the checks that look at the window: `tests.exe ftp 2121`.
+    if given.first().is_some_and(|w| w == "ftp") {
+        ftp_server(given[1].parse().unwrap());
+        std::thread::sleep(std::time::Duration::from_secs(120));
+        return;
+    }
     let root = join(&std::fs::canonicalize(std::env::temp_dir()).unwrap().to_string_lossy().replace("\\\\?\\", ""), &format!("kept-tests-{}", std::process::id()));
     make(&root);
     // Never the settings of the person who runs this.
@@ -950,6 +1055,7 @@ fn main() {
     start_menu();
     clipboard();
     phone(&root);
+    servers(&root);
     println!("packing");
     packing_speed(&root);
     println!("listing");

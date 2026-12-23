@@ -319,6 +319,11 @@ impl Window {
                     }
                     Which::Address => {
                         let typed = self.address.text();
+                        if let Some(server) = crate::ftp::typed(&typed) {
+                            self.focus(None);
+                            self.go(&server);
+                            return true;
+                        }
                         match shell::resolve(&typed, &self.tab().path) {
                             None => {
                                 self.say(&trf("Can't find \"{}\"", &[&typed]), false);
