@@ -143,7 +143,7 @@ fn start_menu() {
     // Each can be found again by what is kept for its icon.
     let parses = |path: &str| unsafe { windows::Win32::UI::Shell::SHCreateItemFromParsingName::<_, _, windows::Win32::UI::Shell::IShellItem>(&windows::core::HSTRING::from(path), None).is_ok() };
     let lost = real.iter().filter(|p| !parses(&p.path)).count();
-    println!("first: {:?} {:?}; not found again: {lost}; the other way: {}", real[0].id, real[0].path, real.iter().filter(|p| !parses(&format!("shell:AppsFolder\\{}", p.id))).count());
+    println!("first: {:?} {:?}; not found again: {lost}", real[0].id, real[0].path);
     check!(lost == 0);
     check!(real.len() >= 5 && real.iter().all(|p| !p.name.is_empty() && !p.id.is_empty()) && real.iter().any(|p| p.name.eq_ignore_ascii_case("notepad")));
 }

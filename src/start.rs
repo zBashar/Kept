@@ -152,7 +152,7 @@ pub fn programs() -> Vec<Program> {
             let Some(item) = one[0].take() else { break };
             let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).map_or(String::new(), owned);
             let id = item.GetDisplayName(SIGDN_PARENTRELATIVEPARSING).map_or(String::new(), owned);
-            let path = item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).map_or(String::new(), owned);
+            let path = format!("shell:AppsFolder\\{id}"); // what Windows finds it by again, for the icon
             let lower = name.to_lowercase();
             // Removal programs and web links to a maker's site only stand in the way.
             if name.is_empty() || id.is_empty() || lower.contains("uninstall") || id.starts_with("http") {
