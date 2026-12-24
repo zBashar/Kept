@@ -93,7 +93,7 @@ fn value(json: &str, key: &str) -> String {
 }
 
 pub fn run() -> i32 {
-    steps::sweep();
+    steps::sweep(false);
     // SETUP_RELEASES is for the tests. Whoever can set it for a run with these rights is an administrator already.
     let releases = std::env::var("SETUP_RELEASES").unwrap_or(about("releases").to_string());
     let mut places = vec![if releases.contains("github.com") { format!("{releases}/latest/download") } else { releases.clone() }];

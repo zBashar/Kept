@@ -331,12 +331,22 @@ fn put(path: &Path, data: &[u8], patient: bool) -> std::io::Result<()> {
     std::fs::write(path, data)
 }
 
-/// Files that stepped aside for a newer one. Those still in use stay until the next time.
-pub fn sweep() {
-    for entry in std::fs::read_dir(home()).into_iter().flatten().flatten() {
-        let file = entry.file_name().to_string_lossy().to_lowercase();
-        if file.contains(".exe.old") || file.ends_with(".new.exe") {
-            _ = std::fs::remove_file(entry.path());
+/// Files that stepped aside for a newer one. Those still in use stay until the next time. `patient`: the program has
+/// just been closed, so they are tried for a few seconds.
+pub fn sweep(patient: bool) {
+    for attempt in 0..if patient { 16 } else { 1 } {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        let mut left = false;
+        for entry in std::fs::read_dir(home()).into_iter().flatten().flatten() {
+            let file = entry.file_name().to_string_lossy().to_lowercase();
+            if file.contains(".exe.old") || file.ends_with(".new.exe") {
+                left |= std::fs::remove_file(entry.path()).is_err();
+            }
+        }
+        if !left {
+            break;
         }
     }
 }
@@ -389,7 +399,7 @@ pub fn machine_install(files: &[(String, Vec<u8>)], keep: bool) -> Done {
     }
     let (program, remover) = (home.join(about("exe")), home.join("Uninstall.exe"));
     put(&remover, &alone().ok_or("the installer cannot read itself")?, !keep).map_err(|e| told("Uninstall.exe", &e))?;
-    sweep();
+    sweep(!keep);
     // The shared folder holds nothing but a note of what the person wants, so everyone who uses the PC may write there.
     _ = std::fs::create_dir_all(shared());
     _ = std::process::Command::new("icacls.exe").arg(shared()).args(["/grant", "*S-1-5-32-545:(OI)(CI)M"]).creation_flags(NO_WINDOW).status();
