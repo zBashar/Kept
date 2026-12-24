@@ -19,7 +19,7 @@ $r = Try-Update; Check ($r -like "2 *") "no server, no harm ($r)"
 $place = "$PWD\program files"; New-Item -ItemType Directory -Force $place | Out-Null
 Copy-Item build\Kept.exe "$place\Kept.exe"
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-function Shut { icacls $place /deny "${me}:(OI)(CI)(W)" | Out-Null }
+function Shut { icacls $place /deny "${me}:(OI)(CI)(WD,AD,WEA,WA)" | Out-Null }
 function Unshut { icacls $place /remove:d $me /t | Out-Null }
 Shut
 $env:KEPT_CHECK_SECONDS = "4"; $env:KEPT_FOLDER = "$PWD\own settings"
