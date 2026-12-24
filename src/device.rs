@@ -44,12 +44,20 @@ pub struct Entry {
 }
 
 const SIZE: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xB725F130_47EF_101A_A5F1_02608C9EEBAC), pid: 12 };
+const FILE_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x41CF5AE0_F75A_4806_BD87_59C7D9248EB9), pid: 100 };
 const MODIFIED: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xB725F130_47EF_101A_A5F1_02608C9EEBAC), pid: 14 };
+
+/// The name with its ending, also where Windows is set to hide endings.
+fn name_of(item: &IShellItem) -> Option<String> {
+    unsafe {
+        let whole = item.cast::<IShellItem2>().and_then(|more| more.GetString(&FILE_NAME)).map(owned).ok().filter(|n| !n.is_empty());
+        whole.or_else(|| item.GetDisplayName(SIGDN_NORMALDISPLAY).map(owned).ok())
+    }
+}
 
 fn entry(item: &IShellItem) -> Option<Entry> {
     unsafe {
-        // The name with its ending, also where Windows is set to hide endings.
-        let name = owned(item.GetDisplayName(SIGDN_PARENTRELATIVEEDITING).or_else(|_| item.GetDisplayName(SIGDN_NORMALDISPLAY)).ok()?);
+        let name = name_of(item)?;
         let path = owned(item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).ok()?);
         let folder = item.GetAttributes(SFGAO_FOLDER | SFGAO_STREAM).is_ok_and(|a| a.contains(SFGAO_FOLDER) && !a.contains(SFGAO_STREAM));
         let (mut size, mut modified) = (0, 0);
@@ -102,7 +110,7 @@ pub fn take(paths: &[String], folder: &str, mut each: impl FnMut() -> bool) -> s
         let to: IShellItem = SHCreateItemFromParsingName(&h(folder), None).map_err(failed)?;
         for path in paths.iter().filter(|p| !p.is_empty()) {
             let from: IShellItem = SHCreateItemFromParsingName(&h(path), None).map_err(failed)?;
-            let name = owned(from.GetDisplayName(SIGDN_PARENTRELATIVEEDITING).or_else(|_| from.GetDisplayName(SIGDN_NORMALDISPLAY)).map_err(failed)?);
+            let name = name_of(&from).unwrap_or_default();
             // One at a time, so that it can be stopped in between and a wrong one does not take the others with it.
             let work: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(failed)?;
             work.SetOperationFlags(FOF_NO_UI | FOF_NOCONFIRMMKDIR | FOF_RENAMEONCOLLISION).map_err(failed)?;
