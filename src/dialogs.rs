@@ -6,7 +6,7 @@ use crate::app::*;
 use crate::base::*;
 use crate::look::*;
 use crate::window::*;
-use crate::words::{tr, trf};
+use crate::words::tr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -192,10 +192,12 @@ pub fn offer(dialog: HWND) {
     let owner = unsafe { GetWindow(dialog, GW_OWNER) }.unwrap_or(dialog);
     let n = unsafe { GetWindowTextW(owner, &mut title) };
     let program = String::from_utf16_lossy(&title[..n.max(0) as usize]);
-    if app().windows.is_empty() {
-        crate::app::open(Request { window: true, paths: Vec::new() });
-    }
-    let Some(window) = app().windows.last().copied() else { return };
+    // A small window of its own, in the folder where a file was last chosen. The windows that are open stay as they are.
+    let folder = Some(app().settings.pick_folder.clone()).filter(|f| is_folder(f)).or_else(|| crate::shell::resolve("shell:Downloads", "")).unwrap_or_default();
+    crate::window::SMALL.set(true);
+    let made = Window::create(vec![(folder, None)]);
+    crate::window::SMALL.set(false);
+    let Some(window) = made else { return bring_back(dialog) };
     // A Save window of the newer kind has its name in a box of its own; what is written there is the name to begin with.
     let (mut save, mut name) = (false, String::new());
     if let Some(field) = name_field(dialog) {
@@ -210,7 +212,11 @@ pub fn offer(dialog: HWND) {
     with(window.hwnd(), |w| {
         w.pick = Some(Pick { dialog: dialog.0 as isize, program, save });
         if save {
-            w.save_name.set(leaf(&name), false);
+            // As in the window of Windows: the name is ready to be typed over, up to its ending.
+            let name = leaf(&name);
+            w.save_name.set(name, false);
+            w.save_name.select(0, stem(name).encode_utf16().count());
+            w.focus(Some(Which::Save));
         }
         w.redraw();
     });
@@ -282,21 +288,17 @@ pub fn give_folder(dialog: HWND, folder: &str) -> bool {
 }
 
 impl Window {
-    /// The strip that says a program is waiting for a file.
+    /// The bar at the bottom of the small window: the name when saving, then the button that does it and Cancel.
     pub(crate) fn paint_pick(&self) {
         let (c, look) = (&self.canvas, &self.look);
         let Some(pick) = &self.pick else { return };
-        let r = rect(8., self.height - STATUS - 48., self.width - 8., self.height - STATUS - 4.);
-        c.fill(r, look.card, look.panel_radius);
-        c.fill(r, alpha(look.accent, 0.16), look.panel_radius);
-        c.stroke(r, look.accent, look.panel_radius, 1.);
-        let mut right = r.r - 8.;
-        for (id, label) in [(1, tr("Back to the window of Windows")), (0, if pick.save { tr("Save here") } else { tr("Use this folder") })] {
-            let wide = c.measure(label, Font::Body) + 24.;
-            let button = rect(right - wide, r.t + 7., right, r.b - 7.);
-            if id == 0 && self.tab().path.is_empty() {
-                continue;
-            }
+        let r = rect(0., self.height - STATUS - 52., self.width, self.height - STATUS);
+        c.fill(r, look.card, 0.);
+        c.fill(rect(r.l, r.t, r.r, r.t + 1.), look.field_line, 0.);
+        let mut right = r.r - 14.;
+        for (id, label) in [(1, tr("Cancel")), (0, if pick.save { tr("Save") } else { tr("Open") })] {
+            let wide = (c.measure(label, Font::Body) + 28.).max(86.);
+            let button = rect(right - wide, r.t + 10., right, r.b - 10.);
             c.fill(button, if id == 0 { look.accent } else if self.is(Hot::Pick, id) { look.hover } else { look.field }, look.radius);
             if id == 1 {
                 c.stroke(button, look.field_line, look.radius, 1.);
@@ -306,18 +308,46 @@ impl Window {
             right = button.l - 8.;
         }
         if pick.save {
-            // The name, to be changed here, and before it what this is about.
-            let field = rect((right - 300.).max(r.l + 120.), r.t + 7., right, r.b - 7.);
+            let words = tr("File name:");
+            let label = c.measure(words, Font::Body) + 12.;
+            let field = rect(r.l + 14. + label, r.t + 10., right - 4., r.b - 10.);
+            c.text_in(words, rect(r.l + 14., r.t, field.l - 8., r.b), Font::Body, look.text, Align::Left, false);
             let editing = self.field == Some(Which::Save);
             self.text_box(field, editing, self.is(Hot::Pick, 2));
             self.add(Hot::Pick, field, 2, "");
             self.save_name.draw(c, look, rect(field.l + 10., field.t + 1., field.r - 8., field.b - 1.), editing && self.active, tr("Name"));
-            let words = if pick.program.is_empty() { tr("Save as:").to_string() } else { trf("{} saves as:", &[&pick.program]) };
-            c.text_in(&words, rect(r.l + 14., r.t, field.l - 10., r.b), Font::Body, look.text, Align::Right, false);
-            return;
         }
-        let words = if pick.program.is_empty() { tr("A program is asking for a file. Double-click it here, or press Enter on it.").to_string() } else { trf("{} is asking for a file. Double-click it here, or press Enter on it.", &[&pick.program]) };
-        c.text(&words, rect(r.l + 14., r.t, right - 8., r.b), Font::Body, look.text);
+    }
+
+    /// The button "Open": the file that is selected, or else the folder that is open (which is what a program that
+    /// asks for a folder, or an older Save window, wants).
+    pub fn pick_open(&mut self) {
+        let chosen = self.tab().selected();
+        match chosen.first() {
+            Some(path) if is_folder(path) => {
+                let path = path.clone();
+                self.go(&path);
+            }
+            Some(path) => {
+                let path = path.clone();
+                self.answer_pick(Some(&path));
+            }
+            None => {
+                let folder = self.tab().path.clone();
+                if folder.is_empty() {
+                    return;
+                }
+                self.answer_pick(Some(&folder));
+            }
+        }
+    }
+
+    /// The small window has done its work and goes.
+    fn pick_done(&mut self) {
+        if self.small {
+            self.later(|h| unsafe { _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) });
+        }
+        self.redraw();
     }
 
     /// Hands the chosen file or folder to the program that asked, or goes back to its own window.
@@ -341,7 +371,7 @@ impl Window {
                 _ = PostMessageW(Some(dialog), WM_COMMAND, WPARAM(2), LPARAM(0));
             },
         }
-        self.redraw();
+        self.pick_done();
     }
 
     /// Saves under the name in the strip, in the folder that is open. The window of Windows gets the whole path and
@@ -363,7 +393,7 @@ impl Window {
             unsafe { _ = SetForegroundWindow(dialog) }
             self.say(tr("That window did not take the file from Kept. Choose it there instead."), false);
         }
-        self.redraw();
+        self.pick_done();
     }
 
     /// The window of Windows after all: it shows again and Kept steps back.
@@ -374,7 +404,7 @@ impl Window {
         if self.field == Some(Which::Save) {
             self.focus(None);
         }
-        self.redraw();
+        self.pick_done();
     }
 
     /// The window that asked is gone: nothing is waiting any more.
@@ -383,6 +413,9 @@ impl Window {
             self.pick = None;
             if self.field == Some(Which::Save) {
                 self.focus(None);
+            }
+            if self.small {
+                self.later(|h| unsafe { _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) });
             }
         }
     }

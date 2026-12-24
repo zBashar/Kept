@@ -234,10 +234,12 @@ Set-Content "$work\chosen in kept.txt" "this came through Kept"
 $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
 $np = Start-Process notepad -PassThru; Start-Sleep 4; Front ($np.MainWindowHandle) | Out-Null; Start-Sleep 1
 Keys "^o" 7000; Shot "pick"
-$k.Refresh(); Check ([St]::GetForegroundWindow() -eq $k.MainWindowHandle) "when Notepad asks for a file, Kept comes forward"
+function Small { $h = [St]::GetForegroundWindow(); $r = New-Object St+RECT; [St]::GetWindowRect($h, [ref]$r) | Out-Null; $t = New-Object Text.StringBuilder 300; [St]::GetWindowText($h, $t, 300) | Out-Null; "$t" -like "* - Kept" -and $h -ne $k.MainWindowHandle -and ($r.Right - $r.Left) -le 980 -and ($r.Bottom - $r.Top) -le 660 -and $r.Left -gt 0 -and $r.Top -gt 0 }
+$k.Refresh(); Check (Small) "when Notepad asks for a file, a small window of Kept comes forward in the middle"
 Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "picked"
 $titles = (Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { $_.MainWindowTitle }) -join " | "
 Check ($titles -like "*chosen in kept*") "the file chosen in Kept opens in Notepad: $titles"
+Check (-not (Small)) "and the small window is gone again"
 # With Esc the window of Windows is back, as if Kept had never come.
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^o" 4000; Keys "{ESC}" 2000; Shot "pick-back"
 $k.Refresh(); Check (-not ((Get-Process notepad | Select-Object -First 1).MainWindowTitle -like "Open*") -and @(Get-Process notepad).Count -ge 1) "Esc cancels, and Notepad goes on"
@@ -245,16 +247,16 @@ Keys "{ESC}" 1000
 # The Save window: Kept comes with the name in its own strip, and "Save here" saves without the window of Windows.
 New-Item -ItemType Directory "$work\Fresh\saved here" -Force | Out-Null
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000
-$k.Refresh(); Check ([St]::GetForegroundWindow() -eq $k.MainWindowHandle) "when Notepad wants to save, Kept comes forward"
-Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-pick"; Click 735 638 4000; Shot "save-done"
+Check (Small) "when Notepad wants to save, a small window of Kept comes forward"
+Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-pick"; Keys "^s" 4000; Shot "save-done"
 Check (Test-Path "$work\Fresh\saved here\chosen in kept.txt") "the file is saved in the folder chosen in Kept, under its own name: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
 Check (-not (Get-Process notepad | Where-Object { $_.MainWindowTitle -like "Save*" })) "and the window of Windows is gone, not waiting"
 # Under a name typed in Kept: click the name, write another one, Enter.
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000
-Click 560 638 800; Keys "^a" 300; Keys "named in kept" 500; Shot "save-name"; Keys "{ENTER}" 4000; Shot "save-named"
+Keys "^a" 300; Keys "named in kept" 500; Shot "save-name"; Keys "{ENTER}" 4000; Shot "save-named"
 Check (@(Get-ChildItem "$work\Fresh\saved here\named in kept*").Count -eq 1) "a name typed in Kept is the name the file gets: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
 # Over a file that is there already: Windows asks whether to replace it, and that question must be in sight.
-Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000; Click 735 638 4000; Shot "save-replace"
+Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000; Keys "{ENTER}" 4000; Shot "save-replace"
 # The question is a window of its own, in front of the Save window it belongs to.
 $front = [St]::FindWindow("#32770", "Confirm Save As"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
 Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen, at $($place.Left), $($place.Top)"

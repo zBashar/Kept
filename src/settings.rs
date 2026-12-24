@@ -38,6 +38,9 @@ pub struct View {
 pub struct Settings {
     pub place: Option<[i32; 4]>,
     pub maximized: bool,
+    /// How large the small window is in which a file is chosen for another program, and where the last one was chosen.
+    pub pick_size: Option<[i32; 2]>,
+    pub pick_folder: String,
     pub hidden: bool,
     pub extensions: bool,
     /// Folders show how much is in them, counted in the background.
@@ -103,6 +106,8 @@ impl Settings {
         let mut s = Settings {
             place: None,
             maximized: false,
+            pick_size: None,
+            pick_folder: String::new(),
             hidden: windows_says(w!("Hidden"), 1),
             extensions: !windows_says(w!("HideFileExt"), 1),
             sizes: false,
@@ -141,6 +146,8 @@ impl Settings {
             let numbers = || value.split(' ').filter_map(|p| p.parse::<i32>().ok()).collect::<Vec<_>>();
             match key {
                 "window" => s.place = numbers().try_into().ok(),
+                "pick" => s.pick_size = numbers().try_into().ok(),
+                "pickfolder" => s.pick_folder = value.to_string(),
                 "maximized" => s.maximized = n != 0,
                 "hidden" => s.hidden = n != 0,
                 "extensions" => s.extensions = n != 0,
@@ -213,6 +220,10 @@ impl Settings {
             put("window", &format!("{x} {y} {w} {h}"));
         }
         put("maximized", on(self.maximized));
+        if let Some([w, h]) = self.pick_size {
+            put("pick", &format!("{w} {h}"));
+        }
+        put("pickfolder", &self.pick_folder);
         put("hidden", on(self.hidden));
         put("extensions", on(self.extensions));
         put("sizes", on(self.sizes));

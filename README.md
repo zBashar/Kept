@@ -91,7 +91,7 @@ The Recycle Bin, This PC, the network with its shared computers, and libraries o
 
 Every change is built and checked on a real Windows machine at GitHub (Windows Server 2025). Some parts were only tried there and not yet in daily use:
 
-- The Open and Save windows of programs were tried with Notepad only. If a program does not take a file from Kept, **Back to the window of Windows** is always there.
+- The Open and Save windows of programs were tried with Notepad only. If a program does not take a file from Kept, More (`···`) > **Choose in the window of Windows instead** is always there.
 - FTP is plain FTP (no FTPS or SFTP), for looking in and copying out, and was tried against a small test server only.
 - Sending to a phone was tried with a pretend phone, not a real one.
 - Video in the preview could not be tried on the test machine, which has no screen or sound card of its own.

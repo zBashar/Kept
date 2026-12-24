@@ -33,6 +33,7 @@ pub(crate) const UPDATE: u32 = 24;
 pub(crate) const TESTS: u32 = 25;
 const REPLACE: u32 = 26;
 const WINDOWS_OWN: u32 = 27;
+const PICK_BACK: u32 = 145;
 pub(crate) const FIND: u32 = 28;
 const OPEN_TAB: u32 = 30;
 const PIN: u32 = 31;
@@ -283,6 +284,12 @@ impl Window {
             line(0, &format!("{} {}", crate::NAME, crate::VERSION)).when(false),
         ];
         drop(a);
+        let mut lines = lines;
+        if self.pick.is_some() {
+            // A program waits for a file: the way to its own window, for when Kept can not finish the job.
+            lines.insert(0, gap());
+            lines.insert(0, line(PICK_BACK, tr("Choose in the window of Windows instead")));
+        }
         let at = self.below(Hot::More);
         self.later(move |h| choose(h, lines, at));
     }
@@ -351,6 +358,7 @@ impl Window {
                     }
                 });
             }
+            PICK_BACK => self.pick_back(),
             WINDOWS_OWN => {
                 let path = self.tab().path.clone();
                 explorer::let_one_through();

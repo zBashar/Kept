@@ -280,6 +280,8 @@ pub struct Window {
     pub search: Field,
     pub rename: Field,
     pub save_name: Field,
+    /// A small window that is only there to choose a file for another program. It closes when that is done.
+    pub small: bool,
     pub field: Option<Which>,
     /// The full path of the file being renamed.
     pub renaming: String,
@@ -483,6 +485,11 @@ fn high(l: LPARAM) -> i32 {
     (l.0 >> 16 & 0xFFFF) as i16 as i32
 }
 
+thread_local! {
+    /// The next window to be made is a small one, for choosing a file.
+    pub static SMALL: Cell<bool> = const { Cell::new(false) };
+}
+
 impl Window {
     // ------------------------------------------------------------ the window itself
 
@@ -518,11 +525,24 @@ impl Window {
             }
             let (h, canvas, holder) = made?;
             let scale = canvas.scale();
-            let (sidebar, pane, preview, mut place, maximized, others) = {
+            let (sidebar, pane, preview, mut place, mut maximized, others) = {
                 let a = app();
                 (a.settings.sidebar, a.settings.pane, a.settings.preview, a.settings.place, a.settings.maximized, a.windows.len())
             };
-            if others > 0 {
+            let small = SMALL.take();
+            if small {
+                // In the middle of the screen the mouse is on, at the size it was last given.
+                use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+                let mut at = POINT::default();
+                _ = GetCursorPos(&mut at);
+                let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                _ = GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut screen);
+                let area = screen.rcWork;
+                let [w, t] = app().settings.pick_size.unwrap_or([(960. * scale) as i32, (620. * scale) as i32]);
+                let (w, t) = (w.clamp(480, (area.right - area.left).max(480)), t.clamp(360, (area.bottom - area.top).max(360)));
+                place = Some([(area.left + area.right - w) / 2, (area.top + area.bottom - t) / 2, w, t]);
+                maximized = false;
+            } else if others > 0 {
                 place = place.map(|[x, y, w, h]| [x + 28 * others as i32, y + 28 * others as i32, w, h]);
             }
             let tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX), 0, 0, 0, 0, Some(h), None, Some(instance), None).unwrap_or_default();
@@ -559,6 +579,7 @@ impl Window {
                 search: Field::default(),
                 rename: Field::default(),
                 save_name: Field::default(),
+                small,
                 field: None,
                 renaming: String::new(),
                 hold: Hold::None,
@@ -603,7 +624,9 @@ impl Window {
             window.dress();
             window.find_places();
             window.open_tabs(open);
-            window.welcome();
+            if !small {
+                window.welcome();
+            }
             let look = window.look;
             *holder.window.borrow_mut() = Some(window);
             app().windows.push(Win::of(h));
@@ -976,6 +999,10 @@ impl Window {
                     if self.field == Some(Which::Rename) {
                         self.end_rename(true);
                     }
+                    if self.small && let Some(pick) = self.pick.take() {
+                        // Closed without choosing: the program is told so, as with Cancel.
+                        _ = PostMessageW(Some(HWND(pick.dialog as *mut _)), WM_COMMAND, WPARAM(2), LPARAM(0));
+                    }
                     self.remember();
                     if jobs::running() > 0 {
                         // Files are still being copied: go out of sight, but finish the work.
@@ -1067,6 +1094,20 @@ impl Window {
     pub fn remember(&mut self) {
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         let mut a = app();
+        if self.small {
+            // Only its own size is kept. The windows of every day stay as they were.
+            let mut r = RECT::default();
+            unsafe {
+                if GetWindowRect(self.hwnd, &mut r).is_ok() && !IsIconic(self.hwnd).as_bool() && !IsZoomed(self.hwnd).as_bool() {
+                    a.settings.pick_size = Some([r.right - r.left, r.bottom - r.top]);
+                }
+            }
+            let folder = self.tab().path.clone();
+            if is_folder(&folder) {
+                a.settings.pick_folder = folder;
+            }
+            return a.settings.save();
+        }
         unsafe {
             _ = GetWindowPlacement(self.hwnd, &mut p);
             a.settings.maximized = p.showCmd == SW_SHOWMAXIMIZED.0 as u32;

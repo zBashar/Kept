@@ -311,4 +311,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Look of the clipboard window", "مظهر نافذة الحافظة"),
     ("Its own colours, background, size and place, or the same look as Kept.", "ألوانها وخلفيتها وحجمها ومكانها الخاصة، أو مظهر Kept نفسه."),
     ("Open its settings", "افتح إعداداتها"),
+    ("File name:", "اسم الملف:"),
+    ("Choose in the window of Windows instead", "اختر في نافذة Windows بدلًا من ذلك"),
+    ("Cancel", "إلغاء"),
+    ("Save", "حفظ"),
 ];

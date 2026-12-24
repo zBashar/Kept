@@ -167,6 +167,10 @@ impl Window {
                 return true;
             }
         }
+        if self.pick.as_ref().is_some_and(|p| p.save) && key == VIRTUAL_KEY(0x53) && down(VK_CONTROL) {
+            self.answer_save();
+            return true;
+        }
         if self.pick.is_some() && key == VK_ESCAPE && self.field.is_none() && !self.looking && self.sheet.is_none() {
             self.answer_pick(None);
             return true;
@@ -807,11 +811,8 @@ impl Window {
             Hot::Play => self.play(),
             Hot::Pick if z.index == 2 => {}
             Hot::Pick if z.index == 0 && self.pick.as_ref().is_some_and(|p| p.save) => self.answer_save(),
-            Hot::Pick if z.index == 0 => {
-                let folder = self.tab().path.clone();
-                self.answer_pick(Some(&folder));
-            }
-            Hot::Pick => self.pick_back(),
+            Hot::Pick if z.index == 0 => self.pick_open(),
+            Hot::Pick => self.answer_pick(None),
             Hot::Leaf => self.pdf_go(z.index),
             Hot::Seek => self.seek(self.mouse.x),
             Hot::Set => self.set(z.index),
