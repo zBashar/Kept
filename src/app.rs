@@ -177,8 +177,14 @@ pub fn nobody_left() {
 
 /// Starts the program again, which is how an update comes into use.
 pub fn restart(hidden: bool) {
-    let arguments = format!("--after {}{}", std::process::id(), if hidden { " --wait" } else { "" });
-    if crate::shell::open_with(None, None, own_path(), &arguments, "") {
+    // Started directly and at once: the shell may start a program a moment later, on a thread of its own, and by
+    // then this copy is gone.
+    let mut new = std::process::Command::new(own_path());
+    new.args(["--after", &std::process::id().to_string()]);
+    if hidden {
+        new.arg("--wait");
+    }
+    if new.spawn().is_ok() {
         window::each(|w| w.remember());
         unsafe { PostQuitMessage(0) }
     }
