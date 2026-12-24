@@ -28,9 +28,11 @@ Check (-not $first.HasExited) "a copy that cannot write beside itself runs and w
 Unshut; Rename-Item "$place\Kept.exe" "Kept.exe.old1"; Copy-Item served\Kept.exe "$place\Kept.exe"; Shut
 foreach ($n in 1..40) { if ($first.HasExited) { break }; Start-Sleep 1 }
 Start-Sleep 4
+"seen: " + ((Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | ForEach-Object { "$($_.ProcessId) [$($_.ExecutablePath)] $($_.CommandLine)" }) -join " | ")
 $now = @(Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | Where-Object { $_.ExecutablePath -eq "$place\Kept.exe" })
 Check ($first.HasExited -and $now.Count -eq 1 -and $now[0].ProcessId -ne $first.Id) "when its file is replaced, as the installer's updater does, it starts again by itself (old one gone: $($first.HasExited), new ones: $($now.Count))"
 Check (Test-Path "$place\Kept.exe.old1") "and it leaves the older file alone"
+if ($now.Count -eq 0) { $again = Start-Process "$place\Kept.exe" "--wait" -PassThru; Start-Sleep 8; "started by hand: exited $($again.HasExited) code $($again.ExitCode)"; if (-not $again.HasExited) { $again.Kill() } }
 $now | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Unshut
 Remove-Item Env:KEPT_CHECK_SECONDS, Env:KEPT_FOLDER
 if ($bad) { exit 1 }
