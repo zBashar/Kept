@@ -425,17 +425,20 @@ fn archives(root: &str) {
     let zip = join(&f, "pack.zip");
     check!(d.made == [zip.clone()] && !d.stopped && d.note == "Made pack.zip");
     // What has no path of its own, such as a phone on a cable, is read and copied by Windows. A ZIP stands in for one.
+    println!("windows lists a place");
     let shown = kept::device::list(&zip).unwrap_or_default();
+    println!("windows listed {}", shown.len());
     let alone = shown.iter().find(|e| e.name == "alone.txt").cloned().unwrap_or_default();
     check!(shown.len() == 2 && !alone.folder && alone.size == 3 && shown.iter().any(|e| e.folder));
     let out = join(&f, "from windows");
     make(&out);
     let got = kept::device::take(&[alone.path.clone()], &out, || true);
+    println!("windows copied: {:?}", got.as_ref().map_err(|e| e.to_string()));
     check!(got.as_ref().is_ok_and(|g| g.len() == 1) && read(&join(&out, "alone.txt")) == "one");
     let phone = format!("{}\\\\\\?\\usb#vid_1#{{6ac27878}}", kept::device::PC);
     check!(kept::device::is(&phone) && parent(&phone).is_empty() && parent(&format!("{phone}\\SID-1\\o2")) == format!("{phone}\\SID-1") && parent(&format!("{phone}\\SID-1")) == phone);
     check!(!kept::device::is("C:\\a") && !kept::device::is(kept::device::PC) && !kept::device::is("::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}"));
-    _ = kept::device::plugged();
+    println!("devices plugged in: {}", kept::device::plugged().len());
     let size = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
     check!(size > 300 && size < 2000); // 20,000 letters that repeat pack well
     println!("zip: {:?}, {size} bytes", archive::count(&zip));
