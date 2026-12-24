@@ -110,9 +110,9 @@ New-Item -ItemType Directory -Force served | Out-Null
 Copy-Item $Setup "served\$Name-Setup.exe"
 $hash = (Get-FileHash "served\$Name-Setup.exe" -Algorithm SHA256).Hash.ToLower()
 $server = Start-Process python "-m http.server 8123 --bind 127.0.0.1 --directory served" -PassThru -WindowStyle Hidden
-Start-Sleep 3
-$answer = try { (Invoke-WebRequest "http://127.0.0.1:8123/$Name-Setup.exe" -UseBasicParsing -Method Head).StatusCode } catch { "$_" }
-Check ($answer -eq 200) "the server on this machine answers: $answer"
+# A program that has only just started for the first time keeps the machine busy, so the server gets a minute.
+function Answers { try { (Invoke-WebRequest "http://127.0.0.1:8123/$Name-Setup.exe" -UseBasicParsing -Method Head -TimeoutSec 3).StatusCode -eq 200 } catch { $false } }
+Check (Wait { Answers } 60) "the server on this machine answers"
 function Offer($version, $sha) { [IO.File]::WriteAllText("$PWD\served\$lower-setup.json", "{`"version`":`"$version`",`"sha256`":`"$sha`"}") }
 $env:SETUP_RELEASES = "http://127.0.0.1:8123"
 $bar = (Get-Process $proc | Where-Object { $_.Path -eq "$home_\$Exe" } | Sort-Object StartTime | Select-Object -First 1).Id
