@@ -153,7 +153,82 @@ pub fn update_from(places: &[String], exe: &str, current: &str) -> (What, String
     (What::Blocked, version)
 }
 
+/// Kept was put on this PC by its installer: it lives where only Windows may write (Program Files), so it can not
+/// replace itself. The installer's own task does the updating there, and Kept starts again when its file has changed.
+pub fn installed() -> bool {
+    static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *INSTALLED.get_or_init(|| {
+        let probe = join(parent(own_path()), &format!("kept-{}.try", std::process::id()));
+        let writable = std::fs::File::create(&probe).is_ok();
+        _ = std::fs::remove_file(&probe);
+        !writable
+    })
+}
+
+/// The size and time of the program's own file. The first call, at the start, is what later ones are held against.
+fn own_file() -> Option<(u64, std::time::SystemTime)> {
+    std::fs::metadata(own_path()).ok().and_then(|m| Some((m.len(), m.modified().ok()?)))
+}
+
+fn started_as() -> Option<(u64, std::time::SystemTime)> {
+    static AT_START: std::sync::OnceLock<Option<(u64, std::time::SystemTime)>> = std::sync::OnceLock::new();
+    *AT_START.get_or_init(own_file)
+}
+
+/// For an installed copy, at its start: notes what its file looks like, and says through a small file whether this
+/// person wants test versions, which is where the installer's task reads it.
+pub fn begin_installed(tests: bool) {
+    if !installed() {
+        return;
+    }
+    started_as();
+    let folder = join(&std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into()), crate::NAME);
+    let mark = join(&folder, "test-versions");
+    if tests {
+        _ = std::fs::create_dir_all(&folder);
+        _ = std::fs::write(&mark, "");
+    } else {
+        _ = std::fs::remove_file(&mark);
+    }
+}
+
+/// Looks for an update of an installed copy. When someone asked, the installer's task is started now and given a
+/// while; otherwise only what that task did by itself is noticed.
+fn look_installed(asked: bool) -> What {
+    let changed = || started_as().is_some() && own_file().is_some_and(|now| Some(now) != started_as());
+    if changed() {
+        return What::Ready;
+    }
+    if !asked {
+        return What::Latest;
+    }
+    use std::os::windows::process::CommandExt;
+    let ran = std::process::Command::new("schtasks.exe").args(["/run", "/tn", "Kept update"]).creation_flags(0x0800_0000).status();
+    if !ran.is_ok_and(|s| s.success()) {
+        return What::Blocked;
+    }
+    // The task asks GitHub, downloads and puts the new program in place. Two minutes are plenty for that.
+    for second in 0..120 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        STAGE.store(if second < 6 { 1 } else { 2 }, Ordering::Relaxed);
+        if changed() {
+            return What::Ready;
+        }
+        // Nothing after half a minute and the task is done: there was nothing new.
+        if second >= 30 && second % 5 == 0 {
+            let still = std::process::Command::new("schtasks.exe").args(["/query", "/tn", "Kept update", "/fo", "csv", "/nh"]).creation_flags(0x0800_0000).output();
+            if still.is_ok_and(|o| !String::from_utf8_lossy(&o.stdout).contains("Running")) {
+                break;
+            }
+        }
+    }
+    if changed() { What::Ready } else { What::Latest }
+}
+
 pub fn sweep_old_versions() {
+    if installed() {
+        return; // there the installer looks after the older files
+    }
     let exe = own_path();
     let start = format!("{}.old", leaf(exe));
     for f in std::fs::read_dir(parent(exe)).into_iter().flatten().flatten() {
@@ -179,6 +254,13 @@ pub fn look(window: Win, message: u32, tests: bool, asked: bool) {
         // next release for everyone.
         if tests {
             places.push(format!("{RELEASES}/download/test"));
+        }
+        if installed() {
+            SIZE.store(0, Ordering::Relaxed);
+            let what = look_installed(asked);
+            BUSY.store(false, Ordering::Relaxed);
+            STAGE.store(0, Ordering::Relaxed);
+            return window.send(message, 0, Answer { what, version: String::new(), asked });
         }
         let (mut what, version) = update_from(&places, own_path(), &current);
         if what == What::Ready {

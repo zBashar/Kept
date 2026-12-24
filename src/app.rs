@@ -284,6 +284,7 @@ pub fn run() {
             crate::start::sync(&settings);
         });
         update::sweep_old_versions();
+        update::begin_installed(app().settings.tests);
         SetTimer(Some(hidden), T_UPDATE, 5000, None);
 
         let mut m = MSG::default();

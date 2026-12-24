@@ -399,6 +399,7 @@ impl Window {
                 let mut a = app();
                 a.settings.tests = !a.settings.tests;
                 a.settings.save();
+                update::begin_installed(a.settings.tests);
             }
             OTHER_FONT => self.later(|h| {
                 let now = app().settings.theme.font.clone();

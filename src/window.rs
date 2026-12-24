@@ -1148,14 +1148,16 @@ impl Window {
                         s.settings.after_update = true;
                         s.settings.save();
                     }
-                    self.say(&trf("Version {} is here. Kept starts again…", &[&a.version]), true);
+                    self.say(&if a.version.is_empty() { tr("The new version is here. Kept starts again…").to_string() } else { trf("Version {} is here. Kept starts again…", &[&a.version]) }, true);
                     self.later(|_| restart(false));
                 }
                 update::What::Ready if here => self.say(&trf("Version {} is ready. Files are still being copied: Kept starts again by itself when that is done.", &[&a.version]), true),
+                update::What::Ready if a.version.is_empty() => self.say(tr("A new version is ready"), true),
                 update::What::Ready => self.say(&trf("Version {} is ready", &[&a.version]), true),
                 update::What::Latest => self.say(tr("This is the newest version"), true),
                 update::What::Unreachable => self.say(tr("Couldn't reach the updates. Try again later."), false),
                 update::What::Refused => self.say(tr("The update was damaged on the way, so it was not used."), false),
+                update::What::Blocked if update::installed() => self.say(tr("The updater that came with Kept's setup did not start. Install Kept again to bring it back."), false),
                 update::What::Blocked => self.say(tr("Windows did not let the update replace Kept.exe in its folder."), false),
             }
         }
