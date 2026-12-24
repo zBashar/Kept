@@ -63,6 +63,7 @@ $p = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 3
 Flip on
 $verb = { (Get-ItemProperty "HKCU:\Software\Classes\Directory\shell" -ErrorAction SilentlyContinue)."(default)" }
 Check ((& $verb) -eq "kept") "the menu turns it on"
+Start-Sleep 3; Check (@(Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | Where-Object { $_.CommandLine -like "*--start*" }).Count -eq 1) "and the helper that catches Windows + E runs with it"
 Start-Process "$work\One"; In-Kept "One" "a folder opened by a program"
 explorer.exe "$work\Three"; In-Kept "Three" "explorer.exe with a folder"
 [S]::Reveal("$work\Two\find me.txt"); In-Kept "Two" "show in folder"; Shot "reveal"
@@ -90,6 +91,7 @@ foreach ($w in [S]::Of("KeptWindow") + [S]::Of("CabinetWClass")) { [S]::PostMess
 Start-Process "$work\Five"; Start-Sleep 3
 Flip off
 Check ($null -eq (& $verb)) "the menu turns it off"
+Start-Sleep 3; Check (@(Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | Where-Object { $_.CommandLine -like "*--start*" }).Count -eq 0) "and the helper for Windows + E ends, so the keys are Windows' own"
 Check (-not (Test-Path "HKCU:\Software\Kept") -and -not (Test-Path "HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}") -and -not (Test-Path "HKCU:\Software\Classes\Directory\shell\kept")) "nothing is left in the registry"
 Start-Process "$work\Six"; $t = Until 8 { @(Titles "CabinetWClass").Count -eq 1 }
 Check ($t -ge 0) "folders open in File Explorer again"

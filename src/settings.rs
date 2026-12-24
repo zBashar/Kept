@@ -60,6 +60,8 @@ pub struct Settings {
     pub details: bool,
     /// The settings were shown once, on the first start.
     pub seen: bool,
+    /// A copy from before Kept took the place of File Explorer by itself was given that once.
+    pub offered: bool,
     /// Windows + E opens Kept, also while File Explorer keeps the folders.
     pub win_e: bool,
     /// Keys that open Kept from anywhere, such as Ctrl+Alt+K. Empty: none.
@@ -101,6 +103,11 @@ fn read_view(text: &str) -> View {
     View { icons: if at(0) <= 0 { at(0).max(-1) } else { at(0).clamp(48, 256) }, sort: Sort::from(at(1)), down: at(2) != 0 }
 }
 
+/// Whether Kept's own folder on this PC was made before that moment (seconds since 1970).
+pub fn older_than(moment: u64) -> bool {
+    std::fs::metadata(folder()).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|d| d.as_secs() < moment)
+}
+
 impl Settings {
     pub fn load() -> Settings {
         let mut s = Settings {
@@ -119,6 +126,7 @@ impl Settings {
             dialogs_chosen: false,
             details: false,
             seen: false,
+            offered: false,
             win_e: false,
             hotkey: String::new(),
             language: String::new(),
@@ -160,6 +168,7 @@ impl Settings {
                 "dialogs" => (s.dialogs, s.dialogs_chosen) = (n != 0, true),
                 "details" => s.details = n != 0,
                 "seen" => s.seen = n != 0,
+                "offered" => s.offered = n != 0,
                 "wine" => s.win_e = n != 0,
                 "hotkey" => s.hotkey = value.to_string(),
                 "language" => s.language = value.to_string(),
@@ -202,7 +211,7 @@ impl Settings {
                 _ => {}
             }
         }
-        let from_before = std::fs::metadata(folder()).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|d| d.as_secs() < 1_798_067_948);
+        let from_before = older_than(1_798_067_948);
         s.tests = early.unwrap_or(tests_before && from_before);
         s
     }
@@ -236,6 +245,7 @@ impl Settings {
         }
         put("details", on(self.details));
         put("seen", on(self.seen));
+        put("offered", on(self.offered));
         put("wine", on(self.win_e));
         put("hotkey", &self.hotkey);
         put("language", &self.language);

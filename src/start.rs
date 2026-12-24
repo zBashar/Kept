@@ -31,8 +31,14 @@ fn version_mark() -> usize {
     crate::VERSION.bytes().fold(7usize, |all, b| all.wrapping_mul(31).wrapping_add(b as usize)) | 1
 }
 
+/// Windows + E belongs to Kept when that is chosen by itself, and always while Kept stands in place of File Explorer:
+/// what Windows is told about the keys is not heeded on every PC, the keys themselves are.
+fn win_e(settings: &Settings) -> bool {
+    settings.win_e || crate::explorer::is_on()
+}
+
 pub fn sync(settings: &Settings) -> bool {
-    let wanted = settings.win_e || !settings.hotkey.is_empty();
+    let wanted = win_e(settings) || !settings.hotkey.is_empty();
     crate::switch::start_with_windows("KeptStart", wanted.then(|| format!("\"{}\" --start", own_path())).as_deref());
     // A helper left over from the version before an update makes room for one of this version.
     unsafe {
@@ -113,14 +119,14 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 /// Takes from the settings what the keys should do. With nothing to do, the helper ends.
 fn read_settings(h: HWND) {
     let settings = Settings::load();
-    WIN_E_ON.store(settings.win_e, Ordering::Relaxed);
+    WIN_E_ON.store(win_e(&settings), Ordering::Relaxed);
     unsafe {
         _ = UnregisterHotKey(Some(h), HOTKEY);
         if let Some(keys) = crate::keys::combination(&settings.hotkey) {
             let held = if keys & crate::keys::CONTROL != 0 { MOD_CONTROL } else { Default::default() } | if keys & crate::keys::SHIFT != 0 { MOD_SHIFT } else { Default::default() } | if keys & crate::keys::ALT != 0 { MOD_ALT } else { Default::default() };
             _ = RegisterHotKey(Some(h), HOTKEY, held | MOD_NOREPEAT, keys & 0xFFFF);
         }
-        if !settings.win_e && settings.hotkey.is_empty() {
+        if !win_e(&settings) && settings.hotkey.is_empty() {
             _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     }

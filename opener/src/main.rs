@@ -38,6 +38,12 @@ fn main() {
     let mut path = std::env::args_os().nth(1).unwrap_or_default().to_string_lossy().trim_matches('"').to_string();
     if path == "--off" {
         switch::off();
+        // The helper that catches Windows + E reads again what is wanted, and ends.
+        unsafe {
+            if let Ok(helper) = FindWindowW(w!("KeptStart"), PCWSTR::null()) {
+                _ = PostMessageW(Some(helper), WM_APP + 4, WPARAM(0), LPARAM(0));
+            }
+        }
         return;
     }
     let window = path == "--window";

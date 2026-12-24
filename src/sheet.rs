@@ -205,9 +205,11 @@ impl Window {
     pub fn welcome(&mut self) {
         let first = {
             let mut a = app();
-            let first = !a.settings.seen;
-            if first {
-                a.settings.seen = true;
+            // Also once for a copy from before version 1.0.1 (out on 24 December 2026, 00:47 world time), where this
+            // was off without anybody having chosen so.
+            let first = !a.settings.seen || (!a.settings.offered && !explorer::is_on() && crate::settings::older_than(1_798_073_219));
+            if !a.settings.seen || !a.settings.offered {
+                (a.settings.seen, a.settings.offered) = (true, true);
                 a.settings.save();
             }
             first
@@ -218,6 +220,8 @@ impl Window {
             self.toggle_sheet();
             if explorer::turn_on() {
                 crate::dialogs::sync(crate::dialogs::wanted());
+                let settings = app().settings.clone();
+                std::thread::spawn(move || crate::start::sync(&settings));
                 if let Some(sheet) = &mut self.sheet {
                     sheet.page = 2;
                 }
@@ -471,6 +475,7 @@ impl Window {
                 let on = !explorer::is_on();
                 let done = if on { explorer::turn_on() } else { explorer::turn_off() };
                 crate::dialogs::sync(crate::dialogs::wanted());
+                helpers();
                 if !done {
                     self.say(tr("Windows did not allow that change, so nothing is different."), false);
                 }
