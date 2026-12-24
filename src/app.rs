@@ -70,6 +70,14 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                 Win::of(window).send(WM_OPEN, 0, request); // the one who asks does not have to wait
                 LRESULT(1)
             }
+            // Asked to leave, by an installer or a tool: the windows remember where they were, then everything ends.
+            // The helper for the keys is a program of its own and is asked the same way (window class "KeptStart").
+            WM_CLOSE => {
+                window::each(|w| w.remember());
+                index::finish();
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
             crate::dialogs::WM_PICK => {
                 crate::dialogs::offer(HWND(w.0 as *mut _));
                 LRESULT(0)

@@ -13,7 +13,21 @@ const FOLDERS: [&str; 2] = ["Software\\Classes\\Directory\\shell", "Software\\Cl
 const NEW_WINDOW: &str = "Software\\Classes\\CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
 const START: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 /// So it can also be turned off in Settings > Apps, even without Kept.
-const LISTED: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kept";
+const LISTED: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KeptSwitch";
+/// Where that line was up to version 1.0.2. The name now belongs to the installed program, if Kept was installed.
+const LISTED_BEFORE: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Kept";
+
+/// The line of the switch from an older version goes. A line the installer wrote under the same name stays.
+fn remove_line_before() -> bool {
+    match read(LISTED_BEFORE, "UninstallString") {
+        Some(command) if command.contains("--off") => {
+            remove(LISTED_BEFORE);
+            false
+        }
+        Some(_) => true, // installed: removing Kept there turns the switch off as well
+        None => false,
+    }
+}
 
 pub fn read(key: &str, name: &str) -> Option<String> {
     let mut value = [0u16; 2048];
@@ -89,10 +103,14 @@ pub fn on(program: &str, opener: &str) -> bool {
     let command = format!("{NEW_WINDOW}\\shell\\opennewwindow\\command");
     ok &= write(&command, "", &format!("\"{opener}\" --window")) && write(&command, "DelegateExecute", "");
     ok &= write(START, "Kept", &format!("\"{program}\" --wait"));
-    write(LISTED, "DisplayName", "Kept in place of File Explorer");
-    write(LISTED, "DisplayIcon", program);
-    write(LISTED, "Publisher", "Bashar");
-    write(LISTED, "UninstallString", &format!("\"{opener}\" --off"));
+    if remove_line_before() {
+        remove(LISTED);
+    } else {
+        write(LISTED, "DisplayName", "Kept in place of File Explorer");
+        write(LISTED, "DisplayIcon", program);
+        write(LISTED, "Publisher", "Bashar");
+        write(LISTED, "UninstallString", &format!("\"{opener}\" --off"));
+    }
     if !ok {
         off();
         return false;
@@ -114,6 +132,7 @@ pub fn off() -> bool {
     remove(NEW_WINDOW);
     remove_value(START, "Kept");
     remove(LISTED);
+    remove_line_before();
     remove(OWN);
     tell();
     program().is_none()
