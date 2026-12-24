@@ -491,6 +491,18 @@ fn take(job: Job) -> Done {
         done.job = job;
         return done;
     }
+    if job.paths.first().is_some_and(|p| crate::device::is(p)) {
+        let work = crate::copy::begin(job.paths.len(), tr("Copying"));
+        match std::fs::create_dir_all(&job.folder).and_then(|_| crate::device::take(&job.paths, &job.folder, || work.step())) {
+            Ok(made) => done.made = made,
+            Err(e) => {
+                done.stopped = true;
+                done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped").into() } else { format!("{}: {e}", leaf(&job.paths[0])) };
+            }
+        }
+        done.job = job;
+        return done;
+    }
     let places: Vec<(String, String)> = job.paths.iter().filter_map(|p| archive::inside(p)).collect();
     if let Some((zip, _)) = places.first().cloned() {
         let wanted: Vec<String> = places.into_iter().filter(|(z, w)| *z == zip && !w.is_empty()).map(|(_, w)| w).collect();

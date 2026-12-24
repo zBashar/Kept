@@ -369,6 +369,18 @@ pub fn list_in_background(window: Win, message: u32, tab: usize, serial: u32, pa
     std::thread::spawn(move || {
         let _com = Com::start();
         let mut answer = Listing { tab, serial, done: true, ..Default::default() };
+        if crate::device::is(&path) {
+            // A phone or camera on a cable: Windows reads it, slowly at times.
+            answer.packed = true;
+            let mut types = Types::default();
+            match crate::device::list(&path) {
+                Ok(all) => answer.items.extend(all.into_iter().map(|e| Item { kind: types.of(&e.name, e.folder), attributes: if e.folder { FOLDER } else { 0 }, size: e.size, modified: e.modified, name: e.name, place: e.path, ..Default::default() })),
+                Err(code) => answer.error = code,
+            }
+            sort_items(&mut answer.items, by, down);
+            window.send(message, 0, answer);
+            return;
+        }
         if crate::net::is(&path) {
             answer.packed = true;
             let mut types = Types::default();
@@ -724,6 +736,8 @@ pub fn drives_in_background(window: Win, message: u32) {
             item.place = root;
             drives.push(item);
         }
+        // Phones and cameras on a cable come after the disks.
+        drives.extend(crate::device::plugged().into_iter().map(|e| Item { attributes: FOLDER, name: e.name, place: e.path, ..Default::default() }));
         window.send(message, 0, drives);
     });
 }

@@ -75,7 +75,7 @@ impl Tab {
         crate::bin::is(&self.path)
     }
     pub fn path_of(&self, i: &Item) -> String {
-        if self.drives() {
+        if self.drives() || (crate::device::is(&self.path) && self.query.is_empty()) {
             i.place.clone()
         } else if crate::net::root(&self.path) && self.query.is_empty() {
             format!("\\\\{}", i.name)
@@ -1181,6 +1181,9 @@ impl Window {
         if crate::net::root(path) {
             return tr("Network").into();
         }
+        if crate::device::is(path) {
+            return Some(crate::device::name(path)).filter(|n| !n.is_empty()).unwrap_or_else(|| tr("Device").into());
+        }
         if path.len() <= 3
             && let Some(d) = app().drives.iter().find(|d| same_path(&d.place, path))
         {
@@ -1678,6 +1681,8 @@ impl Window {
             self.say(tr("Open a shared folder first: files live inside those."), false);
         } else if self.tab().bin() {
             self.say(tr("In the Recycle Bin a file can be restored or deleted for good. Restore it to work with it."), false);
+        } else if packed && crate::device::is(&self.tab().path) {
+            self.say(tr("For now a phone or camera can only be looked into and copied from."), false);
         } else if packed && crate::ftp::is(&self.tab().path) {
             self.say(tr("For now a server can only be looked into and copied from."), false);
         } else if packed {

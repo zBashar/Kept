@@ -120,7 +120,7 @@ fn ours(place: &str) -> Option<String> {
     if crate::bin::is(place) {
         return Some(crate::bin::BIN.to_string());
     }
-    if crate::net::is(place) {
+    if crate::net::is(place) || crate::device::is(place) {
         return Some(place.to_string());
     }
     // Gallery shows the pictures: so does the Pictures folder. The list of libraries is nearest to This PC, and one

@@ -322,4 +322,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("Version {} is here. Kept starts again…", "وصل الإصدار {}. سيُعاد تشغيل Kept…"),
     ("Version {} is ready. Files are still being copied: Kept starts again by itself when that is done.", "الإصدار {} جاهز. ما زال نسخ الملفات جاريًا: سيُعاد تشغيل Kept تلقائيًّا عند انتهائه."),
     ("Kept is now version {}", "Kept الآن بالإصدار {}"),
+    ("Device", "جهاز"),
+    ("For now a phone or camera can only be looked into and copied from.", "حاليًّا يمكن فقط تصفّح الهاتف أو الكاميرا والنسخ منهما."),
 ];

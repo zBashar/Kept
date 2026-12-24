@@ -99,6 +99,9 @@ fn trimmed(path: &str) -> &str {
 
 /// The folder above, "" above a drive or a network share.
 pub fn parent(path: &str) -> &str {
+    if let Some(above) = crate::device::parent(path) {
+        return above;
+    }
     let p = trimmed(path);
     if p.len() <= 3 {
         return "";
