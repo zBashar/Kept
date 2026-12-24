@@ -240,7 +240,7 @@ fn names() {
     check!(patterned("#-*-###", "a", 12).as_deref() == Some("12-a-012") && patterned("plain", "a", 1).is_none());
     check!(join("C:\\", "a") == "C:\\a" && join("C:\\a", "b") == "C:\\a\\b");
     check!(parent("C:\\a\\b") == "C:\\a" && parent("C:\\a") == "C:\\" && parent("C:\\").is_empty());
-    check!(parent("\\\\server\\share\\a") == "\\\\server\\share" && parent("\\\\server\\share").is_empty());
+    check!(parent("\\\\server\\share\\a") == "\\\\server\\share" && parent("\\\\server\\share") == "\\\\server" && parent("\\\\server") == kept::net::NETWORK);
     check!(leaf("C:\\a\\b.txt") == "b.txt" && leaf("C:\\") == "C:\\");
     check!(extension("Poster.PNG") == ".png" && extension(".gitignore").is_empty() && extension("v1. final").is_empty());
     check!(stem("a.b.psd") == "a.b");

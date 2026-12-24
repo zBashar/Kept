@@ -81,9 +81,9 @@ Check (@(Titles "CabinetWClass").Count -eq 0 -and (Titles "KeptWindow") -contain
 # A survey of the places that are not plain folders: where does each one open while Kept is in File Explorer's place?
 Compress-Archive -Path "$work\One" -DestinationPath "$work\Packed.zip" -Force
 New-SmbShare -Name "KeptShare" -Path "$work" -ErrorAction SilentlyContinue | Out-Null
-foreach ($place in "shell:MyComputerFolder", "shell:RecycleBinFolder", "shell:NetworkPlacesFolder", "shell:Libraries", "shell:::{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}", "shell:Downloads", "shell:UsersFilesFolder", "shell:Desktop", "shell:ControlPanelFolder", "shell:AppsFolder", "shell:PrintersFolder", "$work\Packed.zip", "\\localhost\KeptShare", "\\localhost", "$env:APPDATA\Microsoft\Windows\Libraries\Pictures.library-ms") {
+foreach ($place in "shell:MyComputerFolder", "shell:RecycleBinFolder", "shell:NetworkPlacesFolder", "shell:Libraries", "shell:::{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}", "shell:Downloads", "shell:UsersFilesFolder", "shell:Desktop", "shell:ControlPanelFolder", "shell:AppsFolder", "shell:PrintersFolder", "$work\Packed.zip", "open:$work\Packed.zip", "\\localhost\KeptShare", "\\localhost", "$env:APPDATA\Microsoft\Windows\Libraries\Pictures.library-ms") {
   foreach ($w in [S]::Of("KeptWindow") + [S]::Of("CabinetWClass")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
-  Start-Process explorer.exe "`"$place`""; Start-Sleep 6
+  if ($place -like "open:*") { Start-Process $place.Substring(5) } else { Start-Process explorer.exe "`"$place`"" }; Start-Sleep 6
   "PLACE $place -> Kept: $((Titles 'KeptWindow') -join ', ') | File Explorer: $((Titles 'CabinetWClass') -join ', ')"
 }
 foreach ($w in [S]::Of("KeptWindow") + [S]::Of("CabinetWClass")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 1

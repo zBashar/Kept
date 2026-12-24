@@ -125,10 +125,10 @@ fn ours(place: &str) -> Option<String> {
     }
     // Gallery shows the pictures: so does the Pictures folder. The list of libraries is nearest to This PC, and one
     // library opens as the folder it saves into.
-    if place.eq_ignore_ascii_case("::{E88865EA-0E1C-4E20-9AA6-EDCD0212C87C}") {
+    if place.to_ascii_uppercase().ends_with("::{E88865EA-0E1C-4E20-9AA6-EDCD0212C87C}") {
         return crate::shell::resolve("shell:My Pictures", "");
     }
-    if place.eq_ignore_ascii_case("::{031E4825-7B94-4DC3-B131-E946B44C8DD5}") {
+    if place.to_ascii_uppercase().ends_with("::{031E4825-7B94-4DC3-B131-E946B44C8DD5}") {
         return Some(String::new());
     }
     if place.to_ascii_lowercase().ends_with(".library-ms") {

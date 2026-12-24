@@ -85,7 +85,7 @@ The first list of a whole disk takes a few minutes, once. After that it keeps it
 
 More (`···`) > "Use Kept in place of File Explorer". Folders opened anywhere, Windows + E and the folder button on the taskbar then open Kept. It changes only settings of the signed-in person, and the same line takes all of them back. So does "Kept in place of File Explorer" in Settings > Apps. Turn it off before deleting Kept. If Kept is missing or does not answer, the folder opens in File Explorer.
 
-These stay with Windows: the taskbar, the desktop and Start, the Recycle Bin, Control Panel and other places that are not real folders. The Open and Save windows of programs have a switch of their own, in Settings > Windows.
+The Recycle Bin, This PC, the network with its shared computers, and libraries open in Kept too. These stay with Windows, because they are not places with files: the taskbar, the desktop and Start, Control Panel, Printers, the list of installed apps, and phones or cameras plugged in by cable. The Open and Save windows of programs have a switch of their own, in Settings > Windows.
 
 ## Good to know
 
@@ -97,7 +97,7 @@ Every change is built and checked on a real Windows machine at GitHub (Windows S
 - Video in the preview could not be tried on the test machine, which has no screen or sound card of its own.
 - Not tried: Windows 10, screens zoomed above 100%, a second monitor.
 - RAR files locked with a password, or made in the newest RAR 7 way, are left to Windows.
-- Network, phone and zip folders inside "This PC" open only by their address or in File Explorer.
+- The network was tried with one shared folder on the test machine itself, not between two computers.
 - Folder colours show only in Kept.
 - Screen readers can't read the window yet.
 - The exe is not code-signed, so SmartScreen may ask before the first run.
