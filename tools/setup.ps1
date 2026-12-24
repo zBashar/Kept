@@ -6,8 +6,9 @@
 # The same script tries the installer of each of our programs:
 #   setup.ps1 <Name-Setup.exe> <Name.exe> -Name Dockt -Class Dockt -Taskbar
 # -Class is the window the running program has. -Taskbar adds what only a program that puts Windows' taskbar away needs.
+# -OwnStart: the program decides itself what starts with Windows, the installer has no box for it.
 # -Gone lists places in the registry that removal must leave empty. -Settings is the folder of the settings.
-param([string]$Setup, [string]$Loose, [string]$Name = "Dockt", [string]$Class = $Name, [switch]$Taskbar, [string[]]$Gone = @(), [string]$Exe = "$Name.exe", [string]$Settings = "$env:LOCALAPPDATA\$Name")
+param([string]$Setup, [string]$Loose, [string]$Name = "Dockt", [string]$Class = $Name, [switch]$Taskbar, [switch]$OwnStart, [string[]]$Gone = @(), [string]$Exe = "$Name.exe", [string]$Settings = "$env:LOCALAPPDATA\$Name")
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -92,7 +93,7 @@ Check ((Get-Item $remover).Length -lt 1MB) "the uninstaller is small: $((Get-Ite
 Check ((Listed "DisplayName") -eq $Name) "Settings > Apps lists it"
 Check ((Listed "DisplayVersion") -match "^\d+\.\d+\.\d+") "with its version: $(Listed 'DisplayVersion')"
 Check ((Listed "UninstallString") -eq "`"$remover`"") "and with the way to remove it"
-Check ((Started) -eq "`"$home_\$Exe`"") "it starts with Windows, from Program Files now"
+if (-not $OwnStart) { Check ((Started) -eq "`"$home_\$Exe`"") "it starts with Windows, from Program Files now" }
 Check (Test-Path $link) "the Start menu has it"
 Check ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq "$home_\$Exe") "and that opens the installed program"
 Check (Task) "a task of Windows keeps it up to date"
@@ -108,6 +109,8 @@ Copy-Item $Setup "served\$Name-Setup.exe"
 $hash = (Get-FileHash "served\$Name-Setup.exe" -Algorithm SHA256).Hash.ToLower()
 $server = Start-Process python "-m http.server 8123 --bind 127.0.0.1 --directory served" -PassThru -WindowStyle Hidden
 Start-Sleep 3
+$answer = try { (Invoke-WebRequest "http://127.0.0.1:8123/$Name-Setup.exe" -UseBasicParsing -Method Head).StatusCode } catch { "$_" }
+Check ($answer -eq 200) "the server on this machine answers: $answer"
 function Offer($version, $sha) { [IO.File]::WriteAllText("$PWD\served\$lower-setup.json", "{`"version`":`"$version`",`"sha256`":`"$sha`"}") }
 $env:SETUP_RELEASES = "http://127.0.0.1:8123"
 $bar = (Get-Process $proc | Where-Object { $_.Path -eq "$home_\$Exe" } | Sort-Object StartTime | Select-Object -First 1).Id
@@ -134,7 +137,7 @@ Check ($again -eq 0) "installing again over the running program works, without a
 Check (Wait { (Running) -ge 1 } 15) "the program runs again afterwards"
 Check (Wait { Away } 15) "with the taskbar of Windows away"
 Check (Test-Path "$own\mine.txt") "the settings folder is as it was"
-Check ($null -eq (Started)) "someone who turned off starting with Windows keeps it off"
+if (-not $OwnStart) { Check ($null -eq (Started)) "someone who turned off starting with Windows keeps it off" }
 Check (@(Get-ChildItem $home_).Count -eq 2) "no old files are left lying: $((Get-ChildItem $home_).Name -join ', ')"
 
 # ---- removing, with the program running
@@ -162,7 +165,7 @@ Check (Back) "the taskbar still shows"
 $quiet = Run $Setup "/quiet /nostart"
 Check ($quiet -eq 0 -and (Test-Path "$home_\$Exe")) "installing without a window"
 Check ((Bar) -eq 0) "/nostart leaves the program closed"
-Check ((Started) -eq "`"$home_\$Exe`"") "a first install starts with Windows"
+if (-not $OwnStart) { Check ((Started) -eq "`"$home_\$Exe`"") "a first install starts with Windows" }
 Copy-Item $remover "$env:TEMP\Uninstall.exe"
 $stray = Run "$env:TEMP\Uninstall.exe" "/quiet"
 Check ($stray -ne 0 -and (Test-Path "$home_\$Exe")) "a stray copy of the uninstaller removes nothing"

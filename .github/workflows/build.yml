@@ -150,7 +150,7 @@ jobs:
         env:
           KEPT_QUIET: 1 # the settings do not open by themselves on the first start
           SETUP_DIRECT: 1 # the installer opens the bar itself, so that the line above reaches it
-        run: ./tools/setup.ps1 build\Kept-Setup.exe build\Kept.exe -Name Kept -Class KeptHome -Gone HKCU:\Software\Kept, HKCU:\Software\Classes\Directory\shell\kept
+        run: ./tools/setup.ps1 build\Kept-Setup.exe build\Kept.exe -Name Kept -Class KeptHome -OwnStart -Gone HKCU:\Software\Kept, HKCU:\Software\Classes\Directory\shell\kept
   setup-publish:
     needs: [build, publish, setup-test]
     runs-on: ubuntu-24.04

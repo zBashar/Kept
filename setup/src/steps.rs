@@ -187,9 +187,9 @@ fn windows_of_program() -> Vec<(HWND, u32)> {
 }
 
 /// Every running copy of the program: what runs from the program's folder, what has the program's window, and what
-/// runs from the same file as one of those (a program may have a helper). Never this one. What cannot be opened
+/// runs from the same file as one of those or as one of `also` (a program may have a helper). Never this one. What cannot be opened
 /// belongs to someone else on the PC.
-fn running() -> Vec<(HANDLE, PathBuf)> {
+fn running(also: &[PathBuf]) -> Vec<(HANDLE, PathBuf)> {
     let (home, windows) = (home(), windows_of_program());
     let mut all: Vec<(HANDLE, PathBuf, u32)> = Vec::new();
     unsafe {
@@ -209,7 +209,8 @@ fn running() -> Vec<(HANDLE, PathBuf)> {
         }
         _ = CloseHandle(list);
     }
-    let with_window: Vec<PathBuf> = all.iter().filter(|p| windows.iter().any(|w| w.1 == p.2)).map(|p| p.1.clone()).collect();
+    let mut with_window: Vec<PathBuf> = all.iter().filter(|p| windows.iter().any(|w| w.1 == p.2)).map(|p| p.1.clone()).collect();
+    with_window.extend(also.iter().cloned());
     let mut found = Vec::new();
     for (process, path, _) in all {
         if path.parent().is_some_and(|p| same(p, &home)) || with_window.iter().any(|w| same(w, &path)) {
@@ -224,7 +225,7 @@ fn running() -> Vec<(HANDLE, PathBuf)> {
 /// Asks the program to close, wherever it runs from, and waits until it has. What does not leave is ended.
 /// Says where the copies that ran had their files.
 fn close_program() -> Vec<PathBuf> {
-    let waiting = running();
+    let waiting = running(&[]);
     unsafe {
         for (window, _) in windows_of_program() {
             _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -240,7 +241,22 @@ fn close_program() -> Vec<PathBuf> {
             _ = CloseHandle(*process);
         }
     }
-    waiting.into_iter().map(|w| w.1).collect()
+    let known: Vec<PathBuf> = waiting.iter().map(|w| w.1.clone()).collect();
+    // A program may start a helper again while it closes. Whatever is there now is ended without being asked.
+    for _ in 0..3 {
+        let late = running(&known);
+        if late.is_empty() {
+            break;
+        }
+        for (process, _) in late {
+            unsafe {
+                _ = TerminateProcess(process, 1);
+                WaitForSingleObject(process, 3000);
+                _ = CloseHandle(process);
+            }
+        }
+    }
+    known
 }
 
 /// Opens the program as the person, never as an administrator: that is why Explorer is asked to do it when this
