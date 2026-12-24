@@ -100,7 +100,7 @@ pub fn take(paths: &[String], folder: &str, mut each: impl FnMut() -> bool) -> s
     let mut made = Vec::new();
     unsafe {
         let to: IShellItem = SHCreateItemFromParsingName(&h(folder), None).map_err(failed)?;
-        for path in paths {
+        for path in paths.iter().filter(|p| !p.is_empty()) {
             let from: IShellItem = SHCreateItemFromParsingName(&h(path), None).map_err(failed)?;
             let name = owned(from.GetDisplayName(SIGDN_PARENTRELATIVEEDITING).or_else(|_| from.GetDisplayName(SIGDN_NORMALDISPLAY)).map_err(failed)?);
             // One at a time, so that it can be stopped in between and a wrong one does not take the others with it.

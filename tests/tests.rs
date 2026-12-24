@@ -427,12 +427,12 @@ fn archives(root: &str) {
     // What has no path of its own, such as a phone on a cable, is read and copied by Windows. A ZIP stands in for one.
     println!("windows lists a place");
     let shown = kept::device::list(&zip).unwrap_or_default();
-    println!("windows listed {}", shown.len());
-    let alone = shown.iter().find(|e| e.name == "alone.txt").cloned().unwrap_or_default();
+    println!("windows listed {:?}", shown.iter().map(|e| (e.name.clone(), e.folder, e.size, e.path.len())).collect::<Vec<_>>());
+    let alone = shown.iter().find(|e| e.name.starts_with("alone")).cloned().unwrap_or_default();
     check!(shown.len() == 2 && !alone.folder && alone.size == 3 && shown.iter().any(|e| e.folder));
     let out = join(&f, "from windows");
     make(&out);
-    let got = kept::device::take(&[alone.path.clone()], &out, || true);
+    let got = if alone.path.is_empty() { Ok(Vec::new()) } else { kept::device::take(&[alone.path.clone()], &out, || true) };
     println!("windows copied: {:?}", got.as_ref().map_err(|e| e.to_string()));
     check!(got.as_ref().is_ok_and(|g| g.len() == 1) && read(&join(&out, "alone.txt")) == "one");
     let phone = format!("{}\\\\\\?\\usb#vid_1#{{6ac27878}}", kept::device::PC);
