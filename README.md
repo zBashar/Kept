@@ -85,7 +85,7 @@ The first list of a whole disk takes a few minutes, once. After that it keeps it
 
 More (`···`) > "Use Kept in place of File Explorer". Folders opened anywhere, Windows + E and the folder button on the taskbar then open Kept. It changes only settings of the signed-in person, and the same line takes all of them back. So does "Kept in place of File Explorer" in Settings > Apps. Turn it off before deleting Kept. If Kept is missing or does not answer, the folder opens in File Explorer.
 
-The Recycle Bin, This PC, the network with its shared computers, and libraries open in Kept too. These stay with Windows, because they are not places with files: the taskbar, the desktop and Start, Control Panel, Printers, the list of installed apps, and phones or cameras plugged in by cable. The Open and Save windows of programs have a switch of their own, in Settings > Windows.
+The Recycle Bin, This PC, the network with its shared computers, and libraries open in Kept too. These stay with Windows, because they are not places with files: the taskbar, the desktop and Start, Control Panel, Printers and the list of installed apps. Phones and cameras plugged in by cable still open in File Explorer too, for now. The Open and Save windows of programs have a switch of their own, in Settings > Windows.
 
 ## Good to know
 
