@@ -24,3 +24,6 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Its own root, also inside a repository whose program is a workspace.
+[workspace]
