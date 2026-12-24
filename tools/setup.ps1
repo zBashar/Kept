@@ -176,7 +176,7 @@ Get-Process $proc | Sort-Object StartTime | Select-Object -First 1 | Stop-Proces
 $gone = Run $remover "/quiet /all"
 Check ($gone -eq 0) "removing without a window"
 Check (Wait { -not (Test-Path $home_) } 20) "the folder of the program is gone again"
-Check (-not (Test-Path $own)) "and with /all the settings too"
+Check (Wait { -not (Test-Path $own) } 15) "and with /all the settings too"
 Check (Wait { Back } 15) "THE TASKBAR OF WINDOWS IS BACK after a killed bar and a removal"
 
 # ---- the window in Arabic, only to look at

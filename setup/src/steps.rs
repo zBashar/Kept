@@ -315,9 +315,16 @@ fn make_shortcut(target: &Path, at: &Path) -> Result<()> {
 }
 
 /// Puts `data` at `path`. A file that is in use cannot be written over, but it can step aside under another name.
-fn put(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    if std::fs::write(path, data).is_ok() {
-        return Ok(());
+/// `patient`: the program has just been closed, and Windows may hold its file a moment longer. Then it is tried for a
+/// few seconds first, so that no old file is left lying without need.
+fn put(path: &Path, data: &[u8], patient: bool) -> std::io::Result<()> {
+    for attempt in 0..if patient { 16 } else { 1 } {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        if std::fs::write(path, data).is_ok() {
+            return Ok(());
+        }
     }
     let ticks = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     std::fs::rename(path, format!("{}.old{ticks}", path.to_string_lossy()))?;
@@ -378,10 +385,10 @@ pub fn machine_install(files: &[(String, Vec<u8>)], keep: bool) -> Done {
     }
     std::fs::create_dir_all(&home).map_err(|e| told(&home.to_string_lossy(), &e))?;
     for (file, data) in files {
-        put(&home.join(file), data).map_err(|e| told(file, &e))?;
+        put(&home.join(file), data, !keep).map_err(|e| told(file, &e))?;
     }
     let (program, remover) = (home.join(about("exe")), home.join("Uninstall.exe"));
-    put(&remover, &alone().ok_or("the installer cannot read itself")?).map_err(|e| told("Uninstall.exe", &e))?;
+    put(&remover, &alone().ok_or("the installer cannot read itself")?, !keep).map_err(|e| told("Uninstall.exe", &e))?;
     sweep();
     // The shared folder holds nothing but a note of what the person wants, so everyone who uses the PC may write there.
     _ = std::fs::create_dir_all(shared());
@@ -508,7 +515,13 @@ pub fn remove(all: bool) -> Done {
     }
     if all {
         if let Some(settings) = settings() {
-            _ = std::fs::remove_dir_all(settings);
+            // What the program started may live a moment longer than the program and hold files there.
+            for _ in 0..40 {
+                if std::fs::remove_dir_all(&settings).is_ok() || !settings.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
         }
     }
     if elevated() { machine_remove() } else { as_administrator("/machine /remove /quiet") }
