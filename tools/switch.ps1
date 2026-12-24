@@ -72,8 +72,9 @@ $before = @(Titles "KeptWindow").Count
 [S]::keybd_event(0x5B,0,0,0); [S]::keybd_event(0x45,0,0,0); [S]::keybd_event(0x45,0,2,0); [S]::keybd_event(0x5B,0,2,0); Start-Sleep 3
 Check (@(Titles "KeptWindow").Count -eq $before + 1 -and @(Titles "CabinetWClass").Count -eq 0) "Windows + E opens another window of Kept ($((Titles 'KeptWindow') -join ', '); explorer $((Titles 'CabinetWClass') -join ', '))"
 foreach ($w in [S]::Of("KeptWindow")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 2
-Check (@(Get-Process Kept -ErrorAction SilentlyContinue).Count -eq 1) "Kept stays ready after its last window closes"
-"memory while waiting " + [int]((Get-Process Kept).WorkingSet64 / 1MB) + " MB, private " + [int]((Get-Process Kept).PrivateMemorySize64 / 1MB) + " MB"
+$main = @(Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | Where-Object { $_.CommandLine -notlike "*--start*" })
+Check ($main.Count -eq 1) "Kept stays ready after its last window closes"
+"memory while waiting " + [int]((Get-Process -Id $main[0].ProcessId).WorkingSet64 / 1MB) + " MB, private " + [int]((Get-Process -Id $main[0].ProcessId).PrivateMemorySize64 / 1MB) + " MB"
 Start-Process "$work\Four"; In-Kept "Four" "a folder while Kept waits"
 Get-Process Kept | Stop-Process -Force; Start-Sleep 1
 Start-Process "$work\Five"; In-Kept "Five" "a folder while Kept is not running"

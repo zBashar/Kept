@@ -248,15 +248,16 @@ Keys "{ESC}" 1000
 New-Item -ItemType Directory "$work\Fresh\saved here" -Force | Out-Null
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000
 Check (Small) "when Notepad wants to save, a small window of Kept comes forward"
+$t = New-Object Text.StringBuilder 300; [St]::GetWindowText([St]::GetForegroundWindow(), $t, 300) | Out-Null; Check ("$t" -eq "Downloads - Kept") "and saving begins in Downloads: $t"
 Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-pick"; Keys "^s" 4000; Shot "save-done"
 Check (Test-Path "$work\Fresh\saved here\chosen in kept.txt") "the file is saved in the folder chosen in Kept, under its own name: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
 Check (-not (Get-Process notepad | Where-Object { $_.MainWindowTitle -like "Save*" })) "and the window of Windows is gone, not waiting"
 # Under a name typed in Kept: click the name, write another one, Enter.
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000
-Keys "^a" 300; Keys "named in kept" 500; Shot "save-name"; Keys "{ENTER}" 4000; Shot "save-named"
+Keys "^a" 300; Keys "named in kept" 500; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-name"; Keys "^s" 4000; Shot "save-named"
 Check (@(Get-ChildItem "$work\Fresh\saved here\named in kept*").Count -eq 1) "a name typed in Kept is the name the file gets: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
 # Over a file that is there already: Windows asks whether to replace it, and that question must be in sight.
-Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000; Keys "{ENTER}" 4000; Shot "save-replace"
+Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 4000; Shot "save-replace"
 # The question is a window of its own, in front of the Save window it belongs to.
 $front = [St]::FindWindow("#32770", "Confirm Save As"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
 Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen, at $($place.Left), $($place.Top)"

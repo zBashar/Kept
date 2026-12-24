@@ -192,12 +192,6 @@ pub fn offer(dialog: HWND) {
     let owner = unsafe { GetWindow(dialog, GW_OWNER) }.unwrap_or(dialog);
     let n = unsafe { GetWindowTextW(owner, &mut title) };
     let program = String::from_utf16_lossy(&title[..n.max(0) as usize]);
-    // A small window of its own, in the folder where a file was last chosen. The windows that are open stay as they are.
-    let folder = Some(app().settings.pick_folder.clone()).filter(|f| is_folder(f)).or_else(|| crate::shell::resolve("shell:Downloads", "")).unwrap_or_default();
-    crate::window::SMALL.set(true);
-    let made = Window::create(vec![(folder, None)]);
-    crate::window::SMALL.set(false);
-    let Some(window) = made else { return bring_back(dialog) };
     // A Save window of the newer kind has its name in a box of its own; what is written there is the name to begin with.
     let (mut save, mut name) = (false, String::new());
     if let Some(field) = name_field(dialog) {
@@ -209,8 +203,17 @@ pub fn offer(dialog: HWND) {
             name = String::from_utf16_lossy(&text[..length.min(text.len())]);
         }
     }
+    // A small window of its own. The windows that are open stay as they are. Saving begins in Downloads; a file to
+    // open is looked for where the last one was chosen.
+    let downloads = crate::shell::resolve("shell:Downloads", "");
+    let folder = if save { downloads } else { Some(app().settings.pick_folder.clone()).filter(|f| is_folder(f)).or(downloads) }.unwrap_or_default();
+    crate::window::SMALL.set(true);
+    let made = Window::create(vec![(folder, None)]);
+    crate::window::SMALL.set(false);
+    let Some(window) = made else { return bring_back(dialog) };
     with(window.hwnd(), |w| {
         w.pick = Some(Pick { dialog: dialog.0 as isize, program, save });
+        w.save_window = save;
         if save {
             // As in the window of Windows: the name is ready to be typed over, up to its ending.
             let name = leaf(&name);

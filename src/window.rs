@@ -282,6 +282,8 @@ pub struct Window {
     pub save_name: Field,
     /// A small window that is only there to choose a file for another program. It closes when that is done.
     pub small: bool,
+    /// It was made for saving. Where something was saved is not where the next file to open is looked for.
+    pub save_window: bool,
     pub field: Option<Which>,
     /// The full path of the file being renamed.
     pub renaming: String,
@@ -580,6 +582,7 @@ impl Window {
                 rename: Field::default(),
                 save_name: Field::default(),
                 small,
+                save_window: false,
                 field: None,
                 renaming: String::new(),
                 hold: Hold::None,
@@ -1103,7 +1106,7 @@ impl Window {
                 }
             }
             let folder = self.tab().path.clone();
-            if is_folder(&folder) {
+            if is_folder(&folder) && !self.save_window {
                 a.settings.pick_folder = folder;
             }
             return a.settings.save();
