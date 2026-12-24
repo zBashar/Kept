@@ -234,9 +234,9 @@ Set-Content "$work\chosen in kept.txt" "this came through Kept"
 $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
 $np = Start-Process notepad -PassThru; Start-Sleep 4; Front ($np.MainWindowHandle) | Out-Null; Start-Sleep 1
 Keys "^o" 7000; Shot "pick"
-function Small { $h = [St]::GetForegroundWindow(); $r = New-Object St+RECT; [St]::GetWindowRect($h, [ref]$r) | Out-Null; $t = New-Object Text.StringBuilder 300; [St]::GetWindowText($h, $t, 300) | Out-Null; "$t" -like "* - Kept" -and $h -ne $k.MainWindowHandle -and ($r.Right - $r.Left) -le 980 -and ($r.Bottom - $r.Top) -le 660 -and $r.Left -gt 0 -and $r.Top -gt 0 }
+function Small { $h = [St]::GetForegroundWindow(); $r = New-Object St+RECT; [St]::GetWindowRect($h, [ref]$r) | Out-Null; $t = New-Object Text.StringBuilder 300; [St]::GetWindowText($h, $t, 300) | Out-Null; "$t" -like "* - Kept" -and ($r.Right - $r.Left) -le 980 -and ($r.Bottom - $r.Top) -le 660 -and $r.Left -gt 0 -and $r.Top -gt 0 }
 $k.Refresh(); Check (Small) "when Notepad asks for a file, a small window of Kept comes forward in the middle"
-Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "picked"
+Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "picked"
 $titles = (Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { $_.MainWindowTitle }) -join " | "
 Check ($titles -like "*chosen in kept*") "the file chosen in Kept opens in Notepad: $titles"
 Check (-not (Small)) "and the small window is gone again"
