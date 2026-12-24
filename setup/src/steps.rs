@@ -289,6 +289,8 @@ fn as_administrator(arguments: &str) -> Done {
         ..Default::default()
     };
     unsafe {
+        // The question of Windows comes through its shell, which wants this on the thread that asks.
+        _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         if ShellExecuteExW(&mut info).is_err() || info.hProcess.is_invalid() {
             return Err(crate::said("Windows did not get your yes, so nothing was changed.", "لم يحصل Windows على موافقتك، فلم يتغيّر شيء.").into());
         }
