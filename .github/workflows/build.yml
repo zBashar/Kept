@@ -62,7 +62,7 @@ jobs:
           - what: files
             run: |
               $p = Start-Process build\tests.exe -PassThru -NoNewWindow -RedirectStandardOutput tests.txt -RedirectStandardError errors.txt
-              if (-not $p.WaitForExit(420000)) { $p.Kill(); Get-Content tests.txt, errors.txt; throw "The tests did not finish" }
+              if (-not $p.WaitForExit(600000)) { $p.Kill(); Get-Content tests.txt, errors.txt; throw "The tests did not finish" }
               Get-Content tests.txt, errors.txt
               if ($p.ExitCode -ne 0) { throw "Some tests failed" }
               ./tools/update.ps1
@@ -72,7 +72,7 @@ jobs:
             run: ./tools/switch.ps1 build\Kept.exe
     name: ${{ matrix.what }}
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15 # the window job alone takes about nine
     steps:
       - uses: actions/download-artifact@v7
         with:
