@@ -614,8 +614,8 @@ impl Window {
     fn paint_title(&self) {
         let (c, look) = (&self.canvas, &self.look);
         self.add(Hot::Drag, rect(0., 0., self.width, TITLE), 0, "");
-        let start = if look.mac { 88. } else { 8. };
-        let end = if look.mac { 12. } else { 3. * CAPTION };
+        let start = 8.;
+        let end = if look.mac { 88. } else { 3. * CAPTION };
         let room = self.width - end - 48. - start;
         let each = (room / self.tabs.len() as f32).clamp(TAB_LEAST, TAB);
         let mut x = start;
@@ -655,8 +655,9 @@ impl Window {
         // The three window buttons are drawn here, but answer as the ones of Windows do, snap layouts included.
         if look.mac {
             let any = [Hot::Minimize, Hot::Maximize, Hot::Close].contains(&self.hot.hot);
-            for (i, (what, color, sign)) in [(Hot::Close, 0xEC6A5E, glyph::CLOSE), (Hot::Minimize, 0xF4BE4F, glyph::MINIMIZE), (Hot::Maximize, 0x61C554, glyph::ADD)].into_iter().enumerate() {
-                let x = 22. + i as f32 * 21.;
+            for (i, (what, color, sign)) in [(Hot::Minimize, 0xF4BE4F, glyph::MINIMIZE), (Hot::Maximize, 0x61C554, glyph::ADD), (Hot::Close, 0xEC6A5E, glyph::CLOSE)].into_iter().enumerate() {
+                // On the right and in the order of Windows, close in the corner, where the hand looks for them.
+                let x = self.width - 22. - (2 - i) as f32 * 21.;
                 c.circle(dot(x, 21.), 6.5, if self.active || any { rgb(color, 1.) } else { look.press });
                 if !self.active && !any {
                     c.circle(dot(x, 21.), 6.5, look.line);
