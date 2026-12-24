@@ -189,6 +189,25 @@ impl Pen<'_> {
         self.y += 30. + 16.;
     }
 
+    /// How far something is. With no number it only shows that work is going on.
+    fn bar(&mut self, done: Option<f32>, words: &str) {
+        let (c, look) = (&self.w.canvas, &self.w.look);
+        self.y -= 6.;
+        c.text(words, rect(self.l, self.y, self.r, self.y + 20.), Font::Small, look.dim);
+        let track = rect(self.l, self.y + 24., self.r, self.y + 30.);
+        c.fill(track, look.field, 3.);
+        let filled = match done {
+            Some(part) => rect(track.l, track.t, track.l + track.w() * part.clamp(0.02, 1.), track.b),
+            None => {
+                // A piece that wanders from one end to the other.
+                let at = (crate::base::ticks() % 1400) as f32 / 1400. * (track.w() + 90.) - 90.;
+                rect((track.l + at).max(track.l), track.t, (track.l + at + 90.).min(track.r), track.b)
+            }
+        };
+        c.fill(filled, look.accent, 3.);
+        self.y += 30. + 18.;
+    }
+
     /// Words only, for what cannot be set but should be known.
     fn note(&mut self, title: &str, about: &str) {
         self.y += self.words(title, about, self.r) + 10.;
@@ -214,6 +233,20 @@ impl Window {
             }
             first
         };
+        let updated = {
+            let mut a = app();
+            let updated = std::mem::take(&mut a.settings.after_update);
+            if updated {
+                a.settings.save();
+            }
+            updated
+        };
+        if updated {
+            // Back from an update that was asked for in the settings: they are open again, on the page it was asked on.
+            self.sheet = Some(Sheet { page: PAGES.len() - 1, scroll: 0., tall: Default::default(), listening: false });
+            self.say(&trf("Kept is now version {}", &[crate::VERSION]), true);
+            return;
+        }
         if first && std::env::var_os("KEPT_QUIET").is_none() {
             // A new copy takes the place of File Explorer at once, Windows + E included, and says so with the
             // switch in sight. A copy that was here before keeps what its owner chose.
@@ -359,6 +392,16 @@ impl Window {
             _ => {
                 p.heading(&format!("{} {}", crate::NAME, crate::VERSION));
                 p.action(UPDATE, tr("Updates"), tr("Kept looks for a new version by itself. This looks right now."), tr("Look for an update"));
+                if self.updating {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    let (got, size) = (crate::update::GOT.load(Relaxed) as f32, crate::update::SIZE.load(Relaxed) as f32);
+                    match crate::update::STAGE.load(Relaxed) {
+                        2 if size > 0. => p.bar(Some(got / size), &trf("Downloading the new version… {}%", &[&((got / size * 100.) as u32).to_string()])),
+                        2 => p.bar(None, tr("Downloading the new version…")),
+                        3 => p.bar(Some(1.), tr("Putting it in place…")),
+                        _ => p.bar(None, tr("Looking for a new version…")),
+                    }
+                }
                 p.toggle(TESTS, tr("Test versions"), tr("Get changes early, before they are released to everyone. They can have rough edges."), settings.tests);
                 p.note(tr("Yours to change"), tr("Kept is free. It collects nothing about you, and only asks GitHub whether there is a new version."));
             }

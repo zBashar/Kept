@@ -5,7 +5,13 @@
 //! program be overwritten, but it can be renamed, so the old one steps aside. The new one runs from the next start.
 use crate::base::*;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+/// How far a look for updates is, for the bar in the settings: 0 nothing, 1 asking, 2 downloading, 3 putting in place.
+pub static STAGE: AtomicU32 = AtomicU32::new(0);
+/// The bytes of the new program that arrived so far, and how many there will be (0: not known).
+pub static GOT: AtomicU64 = AtomicU64::new(0);
+pub static SIZE: AtomicU64 = AtomicU64::new(0);
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::Security::Cryptography::*;
 use windows::core::*;
@@ -68,6 +74,14 @@ fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
         if status != 200 {
             return None;
         }
+        // The program itself is the only large thing that is fetched: its size is for the bar.
+        let large = limit > 1 << 20;
+        if large {
+            let (mut whole, mut size) = (0u32, 4u32);
+            _ = WinHttpQueryHeaders(request.0, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut whole as *mut _ as *mut _), &mut size, std::ptr::null_mut());
+            SIZE.store(whole as u64, Ordering::Relaxed);
+            GOT.store(0, Ordering::Relaxed);
+        }
         let mut body = Vec::new();
         let mut chunk = vec![0u8; 64 * 1024];
         loop {
@@ -80,6 +94,9 @@ fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
                 return None;
             }
             body.extend_from_slice(&chunk[..got as usize]);
+            if large {
+                GOT.store(body.len() as u64, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -112,7 +129,9 @@ pub fn update_from(places: &[String], exe: &str, current: &str) -> (What, String
         }
     }
     let Some((place, hash)) = found else { return (if answered { What::Latest } else { What::Unreachable }, version) };
+    STAGE.store(2, Ordering::Relaxed);
     let Some(program) = fetch(&format!("{place}/Kept.exe"), 64 << 20) else { return (What::Unreachable, version) };
+    STAGE.store(3, Ordering::Relaxed);
     if hash.len() != 64 || sha256(&program) != hash {
         return (What::Refused, version);
     }
@@ -154,6 +173,7 @@ pub fn look(window: Win, message: u32, tests: bool, asked: bool) {
     std::thread::spawn(move || {
         let mut placed = PLACED.lock().unwrap();
         let current = placed.clone().unwrap_or(crate::VERSION.into());
+        STAGE.store(1, Ordering::Relaxed);
         let mut places = vec![format!("{RELEASES}/latest/download")];
         // Only for those who chose them. A copy that is a test version itself and has them turned off waits for the
         // next release for everyone.
@@ -167,6 +187,7 @@ pub fn look(window: Win, message: u32, tests: bool, asked: bool) {
             what = What::Ready; // waiting for a restart
         }
         BUSY.store(false, Ordering::Relaxed);
+        STAGE.store(0, Ordering::Relaxed);
         window.send(message, 0, Answer { what, version, asked });
     });
 }

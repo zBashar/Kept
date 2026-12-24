@@ -238,6 +238,7 @@ pub const T_NOTICE: usize = 5;
 pub const T_WORK: usize = 6;
 pub const T_SHARE: usize = 7;
 pub const T_PLAY: usize = 8;
+pub const T_UPDATING: usize = 9;
 
 type Later = Box<dyn FnOnce(HWND)>;
 
@@ -340,6 +341,8 @@ pub struct Window {
     pub share_told: usize,
     pub active: bool,
     pub closing: bool,
+    /// "Look for an update" was pressed here and the answer is not in yet: the settings show how far it is.
+    pub updating: bool,
 
     after: Vec<Later>,
 }
@@ -622,6 +625,7 @@ impl Window {
                 share_told: 0,
                 active: true,
                 closing: false,
+                updating: false,
                 after: Vec::new(),
             };
             window.dress();
@@ -1032,6 +1036,12 @@ impl Window {
                     self.redraw();
                 }
             }
+            T_UPDATING => {
+                if !self.updating {
+                    self.stop_timer(T_UPDATING);
+                }
+                self.redraw();
+            }
             T_PLAY => {
                 // Windows starts a file in the background. When nothing came of it after a while, say so.
                 let dead = self.player.borrow().as_ref().is_some_and(|p| p.dead());
@@ -1127,8 +1137,21 @@ impl Window {
     }
 
     pub fn updated(&mut self, a: &update::Answer) {
+        let here = std::mem::take(&mut self.updating);
         if a.asked {
             match a.what {
+                // Asked for in this window: the new version starts at once, with the same windows and tabs, and the
+                // settings open again where they were.
+                update::What::Ready if here && jobs::running() == 0 => {
+                    {
+                        let mut s = app();
+                        s.settings.after_update = true;
+                        s.settings.save();
+                    }
+                    self.say(&trf("Version {} is here. Kept starts again…", &[&a.version]), true);
+                    self.later(|_| restart(false));
+                }
+                update::What::Ready if here => self.say(&trf("Version {} is ready. Files are still being copied: Kept starts again by itself when that is done.", &[&a.version]), true),
                 update::What::Ready => self.say(&trf("Version {} is ready", &[&a.version]), true),
                 update::What::Latest => self.say(tr("This is the newest version"), true),
                 update::What::Unreachable => self.say(tr("Couldn't reach the updates. Try again later."), false),

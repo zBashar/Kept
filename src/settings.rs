@@ -62,6 +62,8 @@ pub struct Settings {
     pub seen: bool,
     /// A copy from before Kept took the place of File Explorer by itself was given that once.
     pub offered: bool,
+    /// Kept started again for an update that was asked for in the settings: they open again, on the same page.
+    pub after_update: bool,
     /// Windows + E opens Kept, also while File Explorer keeps the folders.
     pub win_e: bool,
     /// Keys that open Kept from anywhere, such as Ctrl+Alt+K. Empty: none.
@@ -127,6 +129,7 @@ impl Settings {
             details: false,
             seen: false,
             offered: false,
+            after_update: false,
             win_e: false,
             hotkey: String::new(),
             language: String::new(),
@@ -169,6 +172,7 @@ impl Settings {
                 "details" => s.details = n != 0,
                 "seen" => s.seen = n != 0,
                 "offered" => s.offered = n != 0,
+                "afterupdate" => s.after_update = n != 0,
                 "wine" => s.win_e = n != 0,
                 "hotkey" => s.hotkey = value.to_string(),
                 "language" => s.language = value.to_string(),
@@ -246,6 +250,9 @@ impl Settings {
         put("details", on(self.details));
         put("seen", on(self.seen));
         put("offered", on(self.offered));
+        if self.after_update {
+            put("afterupdate", "1");
+        }
         put("wine", on(self.win_e));
         put("hotkey", &self.hotkey);
         put("language", &self.language);

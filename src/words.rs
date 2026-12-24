@@ -315,4 +315,11 @@ const ARABIC: &[(&str, &str)] = &[
     ("Choose in the window of Windows instead", "اختر في نافذة Windows بدلًا من ذلك"),
     ("Cancel", "إلغاء"),
     ("Save", "حفظ"),
+    ("Downloading the new version… {}%", "جارٍ تنزيل الإصدار الجديد… {}%"),
+    ("Downloading the new version…", "جارٍ تنزيل الإصدار الجديد…"),
+    ("Putting it in place…", "جارٍ تثبيته…"),
+    ("Looking for a new version…", "جارٍ البحث عن إصدار جديد…"),
+    ("Version {} is here. Kept starts again…", "وصل الإصدار {}. سيُعاد تشغيل Kept…"),
+    ("Version {} is ready. Files are still being copied: Kept starts again by itself when that is done.", "الإصدار {} جاهز. ما زال نسخ الملفات جاريًا: سيُعاد تشغيل Kept تلقائيًّا عند انتهائه."),
+    ("Kept is now version {}", "Kept الآن بالإصدار {}"),
 ];

@@ -390,6 +390,8 @@ impl Window {
                 self.say(if on { tr("Reading the names of all files. They stay on this PC.") } else { tr("The list is gone. Searching the whole PC now takes longer.") }, true);
             }
             UPDATE => {
+                self.updating = true;
+                unsafe { windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(self.hwnd), T_UPDATING, 60, None) };
                 let a = app();
                 update::look(a.home, WM_UPDATED, a.settings.tests, true);
             }
