@@ -58,8 +58,9 @@ Shot "details"
 # Other programs can ask what the window is made of: a screen reader, or Snipt when it captures one panel.
 & pwsh -NoProfile -File "$PSScriptRoot\describe.ps1" ([long]$h) | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
 DragTo 300 421 300 197; Shot "drag"; LetGo
-foreach ($n in 1..16) { if (Test-Path "$work\Clients\notes.txt") { break }; Start-Sleep -Milliseconds 500 }
-Check ((Test-Path "$work\Clients\notes.txt") -and -not (Test-Path "$work\notes.txt")) "dragging a file into a folder moves it"
+# A move writes the file at its new place first and takes the old one away after: wait for both.
+foreach ($n in 1..30) { if ((Test-Path "$work\Clients\notes.txt") -and -not (Test-Path "$work\notes.txt")) { break }; Start-Sleep -Milliseconds 500 }
+Check ((Test-Path "$work\Clients\notes.txt") -and -not (Test-Path "$work\notes.txt")) "dragging a file into a folder moves it (there: $(Test-Path "$work\Clients\notes.txt"), still here: $(Test-Path "$work\notes.txt"))"
 Keys "^z" 2000; Check (Test-Path "$work\notes.txt") "Ctrl+Z takes the move back"
 DragTo 560 620 300 440; Shot "marquee"; LetGo 300
 
