@@ -120,7 +120,9 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                 LRESULT(0)
             }
             WM_TIMER if w.0 == T_UPDATE => {
-                SetTimer(Some(window), T_UPDATE, 30 * 60 * 1000, None);
+                // Every half hour. KEPT_CHECK_SECONDS makes it sooner, for the tests.
+                let seconds = std::env::var("KEPT_CHECK_SECONDS").ok().and_then(|s| s.parse::<u32>().ok()).filter(|s| *s > 0).unwrap_or(30 * 60);
+                SetTimer(Some(window), T_UPDATE, seconds * 1000, None);
                 update::look(Win::of(window), WM_UPDATED, app().settings.tests, false);
                 LRESULT(0)
             }
