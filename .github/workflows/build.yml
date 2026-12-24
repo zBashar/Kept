@@ -101,3 +101,66 @@ jobs:
         run: |
           gh release delete test --yes --cleanup-tag || true
           gh release create test build/Kept.exe build/kept.json --target "$GITHUB_SHA" --title "Test version $V" --notes "For trying changes before they are released." --prerelease
+  # The installer: the same Kept.exe with a small program in front of it. It is built, tried on a real Windows desktop
+  # and added to whatever the publish job above has published.
+  setup:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            setup/target
+          key: setup-${{ hashFiles('setup/Cargo.lock', 'setup/src/**') }}
+          restore-keys: setup-
+      - run: SETUP_VERSION="${{ needs.build.outputs.version }}" setup/build.sh
+      # What the updater on people's PCs reads: the version, and the SHA-256 the installer must have.
+      - run: printf '{"version":"%s","sha256":"%s"}\n' "${{ needs.build.outputs.version }}" "$(sha256sum build/Kept-Setup.exe | cut -d' ' -f1)" | tee build/kept-setup.json
+      - if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+        run: echo "SETUP $(base64 -w0 build/Kept-Setup.exe)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: setup
+          path: |
+            build/Kept-Setup.exe
+            build/kept-setup.json
+            build/Kept.exe
+            tools/setup.ps1
+  setup-test:
+    needs: setup
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-latest, windows-11-arm]
+    name: installer on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: setup
+      - shell: pwsh
+        env:
+          KEPT_QUIET: 1 # the settings do not open by themselves on the first start
+          SETUP_DIRECT: 1 # the installer opens the bar itself, so that the line above reaches it
+        run: ./tools/setup.ps1 build\Kept-Setup.exe build\Kept.exe -Name Kept -Class KeptHome -Gone HKCU:\Software\Kept, HKCU:\Software\Classes\Directory\shell\kept
+  setup-publish:
+    needs: [build, publish, setup-test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: setup
+      - run: gh release upload "${{ github.ref == 'refs/heads/main' && format('v{0}', needs.build.outputs.version) || 'test' }}" build/Kept-Setup.exe build/kept-setup.json --clobber

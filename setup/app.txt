@@ -1,0 +1,23 @@
+# What the installer needs to know about this program. The code in src/ is the same for all our programs: only this
+# file, the icon and build.sh differ.
+name = Kept
+exe = Kept.exe
+publisher = Bashar
+about = https://github.com/zBashar/Kept
+# The windows that are asked to close before files are replaced or removed, in this order.
+class = KeptStart, KeptWindow, KeptHome
+# Kept looks after what starts with Windows itself, so the installer shows no box for it. This value only tells
+# where a copy from before lies.
+found by = Kept
+# Someone who had Kept already gets it started again without a window: with folders opening in Kept, it has to write
+# down where it lives now.
+again with = --wait
+# Where the settings are. They stay through updates and removal, unless the person asks otherwise.
+settings = %LOCALAPPDATA%\Kept
+# Folders open in File Explorer again, by the small program Kept keeps for that. Then the values Kept left under "Run".
+before removal = %LOCALAPPDATA%\Kept\opener.exe --off
+also run = Kept, KeptReady, KeptStart, KeptClip
+removed = Folders open in File Explorer again.
+removed ar = عادت المجلدات تُفتح في مستكشف الملفات.
+# Where newer versions come from. The updater asks nowhere else.
+releases = https://github.com/zBashar/Kept/releases
