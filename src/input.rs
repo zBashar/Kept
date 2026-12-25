@@ -22,6 +22,20 @@ impl Window {
         self.tab_mut().items.iter_mut().for_each(|i| i.selected = true);
         self.redraw();
     }
+    /// What was selected is not any more, and the rest is.
+    pub fn select_others(&mut self) {
+        self.tab_mut().items.iter_mut().for_each(|i| i.selected = !i.selected);
+        self.redraw();
+    }
+    /// A copy of each selected file beside it, as "name - Copy".
+    pub fn duplicate(&mut self) {
+        let t = self.tab();
+        let (folder, paths) = (t.path.clone(), t.selected());
+        if folder.is_empty() || paths.is_empty() || !t.query.is_empty() || t.drives() || self.only_reading() {
+            return;
+        }
+        self.start(crate::jobs::Job { kind: crate::jobs::Kind::Copy, paths, folder, ..Default::default() });
+    }
 
     pub fn select_only(&mut self, index: usize) {
         self.select_none();
@@ -111,6 +125,9 @@ impl Window {
             "Delete" => self.delete_files(false),
             "Rename" => self.rename_selected(),
             "Select all" => self.select_all(),
+            "Select the others" => self.select_others(),
+            "Duplicate" => self.duplicate(),
+            "New text file" => self.new_file(),
             "Undo" => self.undo(),
             "Refresh" => self.load(self.current, true),
             "Go up" => self.go_up(),
@@ -378,6 +395,8 @@ impl Window {
                 (VK_6, true) => self.set_view(0),
                 (VK_7, true) => self.set_view(-1),
                 (VK_A, false) => self.select_all(),
+                (VK_I, false) => self.select_others(),
+                (VK_D, false) => self.duplicate(),
                 (VK_C, false) => self.copy_files(false),
                 (VK_X, false) => self.copy_files(true),
                 (VK_V, false) => self.paste_files(),

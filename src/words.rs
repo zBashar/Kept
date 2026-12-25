@@ -330,4 +330,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Clear glass", "زجاج شفّاف"),
     ("Mica lets the wallpaper shine through softly. Glass blurs whatever is behind the window, and clear glass tints it less. All need transparency to be on in Windows.", "Mica يُظهر خلفية سطح المكتب بنعومة. الزجاج يُغبّش ما خلف النافذة، والزجاج الشفّاف يلوّنه أقلّ. كلّها تحتاج إلى تفعيل الشفافية في Windows."),
     ("{} free", "المتاح {}"),
+    ("Select the others", "تحديد الباقي"),
+    ("Duplicate", "تكرار"),
+    ("New text file", "ملف نصّي جديد"),
 ];

@@ -1723,6 +1723,19 @@ impl Window {
         self.start(Job { kind: Kind::NewFolder, folder, names: vec![tr("New folder").into()], ..Default::default() });
     }
 
+    /// An empty text file, with its name ready to be typed over.
+    pub fn new_file(&mut self) {
+        if self.only_reading() {
+            return;
+        }
+        let t = self.tab();
+        if t.path.is_empty() || !t.query.is_empty() {
+            return;
+        }
+        let folder = t.path.clone();
+        self.start(Job { kind: Kind::NewFolder, folder, names: vec![format!("{}.txt", tr("New text file")), "file".into()], ..Default::default() });
+    }
+
     pub fn copy_files(&mut self, cut: bool) {
         let t = self.tab();
         let paths = if t.drives() { Vec::new() } else { t.selected() };

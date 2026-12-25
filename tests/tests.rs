@@ -748,6 +748,14 @@ fn work(root: &str) {
     back(&e);
     back(&d);
     check!(!exists(&join(&b, "New folder")) && !exists(&e.made[0]));
+    // An empty text file is made the same way, and a second one gets a name of its own.
+    let n = job(Kind::NewFolder, &[], &b, &["New text file.txt", "file"]);
+    let n2 = job(Kind::NewFolder, &[], &b, &["New text file.txt", "file"]);
+    println!("new files: {:?} {:?}", n.made, n2.made);
+    check!(n.made == [join(&b, "New text file.txt")] && !is_folder(&n.made[0]) && read(&n.made[0]).is_empty() && n2.made.len() == 1 && n2.made[0] != n.made[0]);
+    back(&n2);
+    back(&n);
+    check!(!exists(&join(&b, "New text file.txt")));
 
     // Copying into a folder that is there already: undoing must not take the older files away.
     let older = join(&b, "folder");

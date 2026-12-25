@@ -323,7 +323,9 @@ fn work(job: &Job, notes: &Arc<Mutex<Notes>>) -> Result<bool> {
             }
         }
         if job.kind == Kind::NewFolder {
-            plan(op.NewItem(into.as_ref().unwrap(), FILE_ATTRIBUTE_DIRECTORY.0, &h(&job.names[0]), None, &sink));
+            // A second word asks for an empty file, not a folder.
+            let what = if job.names.len() > 1 { windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL } else { FILE_ATTRIBUTE_DIRECTORY };
+            plan(op.NewItem(into.as_ref().unwrap(), what.0, &h(&job.names[0]), None, &sink));
         }
         for step in job.undo.iter().rev() {
             let missing = || Err(Error::from_hresult(ERROR_FILE_NOT_FOUND.to_hresult()));

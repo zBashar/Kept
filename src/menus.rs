@@ -68,6 +68,9 @@ const BIN_EMPTY: u32 = 144;
 const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
+const SELECT_OTHERS: u32 = 146;
+const NEW_FILE: u32 = 147;
+const DUPLICATE: u32 = 148;
 const SHARE: u32 = 109;
 pub(crate) const KEYS: u32 = 29;
 const COPY_PACKED: u32 = 38;
@@ -268,6 +271,8 @@ impl Window {
         let lines = vec![
             line(UNDO, &format!("{}\tCtrl+Z", tr("Undo"))).when(!a.undo.is_empty()),
             line(SELECT_ALL, &format!("{}\tCtrl+A", tr("Select all"))).when(here),
+            line(SELECT_OTHERS, &format!("{}\tCtrl+I", tr("Select the others"))).when(here),
+            line(DUPLICATE, &format!("{}\tCtrl+D", tr("Duplicate"))).when(some && folder),
             gap(),
             line(COPY_PATH, &format!("{}\tCtrl+Shift+C", if some { tr("Copy as path") } else { tr("Copy this folder's path") })).when(folder || some),
             line(TERMINAL, tr("Open in Terminal")).when(folder),
@@ -348,6 +353,9 @@ impl Window {
             COPY_PACKED => self.copy_files(false),
             UNDO => self.undo(),
             SELECT_ALL => self.select_all(),
+            SELECT_OTHERS => self.select_others(),
+            DUPLICATE => self.duplicate(),
+            NEW_FILE => self.new_file(),
             COPY_PATH => self.copy_path(),
             TERMINAL => {
                 let path = self.tab().path.clone();
@@ -519,7 +527,8 @@ impl Window {
                 if crate::spots::any(&t.path) {
                     extras.push(line(CLEAN_UP, tr("Clean up")));
                 }
-                extras.push(line(NEW_FOLDER, tr("New folder")));
+                extras.push(line(NEW_FOLDER, &format!("{}\tCtrl+Shift+N", tr("New folder"))));
+                extras.push(line(NEW_FILE, tr("New text file")));
                 if shell::clipboard_has_files() {
                     extras.push(line(PASTE, tr("Paste")));
                 } else if crate::download::link(&shell::clipboard_text()).is_some() {
