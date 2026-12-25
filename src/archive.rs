@@ -681,7 +681,8 @@ pub fn opens(path: &str) -> bool {
     match extension(path).as_str() {
         ".zip" => true,
         ".rar" => reads(path),
-        ".7z" => open_seven(path).is_ok(),
+        // One with a password is left to the PC's own program, which can ask for it.
+        ".7z" => open_seven(path).is_ok_and(|r| { let a = r.archive(); (0..a.files.len()).all(|i| !a.is_file_encrypted(i)) }),
         _ => false,
     }
 }
