@@ -137,7 +137,7 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
 }
 
 fn split(path: &str) -> (String, Option<String>) {
-    let packed = crate::archive::inside(path).is_some_and(|(zip, within)| within.is_empty() && same_path(&zip, path) && (!zip.to_ascii_lowercase().ends_with(".rar") || crate::archive::reads(&zip)));
+    let packed = crate::archive::inside(path).is_some_and(|(zip, within)| within.is_empty() && same_path(&zip, path) && crate::archive::opens(&zip));
     if path.is_empty() || is_folder(path) || crate::bin::is(path) || crate::net::is(path) || crate::device::is(path) || packed { (path.into(), None) } else { (parent(path).into(), Some(path.into())) }
 }
 

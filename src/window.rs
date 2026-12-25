@@ -1488,11 +1488,7 @@ impl Window {
             return self.take(vec![path], "open");
         }
         // A ZIP opens like a folder.
-        let zip = !item.folder() && !new_tab && match extension(&path).as_str() {
-            ".zip" => true,
-            ".rar" => crate::archive::reads(&path),
-            _ => false,
-        };
+        let zip = !item.folder() && !new_tab && crate::archive::opens(&path);
         let target = if item.folder() || zip { Some(path.clone()) } else { shell::link_target(&path) };
         match target {
             None => self.later(move |h| shell::open_file(h, &path)),

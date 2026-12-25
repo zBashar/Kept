@@ -485,6 +485,19 @@ fn archives(root: &str) {
     check!(read(&t.made[0]) == read(&join(&folder, "شعار.txt")) && read(&join(&out, "deep\\photo.jpg")) == "already packed" && exists(&join(&out, "deep\\nothing.txt")) && !exists(&join(&out, "empty")));
     let all = job(Kind::Take, &[&join(z, "عميل Brand")], &join(&f, "taken whole"), &["copy"]);
     check!(all.made == [join(&f, "taken whole\\عميل Brand")] && same(&folder, &all.made[0]));
+    // A 7z opens like a folder too.
+    let s7 = job(Kind::Pack, &[&folder], "", &[".7z"]);
+    let z7 = &s7.made[0];
+    check!(archive::opens(z7) && archive::opens(z) && !archive::opens(&folder) && archive::inside(&join(z7, "عميل Brand\\deep")) == Some((z7.clone(), "عميل Brand/deep".into())));
+    let names7 = |within: &str| archive::list(z7, within).map(|l| { let mut n: Vec<String> = l.iter().map(|i| format!("{}{}{}", i.name, if i.folder { "/" } else { "" }, if i.folder { 0 } else { i.size })).collect(); n.sort(); n });
+    println!("in the 7z: {:?} {:?}", names7(""), names7("عميل Brand"));
+    check!(names7("").ok() == Some(vec!["عميل Brand/0".to_string()]) && names7("عميل Brand/deep").ok() == Some(vec!["nothing.txt0".to_string(), "photo.jpg14".into()]));
+    let out7 = join(&f, "taken from 7z");
+    let t7 = job(Kind::Take, &[&join(z7, "عميل Brand\\شعار.txt"), &join(z7, "عميل Brand\\deep")], &out7, &["copy"]);
+    println!("taken from the 7z: {:?} {}", t7.made, t7.note);
+    check!(t7.made == [join(&out7, "شعار.txt"), join(&out7, "deep")] && !t7.stopped);
+    check!(read(&t7.made[0]) == read(&join(&folder, "شعار.txt")) && read(&join(&out7, "deep\\photo.jpg")) == "already packed" && exists(&join(&out7, "deep\\nothing.txt")));
+    back_all(&[&s7]);
     // Windows reads what Kept packed, and Kept reads what Windows packed. Its tar.exe gives up on Arabic names, so plain ones here.
     let tar = |args: &[&str]| std::process::Command::new("C:\\Windows\\System32\\tar.exe").args(args).status().is_ok_and(|s| s.success());
     let plain = join(&f, "plain");

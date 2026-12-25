@@ -418,7 +418,7 @@ pub fn list_in_background(window: Win, message: u32, tab: usize, serial: u32, pa
             return;
         }
         let lower = path.to_ascii_lowercase();
-        match if lower.contains(".zip") || lower.contains(".rar") { crate::archive::inside(&path) } else { None } {
+        match if lower.contains(".zip") || lower.contains(".rar") || lower.contains(".7z") { crate::archive::inside(&path) } else { None } {
             Some((zip, within)) => {
                 answer.packed = true;
                 let mut types = Types::default();

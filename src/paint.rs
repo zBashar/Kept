@@ -149,6 +149,30 @@ fn plain_folder(path: &str) -> bool {
     })
 }
 
+thread_local! {
+    /// The drive asked last, when, and how much room it had.
+    static FREE: std::cell::RefCell<(String, u64, Option<u64>)> = const { std::cell::RefCell::new((String::new(), 0, None)) };
+}
+
+/// How much room is left on the disk of a folder. Asked again every few seconds at most, and never of a
+/// network place, which can take its time to answer.
+fn free_on(path: &str) -> Option<u64> {
+    let b = path.as_bytes();
+    if b.len() < 3 || b[1] != b':' || b[2] != b'\\' {
+        return None;
+    }
+    let root = &path[..3];
+    FREE.with_borrow_mut(|f| {
+        if f.0 != root || ticks().wrapping_sub(f.1) > 5000 {
+            let mut free = 0u64;
+            // 4: a drive letter that stands for a place on the network.
+            let got = unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&h(root)) != 4 && windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(&h(root), Some(&mut free), None, None).is_ok() };
+            *f = (root.to_string(), ticks(), got.then_some(free));
+        }
+        f.2
+    })
+}
+
 impl Window {
     // ------------------------------------------------------------ pictures
 
@@ -1295,6 +1319,9 @@ impl Window {
         }
         if t.loading && !t.query.is_empty() {
             text += &format!("     {}", tr("Searching\u{2026}"));
+        }
+        if count == 0 && t.query.is_empty() && !t.packed && let Some(free) = free_on(&t.path) {
+            text += &format!("     {}", trf("{} free", &[&size_text(free)]));
         }
         if t.everywhere() {
             let (names, ready) = index::state();

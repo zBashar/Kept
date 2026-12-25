@@ -624,8 +624,8 @@ pub fn unzip(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Re
 pub fn inside(path: &str) -> Option<(String, String)> {
     let lower = path.to_ascii_lowercase();
     let mut from = 0;
-    while let Some(found) = [lower[from..].find(".zip"), lower[from..].find(".rar")].into_iter().flatten().min() {
-        let end = from + found + 4;
+    while let Some((found, long)) = [(".zip", 4), (".rar", 4), (".7z", 3)].into_iter().filter_map(|(kind, long)| lower[from..].find(kind).map(|at| (at, long))).min() {
+        let end = from + found + long;
         if (end == path.len() || path[end..].starts_with('\\')) && std::fs::metadata(open_path(&path[..end])).is_ok_and(|m| m.is_file()) {
             return Some((path[..end].to_string(), path[end..].trim_matches('\\').replace('\\', "/")));
         }
@@ -660,6 +660,24 @@ fn open_rar(path: &str) -> io::Result<rar_reader::Archive<BufReader<File>>> {
     })
 }
 
+fn is_seven(path: &str) -> bool {
+    extension(path) == ".7z"
+}
+
+fn open_seven(path: &str) -> io::Result<sevenz_rust2::ArchiveReader<File>> {
+    sevenz_rust2::ArchiveReader::open(open_path(path), sevenz_rust2::Password::empty()).map_err(seven_error)
+}
+
+/// Whether Kept can look into this archive itself: a ZIP always, a RAR or 7z when it is not locked or too new.
+pub fn opens(path: &str) -> bool {
+    match extension(path).as_str() {
+        ".zip" => true,
+        ".rar" => reads(path),
+        ".7z" => open_seven(path).is_ok(),
+        _ => false,
+    }
+}
+
 /// Whether Kept can look into this RAR itself. One it cannot read is left to the program that opens RAR files on this PC.
 pub fn reads(rar: &str) -> bool {
     open_rar(rar).is_ok_and(|a| !a.entries().iter().any(|e| e.encrypted))
@@ -670,6 +688,9 @@ fn lines(zip: &str) -> io::Result<Vec<(String, bool, u64, u64)>> {
     let ticks = |t: Option<std::time::SystemTime>| t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| (d.as_secs() + 11_644_473_600) * 10_000_000);
     if is_rar(zip) {
         return Ok(open_rar(zip)?.entries().iter().filter(|e| !e.is_link()).map(|e| (parts(&e.name), e.is_dir(), e.size, ticks(e.modified.as_ref().and_then(rar_time)))).collect());
+    }
+    if is_seven(zip) {
+        return Ok(open_seven(zip)?.archive().files.iter().map(|e| (parts(e.name()), e.is_directory(), e.size(), if e.has_last_modified_date { u64::from(e.last_modified_date()) } else { 0 })).collect());
     }
     Ok(entries(&mut File::open(open_path(zip))?)?.iter().map(|e| (parts(&e.name), is_folder(e), e.size, ticks(file_time(e.date, e.time)))).collect())
 }
@@ -761,6 +782,53 @@ pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -
             if !each() {
                 return Err(stopped());
             }
+        }
+        if out.is_empty() {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        return Ok(wanted.iter().filter_map(|w| safe(&w[w.rfind('/').map_or(0, |i| i + 1)..]).map(|p| join(folder, &p[0]))).filter(|top| out.contains(top)).collect());
+    }
+    if is_seven(zip) {
+        let mut reader = open_seven(zip)?;
+        let mut made = std::collections::HashSet::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut failed: Option<io::Error> = None;
+        // A 7z packs its files in one run, so the ones before the wanted one are read past, not written.
+        let read = reader.for_each_entries(|entry, data| {
+            let name = parts(entry.name());
+            let Some(w) = below(&name, wanted) else { return Ok(true) };
+            let keep = w.rfind('/').map_or(0, |i| i + 1);
+            if !name.is_char_boundary(keep) {
+                return Ok(true);
+            }
+            let Some(top) = safe(&w[keep..]).map(|p| join(folder, &p[0])) else { return Ok(true) };
+            if !out.contains(&top) {
+                out.push(top);
+            }
+            let mut one = || -> io::Result<()> {
+                let path = place(folder, &name[keep..], entry.is_directory(), &mut made)?;
+                if !entry.is_directory() {
+                    let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(&path))?);
+                    io::copy(data, &mut to)?;
+                    let to = to.into_inner().map_err(|e| e.into_error())?;
+                    if entry.has_last_modified_date {
+                        _ = to.set_modified(entry.last_modified_date().into());
+                    }
+                }
+                if each() { Ok(()) } else { Err(stopped()) }
+            };
+            match one() {
+                Ok(()) => Ok(true),
+                Err(e) => {
+                    failed = Some(e);
+                    Err(sevenz_rust2::Error::Other("stopped".into()))
+                }
+            }
+        });
+        match (failed, read) {
+            (Some(e), _) => return Err(e),
+            (None, Err(e)) => return Err(seven_error(e)),
+            (None, Ok(())) => {}
         }
         if out.is_empty() {
             return Err(io::Error::from(io::ErrorKind::NotFound));
