@@ -625,6 +625,16 @@ impl Window {
 
 /// The accent colour Windows is set to, for the little pictures.
 fn windows_accent_now(dark: bool) -> u32 {
+    // Asked of Windows once a second at most: this is drawn many times in every picture of the settings.
+    thread_local! { static SEEN: std::cell::Cell<[(u64, u32); 2]> = const { std::cell::Cell::new([(0, 0); 2]) }; }
+    let mut seen = SEEN.get();
+    let (at, was) = seen[dark as usize];
+    if at != 0 && crate::base::ticks().wrapping_sub(at) < 1000 {
+        return was;
+    }
     let c = Look::read(&Theme { dark: Some(dark), ..Default::default() }).accent;
-    ((c.r * 255.) as u32) << 16 | ((c.g * 255.) as u32) << 8 | (c.b * 255.) as u32
+    let now = ((c.r * 255.) as u32) << 16 | ((c.g * 255.) as u32) << 8 | (c.b * 255.) as u32;
+    seen[dark as usize] = (crate::base::ticks().max(1), now);
+    SEEN.set(seen);
+    now
 }

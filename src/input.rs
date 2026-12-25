@@ -743,12 +743,17 @@ impl Window {
         let (l, r, a, b) = (m.l.min(m.r), m.l.max(m.r), m.t.min(m.b), m.t.max(m.b));
         let toggles = down(VK_CONTROL);
         let before = std::mem::take(&mut self.before);
-        let loose: Vec<Option<(f32, f32)>> = if g.free { (0..self.tab().items.len()).map(|i| g.spot(self.tab(), i)).collect() } else { Vec::new() };
+        let loose: Vec<Option<(f32, f32)>> = if g.free {
+            let placed = crate::spots::of(&self.tab().path);
+            if placed.is_empty() { Vec::new() } else { self.tab().items.iter().map(|i| placed.get(&i.name).copied()).collect() }
+        } else {
+            Vec::new()
+        };
         let t = self.tab_mut();
         for (i, item) in t.items.iter_mut().enumerate() {
             let (x, y) = loose.get(i).copied().flatten().unwrap_or((g.left + (i % g.columns) as f32 * g.width, g.top + (i / g.columns) as f32 * g.height));
             let inside = x + 4. < r && x + g.width - 4. > l && y + 4. < b && y + g.height - 4. > a;
-            let was = before.contains(&i);
+            let was = !before.is_empty() && before.contains(&i);
             item.selected = if toggles { inside != was } else { inside || was };
             if inside {
                 t.focus = Some(i);

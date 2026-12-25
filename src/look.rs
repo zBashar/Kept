@@ -456,6 +456,10 @@ pub struct Canvas {
     icon_font: String,
     icons: RefCell<HashMap<i32, IDWriteTextFormat>>,
     widths: RefCell<HashMap<(Font, String), f32>>,
+    /// Texts laid out before, so that a row that has not changed is not laid out again for every picture.
+    laid: RefCell<HashMap<(Font, bool, bool, i32, i32, String), IDWriteTextLayout>>,
+    /// The soft spots of colour made before, by their colour.
+    spots: RefCell<Vec<([u32; 4], ID2D1RadialGradientBrush)>>,
     surface: RefCell<Surface>,
     target: RefCell<Option<ID2D1RenderTarget>>,
     brush: RefCell<Option<ID2D1SolidColorBrush>>,
@@ -499,6 +503,8 @@ impl Canvas {
                 icon_font,
                 icons: RefCell::default(),
                 widths: RefCell::default(),
+                laid: RefCell::default(),
+                spots: RefCell::default(),
                 surface: RefCell::new(Surface::None),
                 target: RefCell::default(),
                 brush: RefCell::default(),
@@ -533,6 +539,7 @@ impl Canvas {
             make(&[own, "Segoe UI Variable Display"], 20., DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
         ];
         self.widths.borrow_mut().clear();
+        self.laid.borrow_mut().clear();
         Ok(())
     }
 
@@ -634,6 +641,7 @@ impl Canvas {
     }
 
     fn drop_all(&self) {
+        self.spots.borrow_mut().clear(); // they belong to the surface that goes
         *self.brush.borrow_mut() = None;
         *self.target.borrow_mut() = None;
         *self.surface.borrow_mut() = Surface::None;
@@ -780,13 +788,28 @@ impl Canvas {
     pub fn spot(&self, at: Dot, radius: f32, color: Color) {
         let at = dot(self.flip_x(at.x), at.y);
         let t = self.t();
-        let stops = [D2D1_GRADIENT_STOP { position: 0., color }, D2D1_GRADIENT_STOP { position: 0.55, color: fade(color, 0.45) }, D2D1_GRADIENT_STOP { position: 1., color: fade(color, 0.) }];
+        let key = [color.r.to_bits(), color.g.to_bits(), color.b.to_bits(), color.a.to_bits()];
+        let mut spots = self.spots.borrow_mut();
+        let found = spots.iter().position(|s| s.0 == key);
+        let brush = match found {
+            Some(i) => spots[i].1.clone(),
+            None => unsafe {
+                let stops = [D2D1_GRADIENT_STOP { position: 0., color }, D2D1_GRADIENT_STOP { position: 0.55, color: fade(color, 0.45) }, D2D1_GRADIENT_STOP { position: 1., color: fade(color, 0.) }];
+                let Ok(stops) = t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+                let about = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: at, gradientOriginOffset: dot(0., 0.), radiusX: radius, radiusY: radius };
+                let Ok(brush) = t.CreateRadialGradientBrush(&about, None, &stops) else { return };
+                if spots.len() >= 64 {
+                    spots.clear();
+                }
+                spots.push((key, brush.clone()));
+                brush
+            },
+        };
         unsafe {
-            let Ok(stops) = t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
-            let about = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: at, gradientOriginOffset: dot(0., 0.), radiusX: radius, radiusY: radius };
-            if let Ok(brush) = t.CreateRadialGradientBrush(&about, None, &stops) {
-                t.FillRectangle(&D2D_RECT_F { left: at.x - radius, top: at.y - radius, right: at.x + radius, bottom: at.y + radius }, &brush);
-            }
+            brush.SetCenter(at);
+            brush.SetRadiusX(radius);
+            brush.SetRadiusY(radius);
+            t.FillRectangle(&D2D_RECT_F { left: at.x - radius, top: at.y - radius, right: at.x + radius, bottom: at.y + radius }, &brush);
         }
     }
 
@@ -851,10 +874,25 @@ impl Canvas {
             Align::Right if mirrored && !arabic => Align::Left,
             other => other,
         };
-        let Some(layout) = self.layout(text, font, r.w(), r.h()) else { return };
-        if arabic {
-            unsafe { _ = layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT) }
-        }
+        // Sizes are kept to a 64th of a unit: while scrolling, the same row comes out a hair different each time.
+        let (w, h) = ((r.w() * 64.).round(), (r.h() * 64.).round());
+        let key = (font, wrap, arabic, w as i32, h as i32, text.to_string());
+        let cached = self.laid.borrow().get(&key).cloned();
+        let layout = match cached {
+            Some(l) => l,
+            None => {
+                let Some(l) = self.layout(text, font, w / 64., h / 64.) else { return };
+                if arabic {
+                    unsafe { _ = l.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT) }
+                }
+                let mut laid = self.laid.borrow_mut();
+                if laid.len() > 3000 {
+                    laid.clear();
+                }
+                laid.insert(key, l.clone());
+                l
+            }
+        };
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe {

@@ -100,6 +100,10 @@ impl Tab {
     pub fn selected(&self) -> Vec<String> {
         self.items.iter().filter(|i| i.selected).map(|i| self.path_of(i)).collect()
     }
+    /// In the Recycle Bin two files can have the same name and place: the time each was deleted tells them apart.
+    pub fn selected_in_bin(&self) -> Vec<(String, u64)> {
+        self.items.iter().filter(|i| i.selected).map(|i| (self.path_of(i), i.modified)).collect()
+    }
 }
 
 /// Column view: one folder above the open one.
@@ -1027,6 +1031,7 @@ impl Window {
                     if jobs::running() > 0 {
                         // Files are still being copied: go out of sight, but finish the work.
                         self.closing = true;
+                        self.timer(T_WORK, 100); // the work may be another window's: look again until it is done
                         self.later(|h| _ = ShowWindow(h, SW_HIDE));
                     } else {
                         self.later(|h| _ = DestroyWindow(h));
@@ -1044,6 +1049,10 @@ impl Window {
             T_WORK => {
                 if jobs::running() == 0 {
                     self.stop_timer(T_WORK);
+                    if self.closing {
+                        self.later(|h| _ = unsafe { DestroyWindow(h) });
+                        return;
+                    }
                 }
                 if copy::progress().is_some() || jobs::running() == 0 {
                     self.redraw();
@@ -1808,7 +1817,7 @@ impl Window {
         if !t.bin() {
             return;
         }
-        let what = if all { crate::bin::list() } else { crate::bin::find(&t.selected()) };
+        let what = if all { crate::bin::list() } else { crate::bin::find(&t.selected_in_bin()) };
         if what.is_empty() {
             return;
         }
@@ -1823,13 +1832,14 @@ impl Window {
     /// Deletes the selected files of the Recycle Bin for good, after asking.
     pub fn bin_destroy(&mut self) {
         let paths = self.tab().selected();
+        let chosen = self.tab().selected_in_bin();
         if !self.tab().bin() || paths.is_empty() {
             return;
         }
         self.later(move |handle| {
             let question = if paths.len() == 1 { trf("Delete \"{}\" for good? This cannot be undone.", &[leaf(&paths[0])]) } else { trf("Delete these {} for good? This cannot be undone.", &[&paths.len().to_string()]) };
             if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK {
-                let done = crate::bin::destroy(&crate::bin::find(&paths));
+                let done = crate::bin::destroy(&crate::bin::find(&chosen));
                 with(handle, |w| {
                     if let Err(e) = done {
                         w.say(&format!("{}: {e}", tr("Could not delete")), false);
@@ -1891,8 +1901,19 @@ impl Window {
             if a.job.kind == Kind::Undo {
                 for step in &a.job.undo {
                     match step {
-                        jobs::Step::Rename { path, name } => changed |= app.settings.carry(path, &join(parent(path), name)),
-                        jobs::Step::MoveBack { path, folder, name } => changed |= app.settings.carry(path, &join(folder, name)),
+                        // Only what is really back: an undo can fail half way.
+                        jobs::Step::Rename { path, name } => {
+                            let back = join(parent(path), name);
+                            if exists(&back) && !exists(path) {
+                                changed |= app.settings.carry(path, &back);
+                            }
+                        }
+                        jobs::Step::MoveBack { path, folder, name } => {
+                            let back = join(folder, name);
+                            if exists(&back) && !exists(path) {
+                                changed |= app.settings.carry(path, &back);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -2150,9 +2171,13 @@ impl Window {
     }
 
     pub fn toggle_preview(&mut self) {
+        let was = self.pane_shown();
         self.preview = !self.preview;
         if let Some(f) = self.tab().focus.filter(|_| self.tab().chosen() > 0) {
+            // Measured as it will be once the pane has arrived.
+            self.slides.borrow_mut().insert(crate::paint::SLIDE_PANE, if self.preview { 1. } else { 0. });
             self.reveal(f); // the files moved to make room
+            self.slides.borrow_mut().insert(crate::paint::SLIDE_PANE, was);
         }
         self.redraw();
     }

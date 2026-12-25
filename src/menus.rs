@@ -60,7 +60,7 @@ const UNPACK: u32 = 136;
 const SOUND: u32 = 137;
 const FIND_DOUBLES: u32 = 138;
 const CLEAN_UP: u32 = 139;
-const COMPARE: u32 = 140;
+const COMPARE: u32 = 149; // not 140: that is the first tag
 const BIN_RESTORE: u32 = 141;
 const BIN_DESTROY: u32 = 142;
 const BIN_ALL: u32 = 143;
@@ -69,7 +69,7 @@ const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
 const SELECT_OTHERS: u32 = 146;
-const NEW_FILE: u32 = 147;
+const NEW_FILE: u32 = 108; // below 110: from there on the numbers belong to colours, tags and converting
 const DUPLICATE: u32 = 148;
 const SHARE: u32 = 109;
 pub(crate) const KEYS: u32 = 29;
@@ -596,6 +596,7 @@ impl Window {
                 self.tab_mut().pick = paths.to_vec();
             }
             NEW_FOLDER => self.new_folder(),
+            NEW_FILE => self.new_file(),
             PASTE => self.paste_files(),
             UNDO => self.undo(),
             _ => {}

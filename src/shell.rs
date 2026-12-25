@@ -81,7 +81,7 @@ pub fn clear_temp() {
     std::thread::spawn(|| {
         let Ok(all) = std::fs::read_dir(std::env::temp_dir().join("Kept")) else { return };
         for one in all.flatten() {
-            let old = one.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 86_400);
+            let old = one.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 7 * 86_400);
             if old {
                 _ = std::fs::remove_dir_all(one.path());
             }

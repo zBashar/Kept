@@ -76,12 +76,13 @@ pub fn list() -> Vec<Gone> {
     found
 }
 
-/// Those of the bin that came from these places. Of two with the same place, the one deleted last comes first.
-pub fn find(from: &[String]) -> Vec<Gone> {
+/// Those of the bin that came from these places and were deleted at these times, so that of two with the same
+/// name the one meant is found. A time of 0 is "not known": then the one deleted last.
+pub fn find(from: &[(String, u64)]) -> Vec<Gone> {
     let mut all = list();
     let mut found = Vec::new();
-    for path in from {
-        if let Some(at) = all.iter().position(|g| same_path(&g.from, path)) {
+    for (path, deleted) in from {
+        if let Some(at) = all.iter().position(|g| same_path(&g.from, path) && (*deleted == 0 || g.deleted == *deleted)) {
             found.push(all.remove(at));
         }
     }

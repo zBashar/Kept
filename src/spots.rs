@@ -7,7 +7,7 @@ use crate::base::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-type Folder = HashMap<String, (f32, f32)>;
+pub type Folder = HashMap<String, (f32, f32)>;
 
 thread_local! {
     static ALL: RefCell<Option<HashMap<String, Folder>>> = const { RefCell::new(None) };
@@ -49,6 +49,11 @@ fn save(map: &HashMap<String, Folder>) {
 /// Whether anything in this folder has a spot of its own.
 pub fn any(folder: &str) -> bool {
     with(|map| map.get(&key(folder)).is_some_and(|f| !f.is_empty()))
+}
+
+/// Everything in this folder that has a spot of its own.
+pub fn of(folder: &str) -> Folder {
+    with(|map| map.get(&key(folder)).cloned().unwrap_or_default())
 }
 
 pub fn get(folder: &str, name: &str) -> Option<(f32, f32)> {

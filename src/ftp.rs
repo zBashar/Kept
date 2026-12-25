@@ -229,7 +229,7 @@ fn fact_line(line: &str) -> Option<Inside> {
                 _ => {}
             },
             "size" => found.size = value.parse().unwrap_or(0),
-            "modify" if value.len() >= 14 && value.is_char_boundary(14) => {
+            "modify" if value.len() >= 14 && value.is_ascii() => {
                 let n = |from: usize, to: usize| value[from..to].parse::<i64>().unwrap_or(0);
                 found.modified = ticks(n(0, 4), n(4, 6), n(6, 8), n(8, 10), n(10, 12), n(12, 14));
             }

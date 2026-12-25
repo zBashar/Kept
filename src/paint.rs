@@ -149,7 +149,7 @@ fn plain_folder(path: &str) -> bool {
     })
 }
 
-const SLIDE_PANE: usize = 9001;
+pub(crate) const SLIDE_PANE: usize = 9001;
 
 thread_local! {
     /// The drive asked last, when, and how much room it had.
@@ -557,10 +557,10 @@ impl Window {
         let passed = if self.moving.get() { ((now - self.painted) as f32 / 1000.).min(0.05) } else { 0.016 };
         self.step.set(passed);
         // The preview pane slides in and out, and the files make room as it comes.
-        let open = if self.preview { 1. } else { 0. };
-        self.slide(SLIDE_PANE, open, open, 0.18);
         self.painted = now;
         self.moving.set(false);
+        let open = if self.preview { 1. } else { 0. };
+        self.slide(SLIDE_PANE, open, open, 0.18);
         self.frame += 1;
         self.tidy_pick();
         self.canvas.mirror(arabic(), self.width);
@@ -590,7 +590,9 @@ impl Window {
             moving = true;
         }
         t.scroll = t.scroll.clamp(0., most);
-        self.moving.set(moving);
+        if moving {
+            self.moving.set(true);
+        }
         // What the mouse is over lights up over a few frames, and what it left fades a little slower.
         self.lively = true;
         {
@@ -1070,7 +1072,8 @@ impl Window {
         let last = ((((t.scroll + g.area.h() - g.top) / g.height).max(0.) as usize + 1) * g.columns).min(count);
         let extensions = app().settings.extensions;
         // Those put by hand are drawn last, above the rows, wherever they are.
-        let loose: Vec<usize> = if g.free { (0..count).filter(|&i| g.spot(t, i).is_some()).collect() } else { Vec::new() };
+        let placed = if g.free { crate::spots::of(&t.path) } else { Default::default() };
+        let loose: Vec<usize> = if g.free && !placed.is_empty() { (0..count).filter(|&i| placed.contains_key(&t.items[i].name)).collect() } else { Vec::new() };
         for i in (first..last).filter(|i| !loose.contains(i)).chain(loose.iter().copied()) {
             let r = g.place(t, i);
             if r.b < g.area.t || r.t > g.area.b {
@@ -1156,7 +1159,8 @@ impl Window {
         for (i, a) in above.iter_mut().enumerate() {
             let col = rect(panel.l + i as f32 * BESIDE, panel.t + 1., panel.l + (i + 1) as f32 * BESIDE, panel.b - 1.);
             let down = wanted.get(i + 1).map_or(t.path.as_str(), |p| p.as_str());
-            let child = a.items.iter().position(|item| same_path(&join(&a.path, &item.name), down));
+            let want = (!crate::device::is(down)).then(|| leaf(down));
+            let child = a.items.iter().position(|item| want.is_none_or(|w| alike(&item.name, w)) && same_path(&join(&a.path, &item.name), down));
             let all = a.items.len() as f32 * row + 8.;
             if a.scroll < 0. {
                 // First shown: the way down in the middle.
@@ -1232,10 +1236,24 @@ impl Window {
         let middle = (r.t + r.b) / 2.;
         self.draw_item(&path, item, rect(r.l + 12., middle - 8., r.l + 28., middle + 8.), 16., false, faded);
         let name = rect(r.l + 36., r.t + 2., x[1], r.b - 2.);
-        for (i, cell) in [date_text(item.modified), item.kind.to_string(), if item.folder() && item.total == 0 { String::new() } else { size_text(item.size) }].iter().enumerate() {
+        for i in 0..3 {
             if x[i + 2] - x[i + 1] < 10. {
                 continue;
             }
+            // Only what shows is made into words.
+            let made;
+            let cell: &str = match i {
+                0 => {
+                    made = date_text(item.modified);
+                    &made
+                }
+                1 => &item.kind,
+                _ if item.folder() && item.total == 0 => "",
+                _ => {
+                    made = size_text(item.size);
+                    &made
+                }
+            };
             c.text_in(cell, rect(x[i + 1] + 8., r.t, x[i + 2] - 10., r.b), Font::Small, dim, if i == 2 { Align::Right } else { Align::Left }, false);
         }
         if self.renaming == path && self.field == Some(Which::Rename) {

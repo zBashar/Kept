@@ -519,6 +519,12 @@ fn safe(name: &str) -> Option<Vec<String>> {
         if clean.is_empty() {
             clean.push('_');
         }
+        // Names Windows keeps for devices: a file called so would be written into nothing, or into a port.
+        let base = clean.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+        let numbered = base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit();
+        if numbered || matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+            clean.insert(0, '_');
+        }
         parts.push(clean);
     }
     (!parts.is_empty()).then_some(parts)
@@ -609,7 +615,11 @@ pub fn unzip(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Re
     for e in &list {
         let path = place(folder, &e.name, is_folder(e), &mut made)?;
         if !is_folder(e) {
-            pull(&mut file, e, &path, &mut buffer)?;
+            // Two names that are one to Windows ("README" and "Readme"): the first one stays, the rest still comes out.
+            match pull(&mut file, e, &path, &mut buffer) {
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                other => other?,
+            }
         }
         if !each() {
             return Err(stopped());
@@ -794,9 +804,14 @@ pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -
         let mut out: Vec<String> = Vec::new();
         let mut failed: Option<io::Error> = None;
         // A 7z packs its files in one run, so the ones before the wanted one are read past, not written.
+        let mut left = reader.archive().files.iter().filter(|e| below(&parts(e.name()), wanted).is_some()).count();
         let read = reader.for_each_entries(|entry, data| {
+            if left == 0 {
+                return Ok(false); // all that was wanted is out: the rest is not read
+            }
             let name = parts(entry.name());
             let Some(w) = below(&name, wanted) else { return Ok(true) };
+            left -= 1;
             let keep = w.rfind('/').map_or(0, |i| i + 1);
             if !name.is_char_boundary(keep) {
                 return Ok(true);
@@ -861,7 +876,11 @@ pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -
         let folder_entry = is_folder(e);
         let path = place(folder, &name[keep..], folder_entry, &mut made)?;
         if !folder_entry {
-            pull(&mut file, e, &path, &mut buffer)?;
+            // Two names that are one to Windows ("README" and "Readme"): the first one stays, the rest still comes out.
+            match pull(&mut file, e, &path, &mut buffer) {
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                other => other?,
+            }
         }
         if !each() {
             return Err(stopped());
