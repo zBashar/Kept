@@ -43,7 +43,7 @@ pub const TOP: f32 = TITLE + NAV + TOOLS;
 
 impl Grid {
     pub fn of(w: &Window, t: &Tab) -> Grid {
-        let (left, right) = (w.sidebar + 4., w.width - 8. - if w.preview { w.pane + 4. } else { 0. });
+        let (left, right) = (w.sidebar + 4., w.width - 8. - (w.pane + 4.) * w.pane_shown());
         let details = !t.drives() && (t.view.icons <= 0 || !t.query.is_empty());
         // Column view: as many of the folders above as fit, and at least 300 for this one.
         let above = if t.view.icons < 0 && details && t.query.is_empty() { (((right - left - 300.) / BESIDE).max(0.) as usize).min(3).min(t.path.trim_end_matches('\\').matches('\\').count() + 1) } else { 0 };
@@ -148,6 +148,8 @@ fn plain_folder(path: &str) -> bool {
         })
     })
 }
+
+const SLIDE_PANE: usize = 9001;
 
 thread_local! {
     /// The drive asked last, when, and how much room it had.
@@ -479,6 +481,11 @@ impl Window {
         v * v * (3. - 2. * v)
     }
 
+    /// How far the preview pane is out: 0 hidden, 1 wholly there.
+    pub(crate) fn pane_shown(&self) -> f32 {
+        self.slides.borrow().get(&SLIDE_PANE).copied().unwrap_or(if self.preview { 1. } else { 0. })
+    }
+
     /// Where something is on its way to `to`: quick at first and soft at the end, done in about `time` seconds.
     /// Seen for the first time it starts at `from`.
     pub(crate) fn slide(&self, key: usize, to: f32, from: f32, time: f32) -> f32 {
@@ -549,6 +556,9 @@ impl Window {
         let now = ticks();
         let passed = if self.moving.get() { ((now - self.painted) as f32 / 1000.).min(0.05) } else { 0.016 };
         self.step.set(passed);
+        // The preview pane slides in and out, and the files make room as it comes.
+        let open = if self.preview { 1. } else { 0. };
+        self.slide(SLIDE_PANE, open, open, 0.18);
         self.painted = now;
         self.moving.set(false);
         self.frame += 1;
@@ -616,7 +626,7 @@ impl Window {
         self.paint_tools();
         self.paint_places();
         self.paint_files(&g);
-        if self.preview {
+        if self.pane_shown() > 0.01 {
             self.paint_pane();
         }
         self.paint_status();
@@ -1298,7 +1308,8 @@ impl Window {
 
     fn paint_pane(&self) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
-        let panel = rect(self.width - 8. - self.pane, TOP, self.width - 8., self.height - STATUS);
+        let aside = (1. - self.pane_shown()) * (self.pane + 12.);
+        let panel = rect(self.width - 8. - self.pane + aside, TOP, self.width - 8. + aside, self.height - STATUS);
         c.fill(panel, look.panel, look.panel_radius);
         c.stroke(panel, look.panel_line, look.panel_radius, 1.);
         if look.liquid {
