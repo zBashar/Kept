@@ -479,6 +479,20 @@ impl Window {
         v * v * (3. - 2. * v)
     }
 
+    /// Where something is on its way to `to`: quick at first and soft at the end, done in about `time` seconds.
+    /// Seen for the first time it starts at `from`.
+    pub(crate) fn slide(&self, key: usize, to: f32, from: f32, time: f32) -> f32 {
+        let mut slides = self.slides.borrow_mut();
+        let now = slides.entry(key).or_insert(if self.lively { from } else { to });
+        if (to - *now).abs() < 0.004 || !self.lively {
+            *now = to;
+        } else {
+            *now += (to - *now) * (1. - (-self.step.get() * 4.6 / time).exp());
+            self.moving.set(true);
+        }
+        *now
+    }
+
     pub(crate) fn button(&self, what: Hot, glyph: u16, r: Rect, tip: &'static str, enabled: bool, on: bool) {
         let (over, look) = (enabled && self.hot.hot == what, &self.look);
         let held = over && self.pressed_zone.hot == what;

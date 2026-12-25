@@ -270,6 +270,8 @@ pub struct Window {
     pub moving: Cell<bool>,
     /// How far each thing under the mouse has lit up, from 0 to 1, for the small animations.
     pub glow: RefCell<HashMap<(Hot, usize), f32>>,
+    /// Things on their way from one place or state to another, by a number of their own: how far each is.
+    pub slides: RefCell<HashMap<usize, f32>>,
     pub lively: bool,
     pub rename_box: Cell<Rect>,
 
@@ -631,6 +633,7 @@ impl Window {
                 pdf: Default::default(),
                 pick: None,
                 glow: Default::default(),
+                slides: Default::default(),
                 lively: true,
                 share_told: 0,
                 active: true,

@@ -20,6 +20,9 @@ pub struct Sheet {
 
 pub const PAGES: [&str; 5] = ["Look", "Files", "Windows", "Tools", "About"];
 const WIDE: f32 = 420.;
+/// Numbers for `Window::slide`: the sheet itself, and from there on one for each switch.
+const SLIDE_SHEET: usize = 9000;
+const SLIDE_SWITCH: usize = 9100;
 const HEAD: f32 = 96.;
 
 // What can be pressed, by number.
@@ -99,16 +102,19 @@ impl Pen<'_> {
         let tall = self.words(title, about, self.r - 58.);
         let s = rect(self.r - 42., self.y + 2., self.r, self.y + 24.);
         let over = self.w.is(Hot::Set, id);
-        c.fill(s, if on { look.accent } else if over { look.hover } else { look.field }, if look.radius == 0. { 0. } else { 11. });
-        if !on {
-            c.stroke(s, look.field_line, if look.radius == 0. { 0. } else { 11. }, 1.);
+        // The knob slides across and stretches a little on the way, and the colour comes with it.
+        let to = if on { 1. } else { 0. };
+        let far = self.w.slide(SLIDE_SWITCH + id, to, to, 0.14);
+        let round = if look.radius == 0. { 0. } else { 11. };
+        c.fill(s, if over { look.hover } else { look.field }, round);
+        c.fill(s, fade(look.accent, far), round);
+        if far < 0.5 {
+            c.stroke(s, fade(look.field_line, 1. - far * 2.), round, 1.);
         }
-        let knob = dot(if on { s.r - 11. } else { s.l + 11. }, s.t + 11.);
-        if look.radius == 0. {
-            c.fill(rect(knob.x - 6., knob.y - 6., knob.x + 6., knob.y + 6.), if on { look.on_accent } else { look.dim }, 0.);
-        } else {
-            c.circle(knob, if over { 7. } else { 6. }, if on { look.on_accent } else { look.dim });
-        }
+        let knob = dot(s.l + 11. + (s.r - s.l - 22.) * far, s.t + 11.);
+        let (size, stretch) = (if over { 7. } else { 6. }, (far * (1. - far)) * 10.);
+        let ink = if far > 0.5 { look.on_accent } else { look.dim };
+        c.fill(rect(knob.x - size - stretch, knob.y - size, knob.x + size + stretch, knob.y + size), ink, if look.radius == 0. { 0. } else { size });
         self.w.add(Hot::Set, rect(self.l - 6., self.y - 4., self.r + 6., self.y + tall), id, "");
         self.y += tall + 12.;
     }
@@ -218,6 +224,7 @@ impl Pen<'_> {
 
 impl Window {
     pub fn toggle_sheet(&mut self) {
+        self.slides.borrow_mut().remove(&SLIDE_SHEET);
         self.sheet = if self.sheet.is_some() { None } else { Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false }) };
         self.redraw();
     }
@@ -277,7 +284,11 @@ impl Window {
         let (c, look) = (&self.canvas, &self.look);
         let Some(sheet) = &self.sheet else { return };
         let wide = WIDE.min(self.width - 40.);
-        let all = rect(self.width - wide, TITLE, self.width, self.height);
+        // It comes in from the edge it belongs to, quick at first, and is there in a fifth of a second.
+        let shown = self.slide(SLIDE_SHEET, 1., 0., 0.2);
+        let aside = (1. - shown) * 36.;
+        let all = rect(self.width - wide + aside, TITLE, self.width + aside, self.height);
+        c.veil(rect(all.l - 8., all.t, self.width, all.b), shown);
         // Nothing below the sheet is pressed through it.
         self.add(Hot::Sheet, all, 0, "");
         c.fill(rect(all.l - 6., all.t, all.l, all.b), rgb(0, if look.dark { 0.18 } else { 0.06 }), 0.);
@@ -420,6 +431,7 @@ impl Window {
             x = self.pill(Hot::Set, PAGE + i, tr(name), x, all.t + 56., sheet.page == i, "") + 6.;
         }
         c.line(dot(all.l, top - 0.5), dot(all.r, top - 0.5), look.line, 1.);
+        c.unveil();
     }
 
     fn button_at(&self, id: usize, glyph: u16, r: Rect) {
