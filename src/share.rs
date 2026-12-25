@@ -100,7 +100,10 @@ pub fn clean_name(name: &str) -> String {
     while clean.ends_with(['.', ' ']) {
         clean.pop();
     }
-    let clean = clean.trim_start().to_string();
+    let mut clean = clean.trim_start().to_string();
+    if device_name(&clean) {
+        clean.insert(0, '_');
+    }
     if clean.is_empty() || clean.chars().all(|c| c == '.') { "file".into() } else { clean }
 }
 

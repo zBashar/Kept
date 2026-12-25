@@ -520,9 +520,7 @@ fn safe(name: &str) -> Option<Vec<String>> {
             clean.push('_');
         }
         // Names Windows keeps for devices: a file called so would be written into nothing, or into a port.
-        let base = clean.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-        let numbered = base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit();
-        if numbered || matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        if device_name(&clean) {
             clean.insert(0, '_');
         }
         parts.push(clean);

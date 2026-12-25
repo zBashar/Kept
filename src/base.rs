@@ -207,8 +207,15 @@ pub fn same_volume(a: &str, b: &str) -> bool {
     unsafe { GetVolumePathNameW(&h(a), &mut x).is_ok() && GetVolumePathNameW(&h(b), &mut y).is_ok() && alike(&text(&x), &text(&y)) }
 }
 
+/// A name Windows keeps for a device, such as NUL or COM1, with or without an ending: no file may be called so.
+pub fn device_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let numbered = base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit();
+    numbered || matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+}
+
 pub fn good_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.ends_with([' ', '.']) && !name.chars().any(|c| (c as u32) < 32 || "\\/:*?\"<>|".contains(c))
+    !device_name(name) && !name.is_empty() && name != "." && name != ".." && !name.ends_with([' ', '.']) && !name.chars().any(|c| (c as u32) < 32 || "\\/:*?\"<>|".contains(c))
 }
 
 pub fn numbered(stem: &str, number: usize, extension: &str) -> String {

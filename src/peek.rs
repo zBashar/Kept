@@ -112,7 +112,8 @@ impl Window {
 
     /// The file itself in this room. Answers its dimensions and colours where it is a picture.
     pub(crate) fn paint_peek(&self, path: &str, item: &Item, r: Rect, size: f32) -> (String, Vec<u32>) {
-        if !item.folder() && is_words(&item.name) {
+        // A file that lies only in the cloud is not fetched just to be looked at.
+        if !item.folder() && is_words(&item.name) && !item.in_cloud() {
             self.paint_words(path, item, r);
             return Default::default();
         }
