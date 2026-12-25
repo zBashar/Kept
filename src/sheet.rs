@@ -52,7 +52,7 @@ const UPDATE: usize = 500;
 const TESTS: usize = 501;
 
 /// Name, style, colours, always dark, what is behind the window.
-const PRESETS: [(&str, Style, usize, bool, usize); 8] = [
+const PRESETS: [(&str, Style, usize, bool, usize); 10] = [
     ("Windows", Style::Windows, 0, false, 0),
     ("Mac", Style::Mac, 0, false, 0),
     ("Liquid", Style::Mac, 5, false, 3),
@@ -60,6 +60,8 @@ const PRESETS: [(&str, Style, usize, bool, usize); 8] = [
     ("Vista", Style::Aero, 11, true, 3),
     ("Sand", Style::Windows, 2, false, 1),
     ("Midnight", Style::Mac, 7, true, 2),
+    ("Glass", Style::Glass, 0, false, 3),
+    ("Clear glass", Style::Glass, 7, true, 4),
     ("Kashkool", Style::Kashkool, 9, false, 1),
 ];
 const READY_KEYS: [&str; 2] = ["Ctrl+Alt+E", "Ctrl+Alt+K"];
@@ -310,8 +312,8 @@ impl Window {
                 p.choice(
                     BACK,
                     tr("Window background"),
-                    tr("Mica lets the wallpaper shine through softly. Glass blurs whatever is behind the window. Both need transparency to be on in Windows."),
-                    &[tr("Automatic"), tr("Solid"), tr("Mica"), tr("Glass")],
+                    tr("Mica lets the wallpaper shine through softly. Glass blurs whatever is behind the window, and clear glass tints it less. All need transparency to be on in Windows."),
+                    &[tr("Automatic"), tr("Solid"), tr("Mica"), tr("Glass"), tr("Clear glass")],
                     Some(t.back),
                 );
                 let folders: Vec<&str> = FOLDER_LOOKS.iter().map(|n| tr(n)).collect();
@@ -445,6 +447,15 @@ impl Window {
             _ => 4.,
         };
         c.fill(r, rgb(base, 1.), round + 2.);
+        if style == Style::Glass {
+            // Colours that show through, as behind real glass.
+            c.push(r);
+            let a = rgb(accent, 1.);
+            c.spot(dot(r.l + 6., r.t + 8.), r.w() * 0.6, alpha(crate::look::turned(a, 0.), 0.7));
+            c.spot(dot(r.r - 4., r.b), r.w() * 0.55, alpha(crate::look::turned(a, 70.), 0.6));
+            c.spot(dot(r.r, r.t), r.w() * 0.4, alpha(crate::look::turned(a, -55.), 0.5));
+            c.pop();
+        }
         let ink = rgb(if dark { 0xFFFFFF } else { 0x000000 }, 1.);
         if style == Style::Mac {
             for (i, spot) in [0xFF5F57, 0xFEBC2E, 0x28C840].iter().enumerate() {
@@ -456,8 +467,13 @@ impl Window {
         if style == Style::Aero {
             c.fill(rect(r.l + 1., r.t + 1., r.r - 1., r.t + 9.), rgb(0xFFFFFF, if dark { 0.12 } else { 0.6 }), round);
         }
-        let inner = rect(r.l + 6., r.t + 16., r.r - 6., r.b - 6.);
-        c.fill(inner, rgb(panel, 1.), round);
+        let inner = if style == Style::Glass { rect(r.l + r.w() * 0.3, r.t + 14., r.r - 5., r.b - 5.) } else { rect(r.l + 6., r.t + 16., r.r - 6., r.b - 6.) };
+        c.fill(inner, rgb(panel, if style == Style::Glass { 0.9 } else { 1. }), round);
+        if style == Style::Glass {
+            c.stroke(inner, rgb(0xFFFFFF, if dark { 0.2 } else { 0.9 }), round, 1.);
+            c.fill(rect(r.l + 5., r.t + 16., inner.l - 4., r.t + 21.), rgb(0xFFFFFF, 0.92), 2.5);
+            c.fill(rect(r.l + 5., r.t + 25., inner.l - 8., r.t + 28.), alpha(ink, 0.3), 1.5);
+        }
         if style == Style::Kashkool {
             c.stroke(inner, ink, 0., 1.);
         }
@@ -502,7 +518,7 @@ impl Window {
             PALETTE..ACCENT if id < PALETTE + PALETTES.len() => self.later(move |_| menus::restyle(|t| t.palette = id - PALETTE)),
             ACCENT => self.later(|_| menus::restyle(|t| t.accent = None)),
             ACCENT..BACK if id <= ACCENT + FOLDER_COLORS.len() => self.later(move |_| menus::restyle(|t| t.accent = Some(FOLDER_COLORS[id - ACCENT - 1].1))),
-            BACK..FOLDER if id < BACK + 4 => self.later(move |_| menus::restyle(|t| t.back = id - BACK)),
+            BACK..FOLDER if id < BACK + 5 => self.later(move |_| menus::restyle(|t| t.back = id - BACK)),
             FOLDER..FONT if id < FOLDER + FOLDER_LOOKS.len() => self.later(move |_| menus::restyle(|t| t.folder = id - FOLDER)),
             FONT => self.later(|_| menus::restyle(|t| t.font.clear())),
             _ if id == FONT + 1 => self.command(menus::OTHER_FONT),

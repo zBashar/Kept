@@ -327,4 +327,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("The new version is here. Kept starts again…", "وصل الإصدار الجديد. سيُعاد تشغيل Kept…"),
     ("A new version is ready", "إصدار جديد جاهز"),
     ("The updater that came with Kept's setup did not start. Install Kept again to bring it back.", "لم يبدأ برنامج التحديث الذي جاء مع مثبّت Kept. ثبّت Kept من جديد لإعادته."),
+    ("Clear glass", "زجاج شفّاف"),
+    ("Mica lets the wallpaper shine through softly. Glass blurs whatever is behind the window, and clear glass tints it less. All need transparency to be on in Windows.", "Mica يُظهر خلفية سطح المكتب بنعومة. الزجاج يُغبّش ما خلف النافذة، والزجاج الشفّاف يلوّنه أقلّ. كلّها تحتاج إلى تفعيل الشفافية في Windows."),
 ];

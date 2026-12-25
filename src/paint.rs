@@ -518,6 +518,9 @@ impl Window {
         if !self.canvas.begin(self.look.clear) {
             return;
         }
+        if self.look.aurora {
+            self.canvas.aurora(self.width, self.height, self.look.accent, self.look.dark);
+        }
         if self.canvas.lost.take() {
             *self.pdf.borrow_mut() = Default::default();
             self.pictures.clear();
@@ -888,7 +891,10 @@ impl Window {
             let r = rect(left, y, self.sidebar - if look.mac { 8. } else { 4. }, y + look.place - 2.);
             let middle = (r.t + r.b) / 2.;
             let on = same_path(&p.path, &self.tab().path) && !self.tab().everywhere();
-            if self.is_drop(&p.path) || (on && look.mac) {
+            let pill = on && look.pill.a > 0.;
+            if pill {
+                c.fill(r, look.pill, look.radius);
+            } else if self.is_drop(&p.path) || (on && look.mac) {
                 c.fill(r, look.selected, look.radius);
             } else if on {
                 c.fill(r, look.hover, look.radius);
@@ -898,16 +904,16 @@ impl Window {
                     c.fill(r, alpha(look.hover, look.hover.a * warm), look.radius);
                 }
             }
-            if on && !look.mac {
+            if on && !look.mac && !pill {
                 c.fill(rect(8., middle - 8., 11., middle + 8.), look.accent, 1.5);
             }
             match p.tag {
                 Some(tag) => c.fill(rect(left + 15., middle - 5., left + 25., middle + 5.), rgb(crate::look::TAGS[tag].1, 1.), 5.),
                 None => self.draw_place(&p.path, rect(left + 12., middle - 8., left + 28., middle + 8.)),
             }
-            c.text(&p.name, rect(left + 38., y, r.r - if p.pinned { 26. } else { 8. }, r.b), Font::Body, look.text);
+            c.text(&p.name, rect(left + 38., y, r.r - if p.pinned { 26. } else { 8. }, r.b), Font::Body, if pill { rgb(0x111214, 1.) } else { look.text });
             if p.pinned {
-                c.icon(glyph::PIN, rect(r.r - 24., y, r.r - 6., r.b), 10., look.faint);
+                c.icon(glyph::PIN, rect(r.r - 24., y, r.r - 6., r.b), 10., if pill { rgb(0x111214, 0.5) } else { look.faint });
             }
             self.add(Hot::Place, r, i, "");
             rows.push((i, r.t, r.b));

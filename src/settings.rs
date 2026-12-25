@@ -184,8 +184,8 @@ impl Settings {
                     }
                 }
                 "view" => s.view = read_view(value),
-                "style" => s.theme.style = [Style::Windows, Style::Mac, Style::Kashkool, Style::Aero][n.clamp(0, 3) as usize],
-                "back" => s.theme.back = n.clamp(0, 3) as usize,
+                "style" => s.theme.style = [Style::Windows, Style::Mac, Style::Kashkool, Style::Aero, Style::Glass][n.clamp(0, 4) as usize],
+                "back" => s.theme.back = n.clamp(0, 4) as usize,
                 "dark" => s.theme.dark = Some(n != 0),
                 "palette" => s.theme.palette = n.clamp(0, crate::look::PALETTES.len() as i32 - 1) as usize,
                 "accent" => s.theme.accent = u32::from_str_radix(value, 16).ok(),

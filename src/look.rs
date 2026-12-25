@@ -66,6 +66,28 @@ pub fn fade(c: Color, a: f32) -> Color {
 pub fn alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
 }
+/// The same colour further round the wheel of colours, by so many degrees.
+pub fn turned(c: Color, degrees: f32) -> Color {
+    let (max, min) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b));
+    let spread = max - min;
+    let mut hue = if spread < 0.0001 {
+        210. // grey has no place on the wheel: begin at a calm blue
+    } else if max == c.r {
+        60. * ((c.g - c.b) / spread).rem_euclid(6.)
+    } else if max == c.g {
+        60. * ((c.b - c.r) / spread + 2.)
+    } else {
+        60. * ((c.r - c.g) / spread + 4.)
+    };
+    hue = (hue + degrees).rem_euclid(360.);
+    // Kept lively enough to show through glass, whatever went in.
+    let (strong, light) = ((spread / max.max(0.0001)).max(0.55), max.max(0.75));
+    let part = |n: f32| {
+        let k = (n + hue / 60.).rem_euclid(6.);
+        light - light * strong * k.min(4. - k).clamp(0., 1.)
+    };
+    Color { r: part(5.), g: part(3.), b: part(1.), a: c.a }
+}
 fn mix(a: Color, b: Color, much: f32) -> Color {
     let m = |x: f32, y: f32| x + (y - x) * much;
     Color { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }
@@ -80,6 +102,8 @@ pub enum Style {
     Kashkool,
     /// Glass and a shine on the bars, as Windows 7 and Vista had, with today's shapes.
     Aero,
+    /// Glass for the bars and the side, a calm solid sheet for the files, and one thin light line between them.
+    Glass,
 }
 
 /// What someone chose. The default is Windows as it is.
@@ -91,7 +115,7 @@ pub struct Theme {
     /// 0: the colours of Windows, else a place in PALETTES.
     pub palette: usize,
     pub accent: Option<u32>,
-    /// What is behind the window: 0 as the colours say, 1 plain, 2 Mica (the wallpaper, blurred far), 3 glass (what is behind, blurred).
+    /// What is behind the window: 0 as the colours say, 1 plain, 2 Mica (the wallpaper, blurred far), 3 glass (what is behind, blurred), 4 clear glass (the same with less tint).
     pub back: usize,
     /// Which folder Kept draws: 0 soft, 1 flat, 2 line, 3 glass, 4 the one of Windows.
     pub folder: usize,
@@ -134,6 +158,12 @@ pub struct Look {
     pub near: bool,
     /// Glass like a drop of water: panels one sees through, with a bright rim and a shine on top.
     pub liquid: bool,
+    /// The glass style: bars and side are glass, the files lie on a solid sheet.
+    pub frost: bool,
+    /// Kept paints soft colours behind the glass itself, where Windows gives it nothing to see through.
+    pub aurora: bool,
+    /// The place one is in, as a bright pill with dark words. Unseen (alpha 0) in the other styles.
+    pub pill: Color,
     /// What the window is cleared with before anything is drawn. See-through on glass.
     pub clear: Color,
     /// How strong the shine on the bars is. 0: none.
@@ -213,7 +243,11 @@ impl Look {
         let transparent = registry(themes, w!("EnableTransparency"), 1) != 0;
         // Mica takes its colour from the wallpaper, so a palette of one's own is painted instead.
         let glass = transparent && !contrast && match theme.back { 0 => theme.palette == 0, 1 => false, _ => true };
-        let near = glass && theme.back == 3;
+        let frost = theme.style == Style::Glass && !contrast;
+        // The glass style is glass by itself, whatever colours are chosen.
+        let glass = glass || (frost && transparent && theme.back != 1);
+        let near = glass && (theme.back >= 3 || frost);
+        let clearer = theme.back == 4;
         let (kashkool, aero) = (theme.style == Style::Kashkool, theme.style == Style::Aero);
         let mac = theme.style == Style::Mac;
         let (_, p) = PALETTES[theme.palette.min(PALETTES.len() - 1)];
@@ -234,16 +268,19 @@ impl Look {
             near,
             liquid: near && !kashkool,
             // The colours of Windows leave the material as it is. Colours of one's own tint it.
-            clear: if !glass { base } else if theme.palette == 0 { rgb(0, 0.) } else { alpha(base, if near { 0.1 } else { 0.3 }) },
+            clear: if !glass { base } else if theme.palette == 0 { rgb(0, 0.) } else { alpha(base, if clearer { 0.04 } else if near { 0.1 } else { 0.3 }) },
+            frost,
+            aurora: false,
+            pill: rgb(0, 0.),
             gloss: if !aero { 0. } else if dark { 0.07 } else { 0.5 },
             mac,
             base,
             bar: if dark { rgb(0xFFFFFF, 0.055) } else { rgb(0xFFFFFF, if mac { 0.45 } else { 0.7 }) },
             side: if dark { rgb(0xFFFFFF, 0.04) } else { rgb(0xFFFFFF, 0.5) },
             panel: match (glass, dark) {
-                (true, _) if theme.palette != 0 => alpha(panel, if near { 0.22 } else { 0.42 }),
-                (true, true) if near => rgb(0xFFFFFF, 0.06),
-                (true, false) if near => rgb(0xFFFFFF, 0.28),
+                (true, _) if theme.palette != 0 => alpha(panel, if clearer { 0.12 } else if near { 0.22 } else { 0.42 }),
+                (true, true) if near => rgb(0xFFFFFF, if clearer { 0.035 } else { 0.06 }),
+                (true, false) if near => rgb(0xFFFFFF, if clearer { 0.16 } else { 0.28 }),
                 (true, true) => rgb(0x3A3A3A, 0.3),
                 (true, false) => rgb(0xFFFFFF, 0.5),
                 _ => panel,
@@ -267,9 +304,27 @@ impl Look {
             selected_hover: alpha(accent, if dark { 0.28 } else { 0.2 }),
             row: [26., 32., 38.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
             place: [28., 32., 37.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
-            radius: if kashkool { 0. } else if mac { 7. } else if aero { 5. } else { 4. },
-            panel_radius: if kashkool { 0. } else if mac { 12. } else { 8. },
+            radius: if kashkool { 0. } else if frost { 8. } else if mac { 7. } else if aero { 5. } else { 4. },
+            panel_radius: if kashkool { 0. } else if frost { 14. } else if mac { 12. } else { 8. },
         };
+        if frost {
+            // The glass keeps the colours behind it, soft, under a calm tint. What one reads lies on a solid sheet.
+            let tint = if dark { mix(rgb(0x101114, 1.), base, 0.35) } else { mix(rgb(0xF6F7FA, 1.), base, 0.35) };
+            look.base = tint;
+            look.clear = if glass { alpha(tint, if clearer { 0.16 } else { 0.42 }) } else { tint };
+            look.aurora = !glass;
+            look.bar = rgb(0xFFFFFF, if dark { 0.015 } else { 0.1 });
+            look.side = rgb(0xFFFFFF, 0.);
+            look.panel = if dark { alpha(mix(rgb(0x111214, 1.), panel, 0.3), 0.93) } else { alpha(mix(rgb(0xFFFFFF, 1.), panel, 0.3), 0.9) };
+            look.panel_line = if dark { rgb(0xFFFFFF, 0.13) } else { rgb(0xFFFFFF, 0.85) };
+            look.line = if dark { rgb(0xFFFFFF, 0.1) } else { rgb(0, 0.07) };
+            look.field = rgb(0xFFFFFF, if dark { 0.08 } else { 0.5 });
+            look.field_line = if dark { rgb(0xFFFFFF, 0.12) } else { rgb(0, 0.07) };
+            look.hover = if dark { rgb(0xFFFFFF, 0.08) } else { rgb(0, 0.05) };
+            look.press = if dark { rgb(0xFFFFFF, 0.05) } else { rgb(0, 0.03) };
+            look.pill = rgb(0xFFFFFF, if dark { 0.92 } else { 0.96 });
+            look.liquid = false;
+        }
         if kashkool {
             // One strong line around everything, and the accent where the mouse is.
             look.line = i(0.55);
@@ -320,7 +375,11 @@ impl Look {
             self.near = false;
             self.liquid = false;
             self.clear = self.base;
-            self.panel = rgb(PALETTES[0].1[if self.dark { 3 } else { 1 }], 1.);
+            if self.frost {
+                self.aurora = true;
+            } else {
+                self.panel = rgb(PALETTES[0].1[if self.dark { 3 } else { 1 }], 1.);
+            }
         }
     }
 }
@@ -714,6 +773,30 @@ impl Canvas {
         }
         self.stroke(r, rgb(0, if dark { 0.35 } else { 0.1 }), radius, 1.);
         self.stroke(r.inset(1., 1.), rgb(0xFFFFFF, if dark { 0.16 } else { 0.7 }), (radius - 1.).max(0.), 1.);
+    }
+
+    /// A soft spot of colour that fades to nothing at its rim.
+    pub fn spot(&self, at: Dot, radius: f32, color: Color) {
+        let at = dot(self.flip_x(at.x), at.y);
+        let t = self.t();
+        let stops = [D2D1_GRADIENT_STOP { position: 0., color }, D2D1_GRADIENT_STOP { position: 0.55, color: fade(color, 0.45) }, D2D1_GRADIENT_STOP { position: 1., color: fade(color, 0.) }];
+        unsafe {
+            let Ok(stops) = t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+            let about = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: at, gradientOriginOffset: dot(0., 0.), radiusX: radius, radiusY: radius };
+            if let Ok(brush) = t.CreateRadialGradientBrush(&about, None, &stops) {
+                t.FillRectangle(&D2D_RECT_F { left: at.x - radius, top: at.y - radius, right: at.x + radius, bottom: at.y + radius }, &brush);
+            }
+        }
+    }
+
+    /// Soft colours behind glass, for where Windows shows nothing through it: the accent and its two neighbours.
+    pub fn aurora(&self, width: f32, height: f32, accent: Color, dark: bool) {
+        let much = if dark { 0.5 } else { 0.55 };
+        let size = width.max(height);
+        self.spot(dot(width * 0.05, height * 0.1), size * 0.55, alpha(turned(accent, 0.), much));
+        self.spot(dot(width * 0.1, height * 1.02), size * 0.5, alpha(turned(accent, 70.), much * 0.9));
+        self.spot(dot(width * 0.95, 0.), size * 0.6, alpha(turned(accent, -55.), much * 0.8));
+        self.spot(dot(width * 0.9, height), size * 0.45, alpha(turned(accent, 150.), much * 0.5));
     }
 
     pub fn line(&self, from: Dot, to: Dot, color: Color, width: f32) {
