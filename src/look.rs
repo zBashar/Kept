@@ -161,7 +161,7 @@ pub struct Look {
     /// The glass style: bars and side are glass, the files lie on a solid sheet.
     pub frost: bool,
     /// Kept paints soft colours behind the glass itself, where Windows gives it nothing to see through.
-    pub aurora: bool,
+    pub aurora: f32,
     /// The place one is in, as a bright pill with dark words. Unseen (alpha 0) in the other styles.
     pub pill: Color,
     /// What the window is cleared with before anything is drawn. See-through on glass.
@@ -270,7 +270,7 @@ impl Look {
             // The colours of Windows leave the material as it is. Colours of one's own tint it.
             clear: if !glass { base } else if theme.palette == 0 { rgb(0, 0.) } else { alpha(base, if clearer { 0.04 } else if near { 0.1 } else { 0.3 }) },
             frost,
-            aurora: false,
+            aurora: 0.,
             pill: rgb(0, 0.),
             gloss: if !aero { 0. } else if dark { 0.07 } else { 0.5 },
             mac,
@@ -312,7 +312,8 @@ impl Look {
             let tint = if dark { mix(rgb(0x101114, 1.), base, 0.35) } else { mix(rgb(0xF6F7FA, 1.), base, 0.35) };
             look.base = tint;
             look.clear = if glass { alpha(tint, if clearer { 0.16 } else { 0.42 }) } else { tint };
-            look.aurora = !glass;
+            // Behind real glass only a breath of it, so the glass has a colour of its own on any wallpaper.
+            look.aurora = if glass { 0.3 } else { 1. };
             look.bar = rgb(0xFFFFFF, if dark { 0.015 } else { 0.1 });
             look.side = rgb(0xFFFFFF, 0.);
             look.panel = if dark { alpha(mix(rgb(0x111214, 1.), panel, 0.3), 0.93) } else { alpha(mix(rgb(0xFFFFFF, 1.), panel, 0.3), 0.9) };
@@ -376,7 +377,7 @@ impl Look {
             self.liquid = false;
             self.clear = self.base;
             if self.frost {
-                self.aurora = true;
+                self.aurora = 1.;
             } else {
                 self.panel = rgb(PALETTES[0].1[if self.dark { 3 } else { 1 }], 1.);
             }
@@ -790,8 +791,8 @@ impl Canvas {
     }
 
     /// Soft colours behind glass, for where Windows shows nothing through it: the accent and its two neighbours.
-    pub fn aurora(&self, width: f32, height: f32, accent: Color, dark: bool) {
-        let much = if dark { 0.5 } else { 0.55 };
+    pub fn aurora(&self, width: f32, height: f32, accent: Color, dark: bool, strength: f32) {
+        let much = if dark { 0.5 } else { 0.55 } * strength;
         let size = width.max(height);
         self.spot(dot(width * 0.05, height * 0.1), size * 0.55, alpha(turned(accent, 0.), much));
         self.spot(dot(width * 0.1, height * 1.02), size * 0.5, alpha(turned(accent, 70.), much * 0.9));

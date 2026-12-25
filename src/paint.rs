@@ -567,8 +567,8 @@ impl Window {
         if !self.canvas.begin(self.look.clear) {
             return;
         }
-        if self.look.aurora {
-            self.canvas.aurora(self.width, self.height, self.look.accent, self.look.dark);
+        if self.look.aurora > 0. {
+            self.canvas.aurora(self.width, self.height, self.look.accent, self.look.dark, self.look.aurora);
         }
         if self.canvas.lost.take() {
             *self.pdf.borrow_mut() = Default::default();
