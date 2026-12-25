@@ -150,6 +150,8 @@ fn plain_folder(path: &str) -> bool {
 }
 
 pub(crate) const SLIDE_PANE: usize = 9001;
+/// From here on one for each tab, by its number.
+const SLIDE_TAB: usize = 100_000;
 
 thread_local! {
     /// The drive asked last, when, and how much room it had.
@@ -674,9 +676,15 @@ impl Window {
         let each = (room / self.tabs.len() as f32).clamp(TAB_LEAST, TAB);
         let mut x = start;
         for (i, t) in self.tabs.iter().enumerate() {
-            let r = rect(x, 8., (x + each).min(start + room), TITLE);
-            if r.w() < 40. {
+            // A new tab grows out of the row. Those that are there when the window opens just are.
+            let grown = self.slide(SLIDE_TAB + t.id, 1., if self.frame < 3 { 1. } else { 0. }, 0.13);
+            let r = rect(x, 8., (x + each * grown).min(start + room), TITLE);
+            if r.w() < 40. && grown == 1. {
                 break;
+            }
+            let growing = grown < 1.;
+            if growing {
+                c.push(r);
             }
             let on = i == self.current;
             let over = self.is(Hot::Tab, i) || self.is(Hot::TabClose, i);
@@ -701,6 +709,9 @@ impl Window {
             if on || over {
                 c.icon(glyph::CLOSE, close, 10., look.dim);
                 self.add(Hot::TabClose, close, i, tr("Close tab (Ctrl+W)"));
+            }
+            if growing {
+                c.pop();
             }
             x = r.r;
         }

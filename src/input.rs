@@ -273,6 +273,14 @@ impl Window {
                     self.show((self.current + if shift { all - 1 } else { 1 }) % all);
                     true
                 }
+                // Ctrl+1 to Ctrl+8: that tab. Ctrl+9: the last one, as browsers have it.
+                k if !shift && (VK_1.0..=VK_9.0).contains(&k.0) => {
+                    let wanted = if k == VK_9 { self.tabs.len() - 1 } else { (k.0 - VK_1.0) as usize };
+                    if wanted < self.tabs.len() {
+                        self.show(wanted);
+                    }
+                    true
+                }
                 VK_L => {
                     self.edit_address();
                     true
