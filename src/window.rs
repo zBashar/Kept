@@ -33,6 +33,10 @@ use windows::core::*;
 
 #[derive(Default)]
 pub struct Tab {
+    /// A new folder was asked for and its files have not come yet.
+    pub fresh: bool,
+    /// When the files of a new folder came, so that they can fade in.
+    pub arrived: u64,
     pub id: usize,
     /// Empty: This PC.
     pub path: String,
@@ -304,6 +308,10 @@ pub struct Window {
     pub drop_on: Option<String>,
     /// Where the rows of the sidebar are: which place, its top and its bottom.
     pub place_rows: RefCell<Vec<(usize, f32, f32)>>,
+    /// Where the mark of the place one is in stands in the sidebar right now, on its way to its row.
+    pub marker: Cell<f32>,
+    /// How long the last picture took, in seconds: what moves goes that much further.
+    pub step: Cell<f32>,
     /// Where in the sidebar a folder would land: before this place.
     pub slot: Option<usize>,
     /// The files that are dragged would be put where the mouse is, within their own folder.
@@ -594,6 +602,8 @@ impl Window {
                 jumped: false,
                 grab: 0.,
                 place_rows: Default::default(),
+                marker: Cell::new(f32::NAN),
+                step: Cell::new(0.016),
                 slot: None,
                 loose: false,
                 pressed_index: None,
@@ -1223,6 +1233,7 @@ impl Window {
         // Column view goes along from folder to folder.
         t.view = if t.view.icons < 0 { View { icons: -1, ..view } } else { view };
         t.items.clear();
+        t.fresh = true;
         (t.focus, t.anchor, t.scroll, t.scroll_to) = (None, None, 0., 0.);
         t.pick.clear();
         // Going up: point out where we came from.
@@ -1347,6 +1358,9 @@ impl Window {
         let was = t.focus;
         t.error = a.error;
         t.items = a.items;
+        if std::mem::take(&mut t.fresh) {
+            t.arrived = ticks();
+        }
         let pick: HashSet<String> = std::mem::take(&mut t.pick).iter().map(|p| key(p)).collect();
         let pick_names: HashSet<String> = pick.iter().map(|p| leaf(p).to_string()).collect();
         let picking = !pick.is_empty();

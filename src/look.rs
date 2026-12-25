@@ -912,6 +912,15 @@ impl Canvas {
     pub fn pop(&self) {
         unsafe { self.t().PopAxisAlignedClip() }
     }
+    /// What is drawn until `unveil` shows only this much: 0 not at all, 1 fully.
+    pub fn veil(&self, clip: Rect, much: f32) {
+        let clip = self.flip(clip);
+        let about = D2D1_LAYER_PARAMETERS { contentBounds: clip.d2d(), maskTransform: Matrix3x2::identity(), opacity: much, ..Default::default() };
+        unsafe { self.t().PushLayer(&about, None) }
+    }
+    pub fn unveil(&self) {
+        unsafe { self.t().PopLayer() }
+    }
 
     pub fn measure(&self, text: &str, font: Font) -> f32 {
         if let Some(&w) = self.widths.borrow().get(&(font, text.to_string())) {

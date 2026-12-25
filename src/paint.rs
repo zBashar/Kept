@@ -534,6 +534,7 @@ impl Window {
         (self.width, self.height) = (r.right as f32 / self.canvas.scale(), r.bottom as f32 / self.canvas.scale());
         let now = ticks();
         let passed = if self.moving.get() { ((now - self.painted) as f32 / 1000.).min(0.05) } else { 0.016 };
+        self.step.set(passed);
         self.painted = now;
         self.moving.set(false);
         self.frame += 1;
@@ -903,6 +904,47 @@ impl Window {
         let mut y = TOP + if look.mac { 8. } else { 4. };
         let mut rows = Vec::new();
         let mut mark = None;
+        // The mark of the place one is in slides to its new row: quick at first, soft at the end.
+        let (right, tall) = (self.sidebar - if look.mac { 8. } else { 4. }, look.place - 2.);
+        let mut target = None;
+        let mut walk = y;
+        for p in &self.places {
+            if p.line {
+                walk += 17.;
+                continue;
+            }
+            if same_path(&p.path, &self.tab().path) && !self.tab().everywhere() {
+                target = Some(walk);
+                break;
+            }
+            walk += look.place;
+        }
+        let at = match (target, self.marker.get()) {
+            (Some(to), was) if was.is_finite() && (to - was).abs() > 0.5 && self.lively => {
+                let now = was + (to - was) * (1. - (-self.step.get() * 30.).exp());
+                self.marker.set(now);
+                self.moving.set(true);
+                Some(now)
+            }
+            (Some(to), _) => {
+                self.marker.set(to);
+                Some(to)
+            }
+            (None, _) => {
+                self.marker.set(f32::NAN);
+                None
+            }
+        };
+        let pill = look.pill.a > 0.;
+        if let Some(at) = at {
+            let m = rect(left, at, right, at + tall);
+            c.fill(m, if pill { look.pill } else if look.mac { look.selected } else { look.hover }, look.radius);
+            if !look.mac && !pill {
+                c.fill(rect(8., at + tall / 2. - 8., 11., at + tall / 2. + 8.), look.accent, 1.5);
+            }
+        }
+        // The words under the bright pill turn dark as it passes.
+        let under = |middle: f32| pill && at.is_some_and(|at| middle > at && middle < at + tall);
         for (i, p) in self.places.iter().enumerate() {
             if self.slot == Some(i) {
                 mark = Some(y);
@@ -915,21 +957,14 @@ impl Window {
             let r = rect(left, y, self.sidebar - if look.mac { 8. } else { 4. }, y + look.place - 2.);
             let middle = (r.t + r.b) / 2.;
             let on = same_path(&p.path, &self.tab().path) && !self.tab().everywhere();
-            let pill = on && look.pill.a > 0.;
-            if pill {
-                c.fill(r, look.pill, look.radius);
-            } else if self.is_drop(&p.path) || (on && look.mac) {
+            let pill = under(middle);
+            if self.is_drop(&p.path) {
                 c.fill(r, look.selected, look.radius);
-            } else if on {
-                c.fill(r, look.hover, look.radius);
-            } else {
+            } else if !on {
                 let warm = self.warm(Hot::Place, i);
                 if warm > 0. {
                     c.fill(r, alpha(look.hover, look.hover.a * warm), look.radius);
                 }
-            }
-            if on && !look.mac && !pill {
-                c.fill(rect(8., middle - 8., 11., middle + 8.), look.accent, 1.5);
             }
             match p.tag {
                 Some(tag) => c.fill(rect(left + 15., middle - 5., left + 25., middle + 5.), rgb(crate::look::TAGS[tag].1, 1.), 5.),
@@ -999,6 +1034,13 @@ impl Window {
         }
 
         c.push(g.area.inset(1., 1.));
+        // The files of a folder just opened come in softly, quick at first: over in an eighth of a second.
+        let age = ticks().wrapping_sub(t.arrived) as f32 / 130.;
+        let veiled = self.lively && age < 1.;
+        if veiled {
+            c.veil(g.area, 1. - (1. - age).powi(3));
+            self.moving.set(true);
+        }
         let count = t.items.len();
         let first = (((t.scroll - g.top) / g.height).max(0.) as usize) * g.columns;
         let last = ((((t.scroll + g.area.h() - g.top) / g.height).max(0.) as usize + 1) * g.columns).min(count);
@@ -1039,6 +1081,9 @@ impl Window {
             let r = rect(g.area.l + m.l.min(m.r), dy + m.t.min(m.b), g.area.l + m.l.max(m.r), dy + m.t.max(m.b));
             c.fill(r, alpha(look.accent, 0.15), 2.);
             c.stroke(r, alpha(look.accent, 0.8), 2., 1.);
+        }
+        if veiled {
+            c.unveil();
         }
         c.pop();
 
