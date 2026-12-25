@@ -379,7 +379,7 @@ impl Window {
                 p.action(EVERYWHERE, tr("Make Kept the default everywhere"), tr("Turns on all of the above that take the place of Windows' own, in one press."), tr("Use Kept everywhere"));
                 p.note(
                     tr("Where Windows does not let go"),
-                    tr("The Recycle Bin and the Control Panel stay with Windows. So does the File Explorer button on the taskbar: unpin it and pin Kept there instead. Programs that run as administrator keep their own Open and Save windows."),
+                    tr("The Control Panel stays with Windows. So does the File Explorer button on the taskbar: unpin it and pin Kept there instead. Programs that run as administrator keep their own Open and Save windows."),
                 );
             }
             3 => {
