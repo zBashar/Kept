@@ -152,6 +152,7 @@ fn plain_folder(path: &str) -> bool {
 pub(crate) const SLIDE_PANE: usize = 9001;
 /// From here on one for each tab, by its number.
 const SLIDE_TAB: usize = 100_000;
+const SLIDE_LOOK: usize = 9002;
 
 thread_local! {
     /// The drive asked last, when, and how much room it had.
@@ -634,8 +635,19 @@ impl Window {
             self.paint_pane();
         }
         self.paint_status();
+        if !self.looking {
+            self.slides.borrow_mut().remove(&SLIDE_LOOK);
+        }
         if self.looking {
+            // The look at a file comes out of the dark softly, in a seventh of a second.
+            let shown = self.slide(SLIDE_LOOK, 1., 0., 0.14);
+            if shown < 1. {
+                self.canvas.veil(rect(0., 0., self.width, self.height), shown);
+            }
             self.paint_look();
+            if shown < 1. {
+                self.canvas.unveil();
+            }
         }
         if self.sharing.is_some() {
             self.paint_share();

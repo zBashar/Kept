@@ -288,7 +288,9 @@ impl Window {
         let shown = self.slide(SLIDE_SHEET, 1., 0., 0.2);
         let aside = (1. - shown) * 36.;
         let all = rect(self.width - wide + aside, TITLE, self.width + aside, self.height);
-        c.veil(rect(all.l - 8., all.t, self.width, all.b), shown);
+        if shown < 1. {
+            c.veil(rect(all.l - 8., all.t, self.width, all.b), shown);
+        }
         // Nothing below the sheet is pressed through it.
         self.add(Hot::Sheet, all, 0, "");
         c.fill(rect(all.l - 6., all.t, all.l, all.b), rgb(0, if look.dark { 0.18 } else { 0.06 }), 0.);
@@ -431,7 +433,9 @@ impl Window {
             x = self.pill(Hot::Set, PAGE + i, tr(name), x, all.t + 56., sheet.page == i, "") + 6.;
         }
         c.line(dot(all.l, top - 0.5), dot(all.r, top - 0.5), look.line, 1.);
-        c.unveil();
+        if shown < 1. {
+            c.unveil();
+        }
     }
 
     fn button_at(&self, id: usize, glyph: u16, r: Rect) {
