@@ -89,7 +89,7 @@ pub fn join(folder: &str, name: &str) -> String {
     out
 }
 
-fn trimmed(path: &str) -> &str {
+pub fn trimmed(path: &str) -> &str {
     let mut p = path;
     while p.len() > 3 && p.ends_with('\\') {
         p = &p[..p.len() - 1];

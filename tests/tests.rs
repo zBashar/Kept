@@ -311,6 +311,15 @@ fn settings() {
     let t = Settings::load();
     check!(t.tabs == s.tabs && t.pins == s.pins && t.colors == s.colors && t.theme == s.theme);
     check!(t.view_for("c:\\work") == View { icons: 96, sort: Sort::Size, down: true } && t.view_for("C:\\Other") == View::default());
+    // A colour and a tag go with a folder that gets a new name, and with what is inside it.
+    let mut c = Settings::load();
+    c.colors.insert(key("C:\\Work\\Old\\Deep"), 0x57B26A);
+    c.tags.insert(key("C:\\Work\\Old\\Poster.png"), (5, "C:\\Work\\Old\\Poster.png".into()));
+    c.tags.insert(key("C:\\Work\\Older"), (2, "C:\\Work\\Older".into()));
+    check!(c.carry("C:\\Work\\Old", "C:\\Work\\New Name") && !c.carry("C:\\Work\\Nothing", "C:\\Work\\Else"));
+    check!(c.colors.get(&key("C:\\Work\\New Name\\Deep")) == Some(&0x57B26A) && !c.colors.contains_key(&key("C:\\Work\\Old\\Deep")));
+    check!(c.tags.get(&key("C:\\Work\\New Name\\Poster.png")) == Some(&(5, "C:\\Work\\New Name\\Poster.png".to_string())));
+    check!(c.tags.contains_key(&key("C:\\Work\\Older")) && c.carry("C:\\Work", "D:\\Moved") && c.colors.get(&key("D:\\Moved")) == Some(&0xEE8B3A));
 }
 
 fn links(root: &str) {

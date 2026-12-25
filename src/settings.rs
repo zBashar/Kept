@@ -220,6 +220,32 @@ impl Settings {
         s
     }
 
+    /// A file or folder has a new name or place: its colour and tags go with it, and those of what is inside it.
+    pub fn carry(&mut self, from: &str, to: &str) -> bool {
+        let (old, new) = (crate::base::key(from), crate::base::key(to));
+        if old == new || old.is_empty() {
+            return false;
+        }
+        let inside = format!("{old}\\");
+        let moved = |k: &str| if k == old { Some(new.clone()) } else { k.strip_prefix(&inside).map(|rest| format!("{new}\\{rest}")) };
+        let mut changed = false;
+        for (k, now) in self.colors.keys().filter_map(|k| moved(k).map(|n| (k.clone(), n))).collect::<Vec<_>>() {
+            if let Some(c) = self.colors.remove(&k) {
+                self.colors.insert(now, c);
+                changed = true;
+            }
+        }
+        for (k, now) in self.tags.keys().filter_map(|k| moved(k).map(|n| (k.clone(), n))).collect::<Vec<_>>() {
+            if let Some((bits, spelled)) = self.tags.remove(&k) {
+                // The spelling keeps its capitals: the new beginning, then what came after the old one.
+                let rest: String = spelled.chars().skip(crate::base::trimmed(from).chars().count()).collect();
+                self.tags.insert(now, (bits, format!("{}{rest}", crate::base::trimmed(to))));
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn save(&self) {
         let mut out = String::new();
         let mut put = |key: &str, value: &str| {

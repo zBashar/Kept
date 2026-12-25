@@ -1851,6 +1851,30 @@ impl Window {
             }
             return;
         }
+        // Colours and tags follow what was renamed or moved, and come back with an undo.
+        {
+            let mut app = app();
+            let mut changed = false;
+            for step in &a.undo {
+                match step {
+                    jobs::Step::Rename { path, name } => changed |= app.settings.carry(&join(parent(path), name), path),
+                    jobs::Step::MoveBack { path, folder, name } => changed |= app.settings.carry(&join(folder, name), path),
+                    _ => {}
+                }
+            }
+            if a.job.kind == Kind::Undo {
+                for step in &a.job.undo {
+                    match step {
+                        jobs::Step::Rename { path, name } => changed |= app.settings.carry(path, &join(parent(path), name)),
+                        jobs::Step::MoveBack { path, folder, name } => changed |= app.settings.carry(path, &join(folder, name)),
+                        _ => {}
+                    }
+                }
+            }
+            if changed {
+                app.settings.save();
+            }
+        }
         let count = a.undo.len();
         if count > 0 {
             app().undo.push(a.undo);
