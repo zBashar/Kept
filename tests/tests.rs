@@ -739,6 +739,20 @@ fn work(root: &str) {
     let gone = bin::find(&[(back_at[0].clone(), 0), (full.clone(), 0)]);
     let kept_at: Vec<String> = gone.iter().map(|g| g.kept.clone()).collect();
     check!(gone.len() == 2 && bin::destroy(&gone).is_ok() && !kept_at.iter().any(|k| exists(k)) && bin::find(&[(full.clone(), 0)]).is_empty() && !exists(&full));
+    // Two files of the same name and place in the bin: the time each was deleted tells them apart.
+    let twice = join(&a, "twice.txt");
+    write(&twice, "older");
+    job(Kind::Recycle, &[&twice], "", &[]);
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    write(&twice, "the newer one");
+    job(Kind::Recycle, &[&twice], "", &[]);
+    let both: Vec<bin::Gone> = bin::list().into_iter().filter(|g| same_path(&g.from, &twice)).collect();
+    println!("twice in the bin: {:?}", both.iter().map(|g| (g.deleted, g.size)).collect::<Vec<_>>());
+    check!(both.len() == 2 && both[0].deleted > both[1].deleted && both[0].size == 13 && both[1].size == 5);
+    let older = bin::find(&[(twice.clone(), both[1].deleted)]);
+    check!(older.len() == 1 && older[0].size == 5 && bin::destroy(&older).is_ok());
+    let left: Vec<bin::Gone> = bin::list().into_iter().filter(|g| same_path(&g.from, &twice)).collect();
+    check!(left.len() == 1 && left[0].size == 13 && bin::restore(&left).is_ok_and(|b| b.len() == 1 && read(&b[0]) == "the newer one"));
     make(&full);
     write(&join(&full, "inside.txt"), "inside");
 
