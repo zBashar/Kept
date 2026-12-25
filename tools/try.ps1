@@ -174,7 +174,7 @@ function Look($name, $lines) {
   [W]::SetForegroundWindow($q.MainWindowHandle) | Out-Null; Keys "poster 2" 2500; Shot $name
   Check ($q.MainWindowTitle -eq "Work - Kept") "the look '$name' opens"
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
-  if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500 }
+  if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-settings"; Click 330 121 1200; Shot "arabic-settings-files"; Keys "{ESC}" 800 }
   $q.CloseMainWindow() | Out-Null; Start-Sleep 2
 }
 Look "mac-light" "style=1", "dark=0", "preview=1", "color=EE8B3A c:\work\clients", "color=57B26A c:\work\exports"
