@@ -111,5 +111,29 @@ $p = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 5; $env:KEPT_QUIET = 
 $w = [S]::Of("KeptWindow")[0].Key; [S]::MoveWindow($w, 10, 10, 1000, 690, $true) | Out-Null; [S]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1; Shot "first-start"
 Check ((& $verb) -eq "kept") "a brand new copy takes the place of File Explorer from its first start"
 Start-Process "$work\Six"; In-Kept "Six" "a folder, right after the first start,"
+# The box in the installer: "Kept.exe --default on" or "off" does the switch without a window and is done within seconds,
+# whether Kept runs or not, and however often it is asked.
+function Default($word) { $d = Start-Process $Exe "--default $word" -PassThru; if (-not $d.WaitForExit(15000)) { $d.Kill(); return $false }; return $true }
+$helper = { @(Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | Where-Object { $_.CommandLine -like "*--start*" }).Count }
+Check ((Default off) -and $null -eq (& $verb)) "--default off, while Kept runs, gives folders back to File Explorer"
+Start-Sleep 3; Check ((& $helper) -eq 0) "and the helper for Windows + E leaves ($(& $helper))"
+Check ((Get-Content "$env:LOCALAPPDATA\Kept\settings.txt") -contains "chosen=1") "and the running Kept wrote it down"
+Check ((Default on) -and (& $verb) -eq "kept") "--default on, while Kept runs, turns it on again"
+Start-Process "$work\One"; In-Kept "One" "a folder after --default on"
+Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+Check ((Default off) -and $null -eq (& $verb)) "--default off without a running Kept"
+Check ((Default off) -and $null -eq (& $verb)) "and asked twice it stays so"
+Check (@(Get-Process Kept -ErrorAction SilentlyContinue).Count -eq 0) "and nothing of Kept is left running"
+Check ((Default on) -and (& $verb) -eq "kept") "--default on without a running Kept"
+Start-Sleep 3; Check ((& $helper) -eq 1) "and the helper for Windows + E runs ($(& $helper))"
+Start-Process "$work\Two"; In-Kept "Two" "a folder after --default on, with Kept not running,"
+# A first installing with the box unticked: the new copy leaves File Explorer alone at its first start.
+Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+Set-Content "$env:LOCALAPPDATA\Kept\settings.txt" "clipboard=0"; Default off | Out-Null
+$quiet = $env:KEPT_QUIET; Remove-Item Env:KEPT_QUIET -ErrorAction SilentlyContinue
+$p = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 5; $env:KEPT_QUIET = $quiet
+$w = [S]::Of("KeptWindow")[0].Key; [S]::MoveWindow($w, 10, 10, 1000, 690, $true) | Out-Null; [S]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1; Shot "first-start-unticked"
+Check ($null -eq (& $verb)) "a new copy whose installer box was unticked leaves File Explorer in place"
+Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
 "$fails failed"
 if ($fails) { exit 1 }

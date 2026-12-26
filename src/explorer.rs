@@ -23,18 +23,53 @@ pub fn is_on() -> bool {
 }
 
 pub fn turn_on() -> bool {
-    let opener = join(&folder(), "opener.exe");
-    if OPENER.is_empty() {
-        return false;
-    }
-    if std::fs::read(&opener).ok().as_deref() != Some(OPENER) && std::fs::write(&opener, OPENER).is_err() && !exists(&opener) {
-        return false;
-    }
-    if !switch::on(own_path(), &opener) {
+    if !write_down() {
         return false;
     }
     watch();
     true
+}
+
+/// What Windows is told, without the watching that only a running Kept can do.
+fn write_down() -> bool {
+    let opener = join(&folder(), "opener.exe");
+    if OPENER.is_empty() {
+        return false;
+    }
+    _ = std::fs::create_dir_all(folder());
+    if std::fs::read(&opener).ok().as_deref() != Some(OPENER) && std::fs::write(&opener, OPENER).is_err() && !exists(&opener) {
+        return false;
+    }
+    switch::on(own_path(), &opener)
+}
+
+/// `Kept.exe --default on|off`, as an installer runs it for its box: the switch for this person, without a window,
+/// done within a moment and the same however often it is asked. A Kept that is running does it itself, so that what
+/// it has in mind and what is written down stay one thing.
+pub fn by_installer(on: bool) {
+    unsafe {
+        if let Ok(home) = FindWindowW(crate::app::HOME, None) {
+            let mut answer = 0usize;
+            let sent = SendMessageTimeoutW(home, crate::app::WM_DEFAULT, WPARAM(on as usize), LPARAM(0), SMTO_ABORTIFHUNG, 8000, Some(&mut answer));
+            if sent.0 != 0 && answer == 1 {
+                return;
+            }
+        }
+    }
+    let mut settings = crate::settings::Settings::load();
+    if on { write_down() } else { switch::off() };
+    decided(&mut settings, on);
+    settings.save();
+    let dialogs = if settings.dialogs_chosen { settings.dialogs } else { is_on() };
+    switch::start_with_windows("KeptReady", dialogs.then(|| format!("\"{}\" --wait", own_path())).as_deref());
+    crate::start::sync(&settings);
+}
+
+/// The settings after someone has said yes or no to Kept in place of File Explorer: the first start asks no more.
+pub fn decided(settings: &mut crate::settings::Settings, on: bool) {
+    settings.win_e = on;
+    settings.offered = true;
+    settings.chosen = true;
 }
 
 pub fn turn_off() -> bool {

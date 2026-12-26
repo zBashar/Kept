@@ -260,7 +260,10 @@ impl Window {
             // A new copy takes the place of File Explorer at once, Windows + E included, and says so with the
             // switch in sight. A copy that was here before keeps what its owner chose.
             self.toggle_sheet();
-            if explorer::turn_on() {
+            let chosen = app().settings.chosen;
+            if chosen {
+                // The installer asked already, and its answer stands.
+            } else if explorer::turn_on() {
                 crate::dialogs::sync(crate::dialogs::wanted());
                 let settings = app().settings.clone();
                 std::thread::spawn(move || crate::start::sync(&settings));

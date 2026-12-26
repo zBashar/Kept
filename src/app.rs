@@ -23,6 +23,7 @@ pub const WM_PLACES: u32 = WM_APP + 5; // Vec<Item>, the drives
 pub const WM_UPDATED: u32 = WM_APP + 6; // update::Answer
 pub const WM_OPEN: u32 = WM_APP + 7; // Request
 pub const WM_SIZED: u32 = WM_APP + 8; // files::Sizes
+pub const WM_DEFAULT: u32 = WM_APP + 11; // w: 1 Kept in place of File Explorer, 0 not; asked by `--default`
 pub const WM_SCROLLTO: u32 = WM_APP + 10; // which: how far down a program wants the files, see describe.rs
 
 /// Someone wants to see these. "" is This PC.
@@ -52,7 +53,7 @@ pub fn app() -> RefMut<'static, App> {
     APP.get().expect("started").borrow_mut()
 }
 
-const HOME: PCWSTR = w!("KeptHome");
+pub const HOME: PCWSTR = w!("KeptHome");
 const T_UPDATE: usize = 1;
 const T_QUIET: usize = 2;
 
@@ -77,6 +78,20 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                 index::finish();
                 PostQuitMessage(0);
                 LRESULT(0)
+            }
+            WM_DEFAULT => {
+                let on = w.0 != 0;
+                let done = if on { explorer::is_on() || explorer::turn_on() } else { !explorer::is_on() || explorer::turn_off() };
+                let settings = {
+                    let mut a = app();
+                    explorer::decided(&mut a.settings, on);
+                    a.settings.save();
+                    a.settings.clone()
+                };
+                crate::dialogs::sync(crate::dialogs::wanted());
+                std::thread::spawn(move || crate::start::sync(&settings));
+                window::each(|w| w.redraw());
+                LRESULT(done as isize)
             }
             crate::dialogs::WM_PICK => {
                 crate::dialogs::offer(HWND(w.0 as *mut _));
@@ -223,6 +238,7 @@ pub fn run() {
             "--start" => return crate::start::run(),
             // What an older version left in the list of what starts with Windows: nothing to show, only to clear away.
             "--clip" => return crate::start::clear_what_was_taken_out(),
+            "--default" => return explorer::by_installer(words.next().as_deref() != Some("off")),
             "--wait" => wait = true,
             "--window" => request.window = true,
             "--after" => after = words.next().and_then(|p| p.parse::<u32>().ok()),
