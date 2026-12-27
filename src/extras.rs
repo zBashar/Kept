@@ -192,10 +192,22 @@ pub fn tick(h: isize, on: bool, tell: bool) {
 /// Another line of a list, and the program is told that it was chosen.
 pub fn choose(h: isize, index: usize) {
     let h = HWND(h as *mut _);
-    ask(h, CB_SETCURSEL, index, 0);
-    if let Ok(parent) = unsafe { GetParent(h) } {
-        let id = unsafe { GetDlgCtrlID(h) } as usize & 0xFFFF;
-        ask(parent, WM_COMMAND, id | (1 << 16), h.0 as isize); // CBN_SELCHANGE
+    // The way the keyboard does it, so that the list itself tells its window, with everything the program expects:
+    // to the first line, then down to the one wanted.
+    const HOME: usize = 0x24;
+    const DOWN: usize = 0x28;
+    ask(h, WM_KEYDOWN, HOME, 0);
+    for _ in 0..index {
+        ask(h, WM_KEYDOWN, DOWN, 0);
+    }
+    if ask(h, CB_GETCURSEL, 0, 0) != index as isize {
+        // A list that did not follow the keys is set directly, and its window told.
+        ask(h, CB_SETCURSEL, index, 0);
+        if let Ok(parent) = unsafe { GetParent(h) } {
+            let id = unsafe { GetDlgCtrlID(h) } as usize & 0xFFFF;
+            ask(parent, WM_COMMAND, id | (9 << 16), h.0 as isize); // CBN_SELENDOK
+            ask(parent, WM_COMMAND, id | (1 << 16), h.0 as isize); // CBN_SELCHANGE
+        }
     }
 }
 

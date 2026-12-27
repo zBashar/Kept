@@ -87,7 +87,7 @@ Check (@(Get-Process explorer | Where-Object { $_.MainWindowTitle -like "Recycle
 Keys "%{LEFT}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the Recycle Bin: $($p.MainWindowTitle)"
 Click 97 535 4000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Network - Kept") "the network opens in Kept: $($p.MainWindowTitle)"; Shot "network"; Keys "%{LEFT}" 2000; Keys "%{LEFT}" 2000
 # A place is taken out of the sidebar by its menu.
-RightClick 97 341 1500; Shot "place-menu"; Keys "{ESC}" 800
+RightClick 97 341 4000; Shot "place-menu"; Keys "{ESC}" 800
 Keys "poster 1" 800; Keys "{DELETE}" 2500
 Keys "^z" 2000; Check (Test-Path "$work\Poster 1.png") "Ctrl+Z brings it back"
 Keys "poster 1"; Keys "+{DOWN}+{DOWN}+{DOWN}"; Keys "{F2}"; Keys "Shot ##"; Shot "rename-many"; Keys "{ENTER}" 2500
