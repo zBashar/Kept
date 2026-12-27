@@ -268,7 +268,11 @@ $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$en
 [IO.File]::WriteAllText("$work\page.html", "<html><head><meta charset='utf-8'><title>$([char]0x635)$([char]0x641)$([char]0x62D)$([char]0x629) Kept</title></head><body><input type='file' id='f' autofocus></body></html>", [Text.Encoding]::UTF8)
 New-Item -ItemType Directory "$work\Fresh\saved here" -Force | Out-Null
 $b = Start-Process $edge "--no-first-run --no-default-browser-check --user-data-dir=`"$env:TEMP\edge-kept`" `"$work\page.html`"" -PassThru; Start-Sleep 12
-$bw = (Get-Process msedge | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; [W]::MoveWindow($bw, 20, 10, 985, 690, $true) | Out-Null; Front $bw; Start-Sleep 1
+# A slow machine takes longer to show the browser: wait for its window, then until it really is in front.
+$bw = 0; foreach ($try in 1..15) { $bw = (Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; if ($bw) { break }; Start-Sleep 2 }
+[W]::MoveWindow($bw, 20, 10, 985, 690, $true) | Out-Null
+foreach ($try in 1..5) { Front $bw; Start-Sleep 1; if ([St]::GetForegroundWindow() -eq $bw) { break } }
+"BROWSER window $bw, in front: $([St]::GetForegroundWindow() -eq $bw)"
 # Choosing a file to send.
 Click 75 114 8000; Shot "pick"
 "TREE of the browser's Open"; [St]::Tree([St]::FindWindow("#32770", "Open")) -split "`n" | Where-Object { $_ -like "*in=#32770*" }
