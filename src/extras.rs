@@ -240,13 +240,22 @@ fn press(h: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_K
     }
 }
 
-/// Another line of a list: Home and then Down as often as needed, pressed in the list itself.
+/// Another line of a list: Down or Up as often as it is away, pressed in the list itself, and looked at again
+/// until the list stands on the line, since a key can get lost while the keyboard changes hands.
 pub fn choose(h: isize, index: usize) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_HOME};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
     let h = HWND(h as *mut _);
-    let mut keys = vec![VK_HOME];
-    keys.extend(std::iter::repeat_n(VK_DOWN, index));
-    press(h, &keys, &|| ask(h, CB_GETCURSEL, 0, 0) == index as isize);
+    for _ in 0..4 {
+        let now = ask(h, CB_GETCURSEL, 0, 0);
+        if now == index as isize {
+            break;
+        }
+        let keys = if now < 0 { vec![VK_DOWN] } else if (index as isize) > now { vec![VK_DOWN; index - now as usize] } else { vec![VK_UP; now as usize - index] };
+        let before = now;
+        press(h, &keys, &|| ask(h, CB_GETCURSEL, 0, 0) != before);
+        // Several keys take a moment more to arrive, one after the other.
+        unsafe { windows::Win32::System::Threading::Sleep(60 + 25 * keys.len() as u32) }
+    }
     if ask(h, CB_GETCURSEL, 0, 0) != index as isize {
         // A list that did not follow the keys is set directly, and its window told.
         ask(h, CB_SETCURSEL, index, 0);

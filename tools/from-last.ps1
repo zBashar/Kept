@@ -64,6 +64,14 @@ $now = Mine | Sort-Object StartTime | Select-Object -Last 1
 Check ($first.HasExited -and $null -ne $now) "the program carries on as the new version $how (after $took seconds)"
 $title = ""; foreach ($n in 1..10) { $now = Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if ($now) { $title = $now.MainWindowTitle; break }; Start-Sleep 1 }
 Check ($title -eq "Projects - Kept") "with the same folder open: '$title'"
+# Once more, now from the new version on, with its window open and nobody at the PC: the file is swapped the way
+# the updater swaps it, and the program must carry on by itself, without anyone closing anything.
+$env:KEPT_TRACE = "1"; Mine | Stop-Process -Force; Start-Sleep 2
+$second = Start-Process "$home_\Kept.exe" "C:\Mine\Projects" -PassThru; Start-Sleep 8
+Rename-Item "$home_\Kept.exe" "Kept.exe.old77"; Copy-Item $New "$home_\Kept.exe"; (Get-Item "$home_\Kept.exe").LastWriteTime = Get-Date
+$took = 0; foreach ($n in 1..150) { if ($second.HasExited) { break }; Start-Sleep 2; $took += 2; if ($took % 60 -eq 0) { "waiting $took s; last touched $([Idle]::Seconds()) s ago; the program says: $(Get-Content "$env:TEMP\kept-quiet.txt" -ErrorAction SilentlyContinue)" } }
+Start-Sleep 8; $title = (Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowTitle
+Check ($second.HasExited -and $title -eq "Projects - Kept") "with its window open and nobody at the PC, the program carries on by itself as the new file, same folder open (after $took seconds; '$title')"
 $kept = Get-Content "$own\settings.txt"
 Check (($kept -contains "style=1") -and ($kept -contains "dark=1") -and ($kept -contains "pin=C:\Mine\Projects")) "and the look and the pinned folder are as they were"
 Shot "update-after"

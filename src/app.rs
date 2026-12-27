@@ -128,6 +128,9 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                 let still = windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(last.dwTime);
                 let mut busy = crate::jobs::running() > 0;
                 window::each(|w| busy |= w.pick.is_some() || w.player.borrow().as_ref().is_some_and(|p| p.playing()) || w.sharing.is_some());
+                if std::env::var_os("KEPT_TRACE").is_some() {
+                    _ = std::fs::write(std::env::temp_dir().join("kept-quiet.txt"), format!("asked {asked}, untouched for {still} ms, busy {busy}, jobs {}", crate::jobs::running()));
+                }
                 if asked && still > 3 * 60 * 1000 && !busy {
                     _ = KillTimer(Some(window), T_QUIET);
                     restart(app().windows.is_empty());

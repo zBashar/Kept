@@ -290,7 +290,7 @@ $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
 # A program with options of its own in the window (Notepad has "Encoding" and kinds of file): Kept shows them in its
 # own small window, and a choice made there is the one the program saves with.
 $np = Start-Process notepad -PassThru; Start-Sleep 4; Front ($np.MainWindowHandle) | Out-Null; Start-Sleep 1
-Keys "saved through Kept" 500; Keys "^s" 8000; Shot "pick-own"
+Keys "saved through Kept" 500; Keys "^s" 3000; foreach ($n in 1..25) { if (Small) { break }; Start-Sleep 1 }; Start-Sleep 2; Shot "pick-own"
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
 Check (Small) "a window with the program's own options goes through Kept too"
 Keys "^a" 300; Keys "own options.txt" 500; Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500
@@ -304,7 +304,7 @@ Check ($bytes.Count -gt 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) "and 
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 # A program whose Save window has a tick box, round buttons, a field and a list of its own, as design programs have.
 $asked = "$env:TEMP\kept-asked.txt"; Remove-Item $asked -ErrorAction SilentlyContinue
-$ask = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`"" -PassThru; Start-Sleep 9; Shot "pick-asks"
+$ask = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`"" -PassThru; Start-Sleep 4; foreach ($n in 1..25) { if (Small) { break }; Start-Sleep 1 }; Start-Sleep 3; Shot "pick-asks"
 "TREE of the asking program"; [St]::Tree([St]::FindWindow("#32770", "Save As")) -split "`n" | Where-Object { $_ -like "*shown=True*" }
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Select-Object -Last 12 | ForEach-Object { "TRACE $_" }
 Check (Small) "a window with a tick box, round buttons, a field and a list goes through Kept"
