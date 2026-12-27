@@ -149,6 +149,7 @@ fn plain_folder(path: &str) -> bool {
     })
 }
 
+const SLIDE_TAB: usize = 100_000;
 pub(crate) const SLIDE_PANE: usize = 9001;
 const SLIDE_LOOK: usize = 9002;
 
@@ -494,14 +495,24 @@ impl Window {
     /// Seen for the first time it starts at `from`.
     pub(crate) fn slide(&self, key: usize, to: f32, from: f32, time: f32) -> f32 {
         let mut slides = self.slides.borrow_mut();
-        let now = slides.entry(key).or_insert(if self.lively { from } else { to });
-        if (to - *now).abs() < 0.004 || !self.lively {
+        let now = slides.entry(key).or_insert(from);
+        if (to - *now).abs() < 0.004 {
             *now = to;
         } else {
             *now += (to - *now) * (1. - (-self.step.get() * 4.6 / time).exp());
             self.moving.set(true);
         }
         *now
+    }
+
+    /// The same for something that moves or grows. With "Animation effects" turned off in Windows it is simply
+    /// there: fades stay, movement goes.
+    pub(crate) fn glide(&self, key: usize, to: f32, from: f32, time: f32) -> f32 {
+        if !self.lively {
+            self.slides.borrow_mut().insert(key, to);
+            return to;
+        }
+        self.slide(key, to, from, time)
     }
 
     pub(crate) fn button(&self, what: Hot, glyph: u16, r: Rect, tip: &'static str, enabled: bool, on: bool) {
@@ -565,7 +576,7 @@ impl Window {
         self.painted = now;
         self.moving.set(false);
         let open = if self.preview { 1. } else { 0. };
-        self.slide(SLIDE_PANE, open, open, if self.preview { crate::rules::motion::PANEL } else { crate::rules::motion::PANEL_OUT });
+        self.glide(SLIDE_PANE, open, open, if self.preview { crate::rules::motion::PANEL } else { crate::rules::motion::PANEL_OUT });
         self.frame += 1;
         self.tidy_pick();
         self.canvas.mirror(arabic(), self.width);
@@ -641,14 +652,22 @@ impl Window {
             self.slides.borrow_mut().remove(&SLIDE_LOOK);
         }
         if self.looking {
-            // The look at a file comes out of the dark softly, in a seventh of a second.
-            let shown = self.slide(SLIDE_LOOK, 1., 0., crate::rules::motion::SMALL);
-            if shown < 1. {
-                self.canvas.veil(rect(0., 0., self.width, self.height), shown);
-            }
-            self.paint_look();
-            if shown < 1. {
-                self.canvas.unveil();
+            // The look at a file grows out of the file and goes back into it, and the rest darkens softly meanwhile.
+            // Going is quicker than coming, and either can be turned round halfway.
+            use crate::rules::motion::{PANEL, PANEL_OUT};
+            let shown = self.slide(SLIDE_LOOK, if self.look_out { 0. } else { 1. }, 0., if self.look_out { PANEL_OUT } else { PANEL });
+            if self.look_out && shown < 0.03 {
+                (self.looking, self.look_out) = (false, false);
+                self.slides.borrow_mut().remove(&SLIDE_LOOK);
+                self.moving.set(true);
+            } else {
+                if shown < 1. {
+                    self.canvas.veil(rect(0., 0., self.width, self.height), shown);
+                }
+                self.paint_look(shown);
+                if shown < 1. {
+                    self.canvas.unveil();
+                }
             }
         }
         if self.sharing.is_some() {
@@ -690,8 +709,8 @@ impl Window {
         let each = (room / self.tabs.len() as f32).clamp(TAB_LEAST, TAB);
         let mut x = start;
         for (i, t) in self.tabs.iter().enumerate() {
-            // A tab is simply there: it is opened by a key far too often to put on a show.
-            let grown = 1f32;
+            // A new tab grows out of the edge of the one before it, quickly.
+            let grown = self.glide(SLIDE_TAB + t.id, 1., if self.frame < 3 { 1. } else { 0. }, crate::rules::motion::SMALL);
             let r = rect(x, 8., (x + each * grown).min(start + room), TITLE);
             if r.w() < 40. && grown == 1. {
                 break;
@@ -989,8 +1008,9 @@ impl Window {
         let pill = look.pill.a > 0.;
         if let Some(at) = at {
             let m = rect(left, at, right, at + tall);
-            c.fill(m, if pill { look.pill } else if look.mac { look.selected } else { look.hover }, look.radius);
-            if !look.mac && !pill {
+            // On glass the place one is in is a quiet grey, as a chosen file is: nothing bright, no colour.
+            c.fill(m, if pill { look.pill } else if look.mac || look.frost { look.selected } else { look.hover }, look.radius);
+            if !look.mac && !look.frost && !pill {
                 c.fill(rect(8., at + tall / 2. - 8., 11., at + tall / 2. + 8.), look.accent, 1.5);
             }
         }
@@ -1019,6 +1039,8 @@ impl Window {
             }
             match p.tag {
                 Some(tag) => c.fill(rect(left + 15., middle - 5., left + 25., middle + 5.), rgb(crate::look::TAGS[tag].1, 1.), 5.),
+                // Windows hands out a blank sheet for OneDrive's folder: it gets a cloud, in OneDrive's blue.
+                None if p.quick && !p.pinned && p.name == "OneDrive" => c.icon(0xE753, rect(left + 11., middle - 9., left + 29., middle + 9.), 15., rgb(0x2B88D8, 1.)),
                 None => self.draw_place(&p.path, rect(left + 12., middle - 8., left + 28., middle + 8.)),
             }
             c.text(&p.name, rect(left + 38., y, r.r - if p.pinned { 26. } else { 8. }, r.b), Font::Body, if pill { rgb(0x111214, 1.) } else { look.text });
@@ -1086,9 +1108,8 @@ impl Window {
 
         c.push(g.area.inset(1., 1.));
         // The files of a folder just opened come in softly, quick at first: over in an eighth of a second.
-        // A folder that is opened is there at once: nothing done all day long fades or moves.
-        let age = 1f32;
-        let veiled = false;
+        let age = ticks().wrapping_sub(t.arrived) as f32 / 130.;
+        let veiled = age < 1.;
         if veiled {
             c.veil(g.area, 1. - (1. - age).powi(3));
             self.moving.set(true);
@@ -1334,7 +1355,7 @@ impl Window {
         }
         c.stroke(r, look.field_line, look.panel_radius, 1.);
         if warm > 0. {
-            c.stroke(r, alpha(look.accent, 0.8 * warm), look.panel_radius, 1.);
+            c.stroke(r, alpha(look.text, 0.3 * warm), look.panel_radius, 1.);
         }
         self.draw_place(&item.place, rect(r.l + 14., r.t + 18., r.l + 46., r.t + 50.));
         let (x, right) = (r.l + 60., r.r - 14.);
@@ -1532,7 +1553,15 @@ impl Window {
         c.text_in(tr("Esc closes this and ends the sharing"), rect(card.l + 12., card.b - 32., card.r - 12., card.b - 12.), Font::Small, look.faint, Align::Center, false);
     }
 
-    fn paint_look(&self) {
+    /// Closes the look at a file: it goes back into the file it came from.
+    pub fn look_away(&mut self) {
+        if self.looking {
+            self.look_out = true;
+            self.redraw();
+        }
+    }
+
+    fn paint_look(&self, shown: f32) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
         let Some(item) = t.focus.and_then(|f| t.items.get(f)) else { return };
         let path = t.path_of(item);
@@ -1546,12 +1575,48 @@ impl Window {
             card.b += 56.; // the details stand below what is shown, not on it
         }
         let radius = if pad == 0. { look.radius } else { look.panel_radius };
+        // A press on the card itself does not close it; one beside it does.
+        self.add(Hot::None, card, 0, "");
+        // On the way the card is drawn smaller, between the file's own place and the middle.
+        let moving = shown < 1. && self.lively;
+        if moving {
+            let from = t.focus.map(|f| self.grid(t).place(t, f)).unwrap_or(card);
+            let least = (from.w() / card.w()).max(from.h() / card.h()).clamp(0.05, 1.);
+            let size = least + (1. - least) * shown;
+            let middle = dot(from.l + from.w() / 2. + (card.l + card.w() / 2. - from.l - from.w() / 2.) * shown, from.t + from.h() / 2. + (card.t + card.h() / 2. - from.t - from.h() / 2.) * shown);
+            c.zoom(dot(card.l + card.w() / 2., card.t + card.h() / 2.), middle, size);
+        }
+        self.paint_card(item, &path, card, pad, radius, details);
+        if moving {
+            c.unzoom();
+        }
+        // Above the card, at its end: Open, and the cross that closes. They never lie on what is shown.
+        let y = (card.t - 36.).max(6.);
+        let chip = |hot: Hot, r: Rect, tip: &'static str| {
+            let warm = self.warm(hot, 0);
+            c.fill(r, rgb(0xFFFFFF, 0.14 + 0.12 * warm), 14.);
+            self.add(hot, r, 0, tip);
+        };
+        let cross = rect(card.r - 28., y, card.r, y + 28.);
+        chip(Hot::Look, cross, tr("Close"));
+        c.icon(0xE8BB, cross, 10., rgb(0xFFFFFF, 0.95));
+        if !item.folder() {
+            let word = tr("Open");
+            let wide = c.measure(word, Font::Small) + 24.;
+            let open = rect(cross.l - 8. - wide, y, cross.l - 8., y + 28.);
+            chip(Hot::LookOpen, open, "");
+            c.text_in(word, open, Font::Small, rgb(0xFFFFFF, 0.95), Align::Center, false);
+        }
+    }
+
+    fn paint_card(&self, item: &Item, path: &str, card: Rect, pad: f32, radius: f32, details: bool) {
+        let (c, look) = (&self.canvas, &self.look);
         c.fill(card, look.card, radius);
         let pdf = !item.folder() && crate::peek::is_pdf(&item.name);
         let top = if pdf { 34. } else { pad };
         let r = rect(card.l + pad, card.t + top, card.r - pad, card.b - if details { 60. } else { pad });
         let size = (self.width.max(self.height).clamp(256., 1600.) / 256.).round() * 256.;
-        let (dimensions, _) = self.paint_peek(&path, item, r, size);
+        let (dimensions, _) = self.paint_peek(path, item, r, size);
         if pdf {
             // The name, and which page of how many, in a thin bar above the pages.
             let count = self.pdf_count();

@@ -202,6 +202,18 @@ impl Window {
             return !matches!(key, VK_SHIFT | VK_CONTROL | VK_MENU);
         }
         if self.looking {
+            // In a PDF the keys for up and down turn its pages; left and right go to the next file, as ever.
+            let focus_pdf = self.tab().focus.and_then(|f| self.tab().items.get(f)).is_some_and(|i| !i.folder() && crate::peek::is_pdf(&i.name));
+            let turn = match key {
+                VK_DOWN | VK_NEXT => 1,
+                VK_UP | VK_PRIOR => -1,
+                VK_HOME => -100_000,
+                VK_END => 100_000,
+                _ => 0,
+            };
+            if focus_pdf && turn != 0 && self.pdf_turn(turn) {
+                return true;
+            }
             let step = match key {
                 VK_RIGHT | VK_DOWN => 1,
                 VK_LEFT | VK_UP => -1,
@@ -220,7 +232,10 @@ impl Window {
                 VK_RETURN => self.open(focus, false),
                 _ => {}
             }
-            self.looking = false;
+            if key == VK_RETURN {
+                self.looking = false;
+            }
+            self.look_away();
             self.redraw();
             if matches!(key, VK_RETURN | VK_ESCAPE) {
                 return true;
@@ -499,7 +514,11 @@ impl Window {
                 if self.tab().chosen() == 0 {
                     self.select_only(focus);
                 }
-                self.looking = !self.looking;
+                if self.looking && !self.look_out {
+                    self.look_out = true;
+                } else {
+                    (self.looking, self.look_out) = (true, false);
+                }
                 self.autoplay();
                 self.redraw();
             }
@@ -850,7 +869,13 @@ impl Window {
             Hot::Set => self.set(z.index),
             Hot::ViewList => self.set_view(0),
             Hot::ViewGrid => self.set_view(176),
-            Hot::Look => self.looking = false,
+            Hot::Look => self.look_away(),
+            Hot::LookOpen => {
+                self.looking = false;
+                if let Some(focus) = self.tab().focus {
+                    self.open(focus, false);
+                }
+            }
             Hot::Share => self.end_share(),
             Hot::Restart => self.restart(),
             Hot::StopWork => crate::copy::stop(),
@@ -883,8 +908,7 @@ impl Window {
             return self.end_share();
         }
         if self.looking {
-            self.looking = false;
-            self.redraw();
+            self.look_away();
             return;
         }
         if self.field.is_some() && self.hot.hot != Hot::RenameField {

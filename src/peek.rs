@@ -509,6 +509,8 @@ pub struct Pdf {
     /// The thread that holds the file open draws the pages asked for here. It ends when this is gone.
     pub ask: Option<std::sync::mpsc::Sender<u32>>,
     pub scroll: f32,
+    /// The page that is on its way to the middle (from 0), after a turn of the wheel or a key.
+    pub aim: Option<usize>,
     pub failed: bool,
 }
 
@@ -567,12 +569,15 @@ pub fn is_pdf(name: &str) -> bool {
 impl Window {
     pub(crate) fn paint_pdf(&self, path: &str, item: &Item, r: Rect, size: f32) {
         let (c, look) = (&self.canvas, &self.look);
-        let key = format!("{path}|{}|{}", item.modified, item.size);
+        // Drawn for the width it is shown at, so that it is sharp in the large look as in the narrow pane: a
+        // clearly wider place asks for the pages anew.
+        let wide = (((r.w() - 100.).max(300.) * self.canvas.scale() / 300.).ceil() as u32 * 300).clamp(600, 3000);
+        let key = format!("{path}|{}|{}|{wide}", item.modified, item.size);
         let mut pdf = self.pdf.borrow_mut();
         if pdf.key != key {
             let (ask, wanted) = std::sync::mpsc::channel();
             *pdf = Pdf { key: key.clone(), ask: Some(ask), ..Default::default() };
-            let (path, hwnd, wide) = (path.to_string(), self.hwnd.0 as isize, ((r.w() * self.canvas.scale()) as u32).clamp(500, 1800));
+            let (path, hwnd) = (path.to_string(), self.hwnd.0 as isize);
             std::thread::spawn(move || {
                 unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }
                 let tell = || unsafe { _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(HWND(hwnd as *mut _)), None, false) };
@@ -649,6 +654,16 @@ impl Window {
         let wide = r.w() - 8.;
         pdf.tops = pdf.shapes.iter().scan(0f32, |sum, s| { let top = *sum; *sum += wide * s + 10.; Some(top) }).collect();
         let tall: f32 = pdf.shapes.iter().map(|s| wide * s + 10.).sum();
+        // A page on its way comes to the middle: quick at first, soft at the end, and at once without animations.
+        if let Some(page) = pdf.aim {
+            let to = pdf.tops.get(page).map_or(0., |top| top - ((r.h() - wide * pdf.shapes[page]) / 2.).max(0.)).clamp(0., (tall - r.h()).max(0.));
+            if (to - pdf.scroll).abs() < 0.6 || !self.lively {
+                (pdf.scroll, pdf.aim) = (to, None);
+            } else {
+                pdf.scroll += (to - pdf.scroll) * (1. - (-self.step.get() * 4.6 / crate::rules::motion::PANEL).exp());
+                self.moving.set(true);
+            }
+        }
         pdf.scroll = pdf.scroll.clamp(0., (tall - r.h()).max(0.));
         let mut y = r.t - pdf.scroll;
         let mut near = Vec::new();
@@ -699,11 +714,24 @@ impl Window {
     /// A press on a small page: that page comes to the top.
     pub fn pdf_go(&mut self, page: usize) {
         let mut pdf = self.pdf.borrow_mut();
-        if let Some(top) = pdf.tops.get(page).copied() {
-            pdf.scroll = top;
+        if page < pdf.shapes.len() {
+            pdf.aim = Some(page);
         }
         drop(pdf);
         self.redraw();
+    }
+
+    /// One page on or back; the first and the last stay where they are. False when no PDF is shown.
+    pub fn pdf_turn(&mut self, by: isize) -> bool {
+        let mut pdf = self.pdf.borrow_mut();
+        if pdf.shapes.is_empty() {
+            return false;
+        }
+        let now = pdf.aim.unwrap_or(pdf.at.max(1) - 1) as isize;
+        pdf.aim = Some((now + by).clamp(0, pdf.shapes.len() as isize - 1) as usize);
+        drop(pdf);
+        self.redraw();
+        true
     }
 
     /// For the bar above a PDF: which page of how many, once that is known.
@@ -713,7 +741,10 @@ impl Window {
     }
 
     pub fn scroll_pdf(&mut self, by: f32) {
-        self.pdf.borrow_mut().scroll += by;
+        // A PDF goes by whole pages, a text by lines.
+        if self.pdf_turn(if by > 0. { 1 } else { -1 }) {
+            return;
+        }
         self.peek_words.borrow_mut().scroll += by;
         self.redraw();
     }

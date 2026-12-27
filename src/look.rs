@@ -337,7 +337,6 @@ impl Look {
             look.field_line = if dark { rgb(0xFFFFFF, 0.12) } else { rgb(0, 0.07) };
             look.hover = if dark { rgb(0xFFFFFF, 0.08) } else { rgb(0, 0.05) };
             look.press = if dark { rgb(0xFFFFFF, 0.05) } else { rgb(0, 0.03) };
-            look.pill = rgb(0xFFFFFF, if dark { 0.92 } else { 0.96 });
             look.liquid = false;
         }
         if kashkool {
@@ -981,6 +980,14 @@ impl Canvas {
         let clip = self.flip(clip);
         let about = D2D1_LAYER_PARAMETERS { contentBounds: clip.d2d(), maskTransform: Matrix3x2::identity(), opacity: much, ..Default::default() };
         unsafe { self.t().PushLayer(&about, None) }
+    }
+    /// What is drawn from now on is drawn `size` times as large, and what would be at `from` lands at `to`.
+    pub fn zoom(&self, from: Dot, to: Dot, size: f32) {
+        let (from, to) = (self.flip(rect(from.x, from.y, from.x, from.y)), self.flip(rect(to.x, to.y, to.x, to.y)));
+        unsafe { self.t().SetTransform(&Matrix3x2 { m11: size, m12: 0., m21: 0., m22: size, m31: to.l - from.l * size, m32: to.t - from.t * size }) }
+    }
+    pub fn unzoom(&self) {
+        unsafe { self.t().SetTransform(&Matrix3x2::identity()) }
     }
     pub fn unveil(&self) {
         unsafe { self.t().PopLayer() }

@@ -105,7 +105,7 @@ impl Pen<'_> {
         let over = self.w.is(Hot::Set, id);
         // The knob slides across and stretches a little on the way, and the colour comes with it.
         let to = if on { 1. } else { 0. };
-        let far = self.w.slide(SLIDE_SWITCH + id, to, to, 0.14);
+        let far = self.w.glide(SLIDE_SWITCH + id, to, to, 0.14);
         let round = if look.radius == 0. { 0. } else { 11. };
         c.fill(s, if over { look.hover } else { look.field }, round);
         c.fill(s, fade(look.accent, far), round);
@@ -290,7 +290,7 @@ impl Window {
         let wide = WIDE.min(self.width - 40.);
         // It comes in from the edge it belongs to, quick at first, and is there in a fifth of a second.
         let shown = self.slide(SLIDE_SHEET, 1., 0., crate::rules::motion::PANEL);
-        let aside = (1. - shown) * 36.;
+        let aside = if self.lively { (1. - shown) * 36. } else { 0. };
         let all = rect(self.width - wide + aside, TITLE, self.width + aside, self.height);
         if shown < 1. {
             c.veil(rect(all.l - 8., all.t, self.width, all.b), shown);

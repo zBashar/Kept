@@ -249,6 +249,16 @@ pub fn run() {
             _ => request.paths.extend(crate::shell::resolve(&word, "")),
         }
     }
+    // Should Kept ever end by a fault of its own, a line about it is left in %LOCALAPPDATA%\Kept\crash.txt.
+    std::panic::set_hook(Box::new(|what| {
+        if let Some(data) = std::env::var_os("LOCALAPPDATA") {
+            let file = std::path::Path::new(&data).join("Kept").join("crash.txt");
+            let before = std::fs::read_to_string(&file).unwrap_or_default();
+            let kept: String = before.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().map(|l| format!("{l}\n")).collect();
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            _ = std::fs::write(&file, format!("{kept}{now} Kept {} {what}\n", crate::VERSION).replace('\r', " "));
+        }
+    }));
     unsafe {
         if let Some(old) = after
             && let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, old)

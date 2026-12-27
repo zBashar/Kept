@@ -408,4 +408,5 @@ const ARABIC: &[(&str, &str)] = &[
     ("Kept is free, and donations help.", "البرنامج مجاني، والتبرعات تساعد على استمراره."),
     ("Remove from sidebar", "إزالة من الشريط الجانبي"),
     ("Restore the sidebar", "استعادة الشريط الجانبي"),
+    ("Close", "إغلاق"),
 ];

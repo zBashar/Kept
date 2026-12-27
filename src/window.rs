@@ -180,6 +180,7 @@ pub enum Hot {
     ViewGrid,
     RenameField,
     Look,
+    LookOpen,
     Restart,
     StopWork,
     /// A colour of the picture in the preview. Its index is the colour.
@@ -339,6 +340,8 @@ pub struct Window {
     pub typed_at: u64,
     /// The space bar: the selected file, large.
     pub looking: bool,
+    /// The look at a file is on its way back into the file.
+    pub look_out: bool,
     /// The card with the code for a phone, while files are offered to one.
     pub sharing: Option<crate::share::Share>,
     /// The settings, open at the side.
@@ -628,6 +631,7 @@ impl Window {
                 typed: String::new(),
                 typed_at: 0,
                 looking: false,
+                look_out: false,
                 sharing: None,
                 sheet: None,
                 peek_words: Default::default(),
