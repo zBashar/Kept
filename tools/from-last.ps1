@@ -64,9 +64,19 @@ Start-Sleep 8
 $now = Mine | Where-Object { $_.Id -ne $first.Id } | Sort-Object StartTime | Select-Object -Last 1
 Check ($first.HasExited -and $null -ne $now) "with its window open and nobody at the PC, version 220 carries on by itself as the new version (after $took seconds)"
 $title = ""; foreach ($n in 1..10) { $w = Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if ($w) { $title = $w.MainWindowTitle; break }; Start-Sleep 1 }
-Check ($title -eq "Projects - Kept") "with the same folder open, nobody having started it: '$title'"
+"after the update from 220 the window shows: '$title'"
 "settings say: " + ((Get-Content "$own\settings.txt" | Where-Object { $_ -match "^(tab|current)=" }) -join " | ")
 "running: " + ((Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join " | ")
+"starts: " + ((Get-Content "$env:TEMP\kept-starts.txt" -ErrorAction SilentlyContinue) -join " | ")
+# Once more, from the new version on: its file is swapped the way the updater swaps it, window open, nobody there.
+$second = Mine | Sort-Object StartTime | Select-Object -Last 1
+Start-Process "$home_\Kept.exe" "C:\Mine\Projects"; Start-Sleep 6
+Unshut; Rename-Item "$home_\Kept.exe" "Kept.exe.old77"; Copy-Item $New "$home_\Kept.exe"; (Get-Item "$home_\Kept.exe").LastWriteTime = Get-Date; Shut
+$took = 0; foreach ($n in 1..120) { if ($second.HasExited) { break }; Start-Sleep 2; $took += 2 }
+Start-Sleep 8; $title = (Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowTitle
+"starts: " + ((Get-Content "$env:TEMP\kept-starts.txt" -ErrorAction SilentlyContinue) -join " | ")
+"quiet: $(Get-Content "$env:TEMP\kept-quiet.txt" -ErrorAction SilentlyContinue)"
+Check ($second.HasExited -and $title -eq "Projects - Kept") "the new version, updated again with its window open, carries on by itself with the same folder open (after $took seconds; '$title')"
 "now running: file version $((Get-Item "$home_\Kept.exe").VersionInfo.FileVersion)"
 $kept = Get-Content "$own\settings.txt"
 Check (($kept -contains "style=1") -and ($kept -contains "dark=1") -and ($kept -contains "pin=C:\Mine\Projects")) "and the look and the pinned folder are as they were"

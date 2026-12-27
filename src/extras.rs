@@ -202,7 +202,7 @@ pub fn tick(h: isize, on: bool, tell: bool) {
     let w = HWND(h as *mut _);
     let is = |w: HWND| ask(w, BM_GETCHECK, 0, 0) == 1;
     if tell && is(w) != on {
-        press(w, &[VK_SPACE], &|| is(w) == on);
+        press(w, unsafe { GetForegroundWindow() }, &[VK_SPACE], &|| is(w) == on);
     }
     if is(w) != on {
         ask(w, BM_SETCHECK, on as usize, 0);
@@ -215,13 +215,11 @@ pub fn tick(h: isize, on: bool, tell: bool) {
 
 /// Keys pressed in a part of the program's window as a person would press them. A program only believes a choice
 /// that was really made in its window: for a moment that part has the keyboard, then it goes back to where it was.
-fn press(h: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY], done: &dyn Fn() -> bool) {
+/// `back` is Kept's window, which is in front when a person presses something in it: it is in front again after.
+fn press(h: HWND, back: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY], done: &dyn Fn() -> bool) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, SetFocus, VIRTUAL_KEY};
     unsafe {
-        // Back to Kept's own window afterwards: the one of this thread that is in use, whatever is in front now.
-        let before = windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow();
-        let before = if before.is_invalid() { GetForegroundWindow() } else { before };
         let dialog = GetAncestor(h, GA_ROOT);
         let (ours, theirs) = (GetCurrentThreadId(), GetWindowThreadProcessId(h, None));
         _ = AttachThreadInput(ours, theirs, true);
@@ -240,8 +238,7 @@ fn press(h: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_K
             }
         }
         _ = AttachThreadInput(ours, theirs, false);
-        _ = SetForegroundWindow(before);
-        _ = SetFocus(Some(before));
+        _ = SetForegroundWindow(back);
     }
 }
 
@@ -250,6 +247,7 @@ fn press(h: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_K
 pub fn choose(h: isize, index: usize) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
     let h = HWND(h as *mut _);
+    let back = unsafe { GetForegroundWindow() };
     for _ in 0..4 {
         let now = ask(h, CB_GETCURSEL, 0, 0);
         if now == index as isize {
@@ -257,7 +255,7 @@ pub fn choose(h: isize, index: usize) {
         }
         let keys = if now < 0 { vec![VK_DOWN] } else if (index as isize) > now { vec![VK_DOWN; index - now as usize] } else { vec![VK_UP; now as usize - index] };
         let before = now;
-        press(h, &keys, &|| ask(h, CB_GETCURSEL, 0, 0) != before);
+        press(h, back, &keys, &|| ask(h, CB_GETCURSEL, 0, 0) != before);
         // Several keys take a moment more to arrive, one after the other.
         unsafe { windows::Win32::System::Threading::Sleep(60 + 25 * keys.len() as u32) }
     }

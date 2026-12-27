@@ -194,6 +194,16 @@ pub fn nobody_left() {
 }
 
 /// Starts the program again, which is how an update comes into use.
+/// For the checks: a line about starting and starting again, in the temporary folder.
+fn note(what: &str) {
+    if std::env::var_os("KEPT_TRACE").is_some() {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("kept-starts.txt")) {
+            _ = writeln!(file, "{} {what}", std::process::id());
+        }
+    }
+}
+
 pub fn restart(hidden: bool) {
     // Started directly and at once: the shell may start a program a moment later, on a thread of its own, and by
     // then this copy is gone.
@@ -204,6 +214,7 @@ pub fn restart(hidden: bool) {
     }
     if new.spawn().is_ok() {
         window::each(|w| w.remember());
+        note(&format!("starting again: {} windows, tabs remembered {:?}", app().windows.len(), app().settings.tabs));
         unsafe { PostQuitMessage(0) }
     }
 }
@@ -276,6 +287,11 @@ pub fn run() {
             }
             if request.paths.is_empty() {
                 request.window = true;
+                // Starting again after an update, while another copy got there first (the helper for the keys
+                // starts one as soon as Kept is gone): that copy opens the folders that were open, as tabs.
+                if after.is_some() {
+                    request.paths = Settings::load().tabs.into_iter().filter(|p| is_folder(p)).collect();
+                }
             }
             if hand_over(&request) {
                 return;
@@ -290,6 +306,7 @@ pub fn run() {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(home), hInstance: instance, lpszClassName: HOME, ..Default::default() });
         let Ok(hidden) = CreateWindowExW(WS_EX_TOOLWINDOW, HOME, w!("Kept"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None) else { return };
         let settings = Settings::load();
+        note(&format!("start: after {after:?}, hidden {wait}, asked for {:?}, tabs remembered {:?}", request.paths, settings.tabs));
         crate::words::choose(&settings.language);
         let find = settings.find;
         let state = App { settings, drives: Vec::new(), undo: Vec::new(), update: None, home: Win::of(hidden), windows: Vec::new() };
