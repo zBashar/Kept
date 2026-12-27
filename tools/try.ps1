@@ -203,6 +203,22 @@ public static class St {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each e, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  // Every part of a window, for a look at what a program put into its Save window.
+  public static string Tree(IntPtr top) {
+    var all = new System.Text.StringBuilder();
+    EnumChildWindows(top, (h, l) => {
+      var c = new System.Text.StringBuilder(64); GetClassName(h, c, 64); var pc = new System.Text.StringBuilder(64); GetClassName(GetParent(h), pc, 64);
+      var t = new System.Text.StringBuilder(80); GetWindowText(h, t, 80); RECT r; GetWindowRect(h, out r);
+      all.AppendLine("TREE " + c + " id=" + GetDlgCtrlID(h) + " style=" + GetWindowLong(h, -16).ToString("X8") + " shown=" + IsWindowVisible(h) + " in=" + pc + " size=" + (r.Right - r.Left) + "x" + (r.Bottom - r.Top) + " [" + t + "]");
+      return true; }, IntPtr.Zero);
+    return all.ToString();
+  }
 }
 "@
 function Tap($keys) { foreach ($k in $keys) { [W]::keybd_event($k, 0, 0, 0); Start-Sleep -Milliseconds 60 }; [array]::Reverse($keys); foreach ($k in $keys) { [W]::keybd_event($k, 0, 2, 0); Start-Sleep -Milliseconds 60 } }
@@ -253,6 +269,7 @@ Keys "{ESC}" 1000
 New-Item -ItemType Directory "$work\Fresh\saved here" -Force | Out-Null
 Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000
 Check (Small) "when Notepad wants to save, a small window of Kept comes forward"
+"TREE of Notepad"; [St]::Tree([St]::FindWindow("#32770", "Save As"))
 $t = New-Object Text.StringBuilder 300; [St]::GetWindowText([St]::GetForegroundWindow(), $t, 300) | Out-Null; Check ("$t" -eq "Downloads - Kept") "and saving begins in Downloads: $t"
 Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-pick"; Keys "^s" 4000; Shot "save-done"
 Check (Test-Path "$work\Fresh\saved here\chosen in kept.txt") "the file is saved in the folder chosen in Kept, under its own name: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
@@ -277,7 +294,7 @@ try {
     Get-ChildItem "$work\Fresh\saved here" | Remove-Item -Recurse -Force
     $b = Start-Process $edge "--no-first-run --no-default-browser-check --user-data-dir=`"$env:TEMP\edge-kept`" `"$work\page.html`"" -PassThru; Start-Sleep 12
     $bw = (Get-Process msedge | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; Front $bw; Start-Sleep 1
-    Keys "^s" 8000; Shot "browser-save"; "BROWSER save: a small window of Kept came forward: $(Small)"
+    Keys "^s" 8000; Shot "browser-save"; "TREE of the browser"; [St]::Tree([St]::FindWindow("#32770", "Save As")); "BROWSER save: a small window of Kept came forward: $(Small)"
     Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 5000; Shot "browser-saved"
     "BROWSER saved: $((Get-ChildItem "$work\Fresh\saved here" | ForEach-Object { $_.Name + ' [' + (($_.Name.ToCharArray() | Where-Object { [int]$_ -gt 1500 }).Count) + ' Arabic letters]' }) -join ', ')"
     Keys "{ESC}" 1000; Front $bw; Start-Sleep 1; [W]::MoveWindow($bw, 20, 10, 985, 690, $true) | Out-Null; Start-Sleep 1; Click 75 114 7000; Shot "browser-open"; "BROWSER open: a small window of Kept came forward: $(Small)"
