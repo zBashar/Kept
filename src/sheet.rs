@@ -53,6 +53,7 @@ const TOOLS_FOLDER: usize = 400;
 const KEYS: usize = 401;
 const UPDATE: usize = 500;
 const TESTS: usize = 501;
+const DONATE: usize = 502;
 
 /// Name, style, colours, always dark, what is behind the window.
 const PRESETS: [(&str, Style, usize, bool, usize); 10] = [
@@ -422,6 +423,8 @@ impl Window {
                 }
                 p.toggle(TESTS, tr("Test versions"), tr("Get changes early, before they are released to everyone. They can have rough edges."), settings.tests);
                 p.note(tr("Yours to change"), tr("Kept is free. It collects nothing about you, and only asks GitHub whether there is a new version."));
+                // The one place where giving is mentioned: last on the last page, and nowhere else.
+                p.action(DONATE, tr("Donate"), tr("Kept is free, and donations help."), tr("Donate"));
             }
         }
         c.pop();
@@ -585,6 +588,7 @@ impl Window {
             }
             KEYS => self.command(menus::KEYS),
             UPDATE => self.command(menus::UPDATE),
+            DONATE => _ = crate::shell::open_with(Some(self.hwnd), None, "https://github.com/sponsors/zBashar", "", ""),
             TESTS => self.command(menus::TESTS),
             _ => {}
         }

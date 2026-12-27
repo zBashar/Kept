@@ -404,4 +404,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("The Control Panel stays with Windows. So does the File Explorer button on the taskbar: unpin it and pin Kept there instead. Programs that run as administrator keep their own Open and Save windows.", "لوحة التحكّم تبقى مع Windows. وكذلك زرّ مستكشف الملفات على شريط المهامّ: أزِل تثبيته وثبّت Kept مكانه. البرامج التي تعمل بصلاحيات المسؤول تحتفظ بنوافذ الفتح والحفظ الخاصّة بها."),
     ("Files", "الملفات"),
     ("About", "حول"),
+    ("Donate", "تبرّع"),
+    ("Kept is free, and donations help.", "البرنامج مجاني، والتبرعات تساعد على استمراره."),
 ];
