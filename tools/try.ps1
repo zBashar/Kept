@@ -304,7 +304,7 @@ Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 # A program whose Save window has a tick box, round buttons, a field and a list of its own, as design programs have.
 $asked = "$env:TEMP\kept-asked.txt"; Remove-Item $asked -ErrorAction SilentlyContinue
 $ask = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`"" -PassThru; Start-Sleep 9; Shot "pick-asks"
-"TREE of the asking program"; [St]::Tree([St]::FindWindow("#32770", "Save As")) -split "`n" | Where-Object { $_ -like "*in=#32770*" }
+"TREE of the asking program"; [St]::Tree([St]::FindWindow("#32770", "Save As")) -split "`n" | Where-Object { $_ -like "*shown=True*" }
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Select-Object -Last 12 | ForEach-Object { "TRACE $_" }
 Check (Small) "a window with a tick box, round buttons, a field and a list goes through Kept"
 Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Shot "pick-asks-there"; Keys "^s" 5000
