@@ -1626,13 +1626,15 @@ impl Window {
             c.unzoom();
         }
         // Above the card, at its end: Open, and the cross that closes. They never lie on what is shown.
-        let y = (card.t - 36.).max(6.);
+        // Where there is no room above, they sit in the card's corner instead of on the window's own bar.
+        let above = card.t >= TITLE + 40.;
+        let (y, end) = if above { (card.t - 36., card.r) } else { (card.t + 8., card.r - 8.) };
         let chip = |hot: Hot, r: Rect, tip: &'static str| {
             let warm = self.warm(hot, 0);
-            c.fill(r, rgb(0xFFFFFF, 0.14 + 0.12 * warm), 14.);
+            c.fill(r, rgb(0x202020, 0.62 + 0.2 * warm), 14.);
             self.add(hot, r, 0, tip);
         };
-        let cross = rect(card.r - 28., y, card.r, y + 28.);
+        let cross = rect(end - 28., y, end, y + 28.);
         chip(Hot::Look, cross, tr("Close"));
         c.icon(0xE8BB, cross, 10., rgb(0xFFFFFF, 0.95));
         if !item.folder() {

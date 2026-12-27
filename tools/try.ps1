@@ -96,7 +96,7 @@ Keys "notes"; Keys "^c"; Keys "Fresh" 1200; Keys "{ENTER}" 1200
 $p.Refresh(); Check ($p.MainWindowTitle -eq "Fresh - Kept") "Enter opens the folder: $($p.MainWindowTitle)"
 Keys "^v" 2000; Check (Test-Path "$work\Fresh\notes.txt") "copy and paste"
 Keys "%{UP}" 1200; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "Alt+Up"
-Keys "^+2" 3000; Keys "poster 2" 1200; Keys "%p" 2500; Shot "icons"; Keys "{HOME}" 1500; Shot "icons-top"; Keys "poster 2" 1200
+Keys "^+2" 3000; Keys "poster 2" 1200; Keys "%p" 2500; Shot "icons"; Keys "{HOME}" 1500; Shot "icons-top"; Keys "brief" 1500; Shot "icons-pdf"; Keys "poster 2" 1200
 Keys " " 0; Burst "look-in" 8; Start-Sleep 2; Shot "look"; Keys "{ESC}" 0; Burst "look-out" 6; Start-Sleep 1
 Keys "%p"; Keys "^+6"
 Keys "clients" 800; Keys "{ENTER}" 2000; Keys "^+7" 2000; Shot "columns"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Clients - Kept") "column view: $($p.MainWindowTitle)"
@@ -298,14 +298,14 @@ Click 75 114 8000; Shot "pick"
 Check (Small) "when a browser asks for a file, a small window of Kept comes forward in the middle"
 Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "picked"
 Check (-not (Small) -and [St]::FindWindow("#32770", "Open") -eq [IntPtr]::Zero) "the file chosen in Kept goes to the browser, and both windows are gone"
-# With Esc the window of Windows is back, as if Kept had never come.
+# Esc means Cancel: the program is told that nothing was chosen.
 Front $bw; Start-Sleep 1; Click 75 114 6000
 # The first click after another window closed may only wake the browser.
 if (-not (Small) -and [St]::FindWindow("#32770", "Open") -eq [IntPtr]::Zero) { Click 75 114 6000 }
 Shot "pick-again"; Keys "{ESC}" 2000; Shot "pick-back"
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Select-Object -Last 8 | ForEach-Object { "TRACE $_" }
-$back = [St]::FindWindow("#32770", "Open"); $place = New-Object St+RECT; [St]::GetWindowRect($back, [ref]$place) | Out-Null
-Check ($back -ne [IntPtr]::Zero -and $place.Left -gt -100) "Esc in Kept gives the window of Windows back, at $($place.Left), $($place.Top)"
+$back = [St]::FindWindow("#32770", "Open")
+Check (($back -eq [IntPtr]::Zero -or -not [St]::IsWindowVisible($back)) -and -not (Small)) "Esc in Kept cancels, as Cancel in the window of Windows does: nothing is left waiting"
 Keys "{ESC}" 1500
 # Saving: Kept comes with the name in its own strip, begins in Downloads, and saves without the window of Windows.
 Front $bw; Keys "^s" 8000; Shot "save-pick"
