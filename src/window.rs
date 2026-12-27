@@ -1587,6 +1587,13 @@ impl Window {
         places.push(line());
         places.push(place(tr("Recycle Bin"), "::{645FF040-5081-101B-9F08-00AA002F954E}"));
         places.push(place(tr("Network"), crate::net::NETWORK));
+        // What its owner took out of the sidebar stays out, and no two lines are left side by side.
+        let hide = &a.settings.hide;
+        places.retain(|p| p.line || p.path.is_empty() || !hide.iter().any(|h| h.eq_ignore_ascii_case(&p.path)));
+        places.dedup_by(|b, a| a.line && b.line);
+        while places.last().is_some_and(|p| p.line) {
+            places.pop();
+        }
         self.places = places;
     }
 

@@ -73,6 +73,9 @@ const NEW_FILE: u32 = 108; // below 110: from there on the numbers belong to col
 const DUPLICATE: u32 = 148;
 const SHARE: u32 = 109;
 pub(crate) const KEYS: u32 = 29;
+/// Only in the menu of a place in the sidebar.
+const HIDE_PLACE: u32 = 7;
+const SHOW_PLACES: u32 = 8;
 const COPY_PACKED: u32 = 38;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
@@ -636,7 +639,30 @@ impl Window {
 
     pub fn place_menu(&mut self, index: usize, at: POINT) {
         let place = self.places[index].clone();
+        let any_hidden = !app().settings.hide.is_empty();
+        let hide = |path: Option<String>| {
+            {
+                let mut a = app();
+                match path {
+                    Some(path) => a.settings.hide.push(path),
+                    None => a.settings.hide.clear(),
+                }
+                a.settings.save();
+            }
+            each(|w| {
+                w.find_places();
+                w.redraw();
+            });
+        };
         if place.path.is_empty() || place.tag.is_some() {
+            // This PC always stays, and from it everything that was taken out comes back.
+            if any_hidden && place.tag.is_none() {
+                self.later(move |h| {
+                    if shell::popup(h, &[line(SHOW_PLACES, tr("Restore the sidebar"))], at) == SHOW_PLACES {
+                        hide(None);
+                    }
+                });
+            }
             return;
         }
         let bin = place.path.starts_with(':');
@@ -646,10 +672,17 @@ impl Window {
         }
         if place.pinned {
             extras.push(line(UNPIN, tr("Unpin from sidebar")));
+        } else {
+            extras.push(line(HIDE_PLACE, tr("Remove from sidebar")));
+        }
+        if any_hidden {
+            extras.push(line(SHOW_PLACES, tr("Restore the sidebar")));
         }
         self.later(move |h| {
             let paths = [place.path.clone()];
             match shell::context_menu(h, at, "", &paths, &extras) {
+                Choice::Ours(HIDE_PLACE) => hide(Some(place.path.clone())),
+                Choice::Ours(SHOW_PLACES) => hide(None),
                 Choice::Ours(id) => _ = with(h, |w| w.files_command(id, &paths)),
                 Choice::Verb(verb) => match verb.as_str() {
                     "open" if crate::bin::is(&place.path) || crate::net::is(&place.path) => _ = with(h, |w| w.go(&place.path)),

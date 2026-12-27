@@ -84,6 +84,8 @@ pub struct Settings {
     pub pins: Vec<String>,
     /// The order of the folders at the top of the sidebar, where it was changed by dragging.
     pub order: Vec<String>,
+    /// Places taken out of the sidebar. The folders themselves are untouched.
+    pub hide: Vec<String>,
     pub tabs: Vec<String>,
     pub tab: usize,
     pub folders: BTreeMap<String, View>,
@@ -146,6 +148,7 @@ impl Settings {
             theme: Theme::default(),
             pins: Vec::new(),
             order: Vec::new(),
+            hide: Vec::new(),
             tabs: Vec::new(),
             tab: 0,
             folders: BTreeMap::new(),
@@ -203,6 +206,7 @@ impl Settings {
                 "folders" => s.theme.folder = n.clamp(0, 4) as usize,
                 "pin" => s.pins.push(value.into()),
                 "order" => s.order.push(value.into()),
+                "hide" => s.hide.push(value.into()),
                 "tab" => s.tabs.push(value.into()),
                 "current" => s.tab = n.max(0) as usize,
                 "folder" => {
@@ -314,6 +318,7 @@ impl Settings {
         put("folders", &t.folder.to_string());
         self.pins.iter().for_each(|p| put("pin", p));
         self.order.iter().for_each(|p| put("order", p));
+        self.hide.iter().for_each(|p| put("hide", p));
         self.tabs.iter().for_each(|p| put("tab", p));
         put("current", &self.tab.to_string());
         self.folders.iter().for_each(|(p, v)| put("folder", &format!("{p}\t{}", view_text(v))));
