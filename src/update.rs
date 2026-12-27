@@ -203,6 +203,10 @@ fn look_installed(asked: bool) -> What {
         return What::Latest;
     }
     use std::os::windows::process::CommandExt;
+    // A note for the updater that someone asked: it then looks at once, whatever its turn would be, and removes the note.
+    if let Some(data) = std::env::var_os("ProgramData") {
+        _ = std::fs::write(std::path::Path::new(&data).join("Kept").join("look-now"), b"");
+    }
     let ran = std::process::Command::new("schtasks.exe").args(["/run", "/tn", "Kept update"]).creation_flags(0x0800_0000).status();
     if !ran.is_ok_and(|s| s.success()) {
         return What::Blocked;
