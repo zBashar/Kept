@@ -308,15 +308,29 @@ impl Look {
             panel_radius: if kashkool { 0. } else if frost || mac { crate::rules::corner::SHEET } else { crate::rules::corner::CARD },
         };
         if frost {
-            // The glass keeps the colours behind it, soft, under a calm tint. What one reads lies on a solid sheet.
-            let tint = if dark { mix(rgb(0x101114, 1.), base, 0.35) } else { mix(rgb(0xF6F7FA, 1.), base, 0.35) };
+            // The whole window is one sheet of glass under a calm tint without a colour of its own: every colour in it
+            // is one that really lies behind the window.
+            let tint = if !glass {
+                if dark { mix(rgb(0x101114, 1.), base, 0.35) } else { mix(rgb(0xF6F7FA, 1.), base, 0.35) }
+            } else if dark {
+                rgb(0x121212, 1.)
+            } else {
+                rgb(0xF4F4F4, 1.)
+            };
             look.base = tint;
-            look.clear = if glass { alpha(tint, if clearer { 0.16 } else { 0.42 }) } else { tint };
-            // Behind real glass only a breath of it, so the glass has a colour of its own on any wallpaper.
-            look.aurora = if glass { 0.3 } else { 1. };
+            look.clear = if glass { alpha(tint, if clearer { 0.3 } else { 0.55 }) } else { tint };
+            // Colours of Kept's own only where Windows shows nothing through.
+            look.aurora = if glass { 0. } else { 1. };
             look.bar = rgb(0xFFFFFF, if dark { 0.015 } else { 0.1 });
             look.side = rgb(0xFFFFFF, 0.);
-            look.panel = if dark { alpha(mix(rgb(0x111214, 1.), panel, 0.3), 0.93) } else { alpha(mix(rgb(0xFFFFFF, 1.), panel, 0.3), 0.9) };
+            // The files lie on the same glass, only a shade calmer so that names stay easy to read.
+            look.panel = if glass {
+                if dark { rgb(0x000000, if clearer { 0.1 } else { 0.18 }) } else { rgb(0xFFFFFF, if clearer { 0.2 } else { 0.35 }) }
+            } else if dark {
+                alpha(mix(rgb(0x111214, 1.), panel, 0.3), 0.93)
+            } else {
+                alpha(mix(rgb(0xFFFFFF, 1.), panel, 0.3), 0.9)
+            };
             look.panel_line = if dark { rgb(0xFFFFFF, 0.13) } else { rgb(0xFFFFFF, 0.85) };
             look.line = if dark { rgb(0xFFFFFF, 0.1) } else { rgb(0, 0.07) };
             look.field = rgb(0xFFFFFF, if dark { 0.08 } else { 0.5 });
@@ -378,6 +392,7 @@ impl Look {
             self.clear = self.base;
             if self.frost {
                 self.aurora = 1.;
+                self.panel = if self.dark { rgb(0x15161A, 0.93) } else { rgb(0xFFFFFF, 0.9) };
             } else {
                 self.panel = rgb(PALETTES[0].1[if self.dark { 3 } else { 1 }], 1.);
             }
