@@ -279,7 +279,7 @@ try {
     Keys "^s" 8000; Shot "browser-save"; "BROWSER save: a small window of Kept came forward: $(Small)"
     Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 5000; Shot "browser-saved"
     "BROWSER saved: $((Get-ChildItem "$work\Fresh\saved here" | ForEach-Object { $_.Name + ' [' + (($_.Name.ToCharArray() | Where-Object { [int]$_ -gt 1500 }).Count) + ' Arabic letters]' }) -join ', ')"
-    Keys "{ESC}" 1000; Front $bw; Start-Sleep 1; Keys "{TAB}" 500; Keys " " 7000; Shot "browser-open"; "BROWSER open: a small window of Kept came forward: $(Small)"
+    Keys "{ESC}" 1000; Front $bw; Start-Sleep 1; [W]::MoveWindow($bw, 20, 10, 985, 690, $true) | Out-Null; Start-Sleep 1; Click 75 114 7000; Shot "browser-open"; "BROWSER open: a small window of Kept came forward: $(Small)"
     Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "browser-opened"; "BROWSER open: the small window is gone after choosing: $(-not (Small))"
     Keys "{ESC}" 1000
     Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
