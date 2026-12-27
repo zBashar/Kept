@@ -21,7 +21,7 @@ pub struct Sheet {
 pub const PAGES: [&str; 5] = ["Look", "Files", "Windows", "Tools", "About"];
 const WIDE: f32 = 420.;
 /// Numbers for `Window::slide`: the sheet itself, and from there on one for each switch.
-const SLIDE_SHEET: usize = 9000;
+pub(crate) const SLIDE_SHEET: usize = 9000;
 const SLIDE_SWITCH: usize = 9100;
 const HEAD: f32 = 96.;
 
@@ -225,8 +225,13 @@ impl Pen<'_> {
 
 impl Window {
     pub fn toggle_sheet(&mut self) {
-        self.slides.borrow_mut().remove(&SLIDE_SHEET);
-        self.sheet = if self.sheet.is_some() { None } else { Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false }) };
+        // It leaves the way it came, a little quicker; asked for again on its way out, it turns round.
+        if self.sheet.is_some() {
+            self.sheet_out = !self.sheet_out;
+        } else {
+            self.slides.borrow_mut().remove(&SLIDE_SHEET);
+            (self.sheet, self.sheet_out) = (Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false }), false);
+        }
         self.redraw();
     }
 
@@ -289,7 +294,7 @@ impl Window {
         let Some(sheet) = &self.sheet else { return };
         let wide = WIDE.min(self.width - 40.);
         // It comes in from the edge it belongs to, quick at first, and is there in a fifth of a second.
-        let shown = self.slide(SLIDE_SHEET, 1., 0., crate::rules::motion::PANEL);
+        let shown = self.slide(SLIDE_SHEET, if self.sheet_out { 0. } else { 1. }, 0., if self.sheet_out { crate::rules::motion::PANEL_OUT } else { crate::rules::motion::PANEL });
         let aside = if self.lively { (1. - shown) * 36. } else { 0. };
         let all = rect(self.width - wide + aside, TITLE, self.width + aside, self.height);
         if shown < 1. {
@@ -521,7 +526,7 @@ impl Window {
             });
         };
         match id {
-            CLOSE => self.sheet = None,
+            CLOSE => self.sheet_out = true,
             _ if (PAGE..PAGE + PAGES.len()).contains(&id) => {
                 if let Some(s) = &mut self.sheet {
                     (s.page, s.scroll) = (id - PAGE, 0.);
@@ -603,7 +608,7 @@ impl Window {
         let Some(sheet) = &mut self.sheet else { return false };
         if !sheet.listening {
             if key == VK_ESCAPE {
-                self.sheet = None;
+                self.sheet_out = true;
                 self.redraw();
                 return true;
             }

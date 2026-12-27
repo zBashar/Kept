@@ -698,6 +698,10 @@ impl Window {
         if self.pick.is_some() {
             self.paint_pick();
         }
+        if self.sheet_out && self.slides.borrow().get(&crate::sheet::SLIDE_SHEET).is_none_or(|v| *v < 0.03) {
+            (self.sheet, self.sheet_out) = (None, false);
+            self.slides.borrow_mut().remove(&crate::sheet::SLIDE_SHEET);
+        }
         if self.sheet.is_some() && !self.looking && self.sharing.is_none() {
             self.paint_sheet();
         }

@@ -350,6 +350,8 @@ pub struct Window {
     pub looking: bool,
     /// The look at a file is on its way back into the file.
     pub look_out: bool,
+    /// The settings are on their way out.
+    pub sheet_out: bool,
     /// The card with the code for a phone, while files are offered to one.
     pub sharing: Option<crate::share::Share>,
     /// The settings, open at the side.
@@ -645,6 +647,7 @@ impl Window {
                 typed_at: 0,
                 looking: false,
                 look_out: false,
+                sheet_out: false,
                 sharing: None,
                 sheet: None,
                 peek_words: Default::default(),

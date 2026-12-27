@@ -172,8 +172,8 @@ Keys "{ESC}"; Keys "zz t" 1500; Shot "peek-sound"; Click 845 300 2500; Shot "pee
 $p.Refresh(); Check (-not $p.HasExited) "a sound plays in the preview without harm"
 Keys "{ESC}"; Keys "poster 3" 800
 # The settings behind the gear: the sheet opens beside the files, its pages turn, Esc closes it.
-Click 934 122 1500; Shot "settings"; Click 690 121 1200; Shot "settings-files"; Click 750 121 1200; Shot "settings-windows"; Click 815 121 1200; Shot "settings-tools"; Click 870 121 1200; Shot "settings-about"
-Click 630 121 800; [W]::mouse_event(0x0800, 0, 0, -600, 0); Start-Sleep 1; Shot "settings-down"; Keys "{ESC}" 800; Shot "settings-closed"
+Click 934 122 0; Burst "sheet-in" 6; Start-Sleep 1; Shot "settings"; Click 690 121 1200; Shot "settings-files"; Click 750 121 1200; Shot "settings-windows"; Click 815 121 1200; Shot "settings-tools"; Click 870 121 1200; Shot "settings-about"
+Click 630 121 800; [W]::mouse_event(0x0800, 0, 0, -600, 0); Start-Sleep 1; Shot "settings-down"; Keys "{ESC}" 0; Burst "sheet-out" 5; Start-Sleep 1; Shot "settings-closed"
 $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "the settings open and close"
 RightClick 420 549 4000; Shot "filemenu"; Keys "{ESC}" 500; Keys "{ESC}" 500
 $p.CloseMainWindow() | Out-Null; Start-Sleep 2
