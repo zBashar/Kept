@@ -380,6 +380,16 @@ impl Look {
             look.selected = alpha(look.accent, 0.45);
             look.selected_hover = alpha(look.accent, 0.6);
         }
+        if !contrast {
+            // What is selected is grey in every look and with every colour: lighter on dark, darker on light. The
+            // accent colour is for switches, main buttons and small signs.
+            look.selected = i(if dark { 0.15 } else { 0.1 });
+            look.selected_hover = i(if dark { 0.21 } else { 0.15 });
+            if kashkool {
+                look.hover = i(if dark { 0.1 } else { 0.07 });
+                look.press = i(if dark { 0.16 } else { 0.12 });
+            }
+        }
         look
     }
 

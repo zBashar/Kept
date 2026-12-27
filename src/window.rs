@@ -355,7 +355,7 @@ pub struct Window {
     pub share_told: usize,
     pub active: bool,
     pub closing: bool,
-    /// "Look for an update" was pressed here and the answer is not in yet: the settings show how far it is.
+    /// "Check for updates" was pressed here and the answer is not in yet: the settings show how far it is.
     pub updating: bool,
 
     after: Vec<Later>,

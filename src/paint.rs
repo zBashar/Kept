@@ -1132,8 +1132,8 @@ impl Window {
         if self.hold == Hold::Marquee {
             let (m, dy) = (self.marquee, g.area.t - t.scroll);
             let r = rect(g.area.l + m.l.min(m.r), dy + m.t.min(m.b), g.area.l + m.l.max(m.r), dy + m.t.max(m.b));
-            c.fill(r, alpha(look.accent, 0.15), 2.);
-            c.stroke(r, alpha(look.accent, 0.8), 2., 1.);
+            c.fill(r, alpha(look.text, 0.1), 2.);
+            c.stroke(r, alpha(look.text, 0.45), 2., 1.);
         }
         if veiled {
             c.unveil();

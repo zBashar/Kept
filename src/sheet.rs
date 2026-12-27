@@ -410,7 +410,7 @@ impl Window {
             }
             _ => {
                 p.heading(&format!("{} {}", crate::NAME, crate::VERSION));
-                p.action(UPDATE, tr("Updates"), tr("Kept looks for a new version by itself. This looks right now."), tr("Look for an update"));
+                p.action(UPDATE, tr("Updates"), tr("Kept looks for a new version by itself. This looks right now."), tr("Check for updates"));
                 if self.updating {
                     use std::sync::atomic::Ordering::Relaxed;
                     let (got, size) = (crate::update::GOT.load(Relaxed) as f32, crate::update::SIZE.load(Relaxed) as f32);
@@ -422,7 +422,7 @@ impl Window {
                     }
                 }
                 p.toggle(TESTS, tr("Test versions"), tr("Get changes early, before they are released to everyone. They can have rough edges."), settings.tests);
-                p.note(tr("Yours to change"), tr("Kept is free. It collects nothing about you, and only asks GitHub whether there is a new version."));
+                p.note(tr("Privacy"), tr("Kept is free. It collects nothing about you, and only asks GitHub whether there is a new version."));
                 // The one place where giving is mentioned: last on the last page, and nowhere else.
                 p.action(DONATE, tr("Donate"), tr("Kept is free, and donations help."), tr("Donate"));
             }
