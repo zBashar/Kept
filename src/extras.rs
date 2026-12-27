@@ -189,16 +189,35 @@ pub fn tick(h: isize, on: bool, tell: bool) {
     }
 }
 
-/// Another line of a list, and the program is told that it was chosen.
+/// Another line of a list. A program only believes a choice that was really made in its window, so it is made
+/// there: for a moment the list has the keyboard, the keys Home and Down are pressed as a person would press them,
+/// and the keyboard goes back to where it was.
 pub fn choose(h: isize, index: usize) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_HOME};
     let h = HWND(h as *mut _);
-    // The way the keyboard does it, so that the list itself tells its window, with everything the program expects:
-    // to the first line, then down to the one wanted.
-    const HOME: usize = 0x24;
-    const DOWN: usize = 0x28;
-    ask(h, WM_KEYDOWN, HOME, 0);
-    for _ in 0..index {
-        ask(h, WM_KEYDOWN, DOWN, 0);
+    unsafe {
+        let before = GetForegroundWindow();
+        let dialog = GetAncestor(h, GA_ROOT);
+        let (ours, theirs) = (GetCurrentThreadId(), GetWindowThreadProcessId(h, None));
+        _ = AttachThreadInput(ours, theirs, true);
+        _ = SetForegroundWindow(dialog);
+        _ = SetFocus(Some(h));
+        let key = |k: VIRTUAL_KEY, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };
+        let mut keys = vec![key(VK_HOME, false), key(VK_HOME, true)];
+        for _ in 0..index {
+            keys.extend([key(VK_DOWN, false), key(VK_DOWN, true)]);
+        }
+        SendInput(&keys, size_of::<INPUT>() as i32);
+        // The program takes the keys in its own time: a short wait, until the list stands where it should.
+        for _ in 0..40 {
+            windows::Win32::System::Threading::Sleep(25);
+            if ask(h, CB_GETCURSEL, 0, 0) == index as isize {
+                break;
+            }
+        }
+        _ = AttachThreadInput(ours, theirs, false);
+        _ = SetForegroundWindow(before);
     }
     if ask(h, CB_GETCURSEL, 0, 0) != index as isize {
         // A list that did not follow the keys is set directly, and its window told.

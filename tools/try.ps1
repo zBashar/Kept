@@ -11,6 +11,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
 }
 "@
 [W]::SetProcessDPIAware() | Out-Null
@@ -87,7 +88,14 @@ Check (@(Get-Process explorer | Where-Object { $_.MainWindowTitle -like "Recycle
 Keys "%{LEFT}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the Recycle Bin: $($p.MainWindowTitle)"
 Click 97 535 4000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Network - Kept") "the network opens in Kept: $($p.MainWindowTitle)"; Shot "network"; Keys "%{LEFT}" 2000; Keys "%{LEFT}" 2000
 # A place is taken out of the sidebar by its menu.
-RightClick 97 341 4000; Shot "place-menu"; Keys "{ESC}" 800
+function MenuUp { for ($i = 0; $i -lt 60; $i++) { if ([W]::FindWindow("#32768", $null) -ne [IntPtr]::Zero) { Start-Sleep -Milliseconds 400; return $true }; Start-Sleep -Milliseconds 300 }; $false }
+$set = "$env:LOCALAPPDATA\Kept\settings.txt"
+RightClick 97 341 300; Check (MenuUp) "a right-click on a place of the sidebar opens its menu"; Shot "place-menu"
+Keys "{DOWN}{DOWN}{DOWN}{ENTER}" 1500; Shot "place-gone"
+Check (@(Get-Content $set | Where-Object { $_ -like "hide=*Music*" }).Count -eq 1) "Remove from sidebar takes the place out, and it is remembered"
+RightClick 97 164 300; Check (MenuUp) "This PC then offers to restore the sidebar"; Shot "place-restore"
+Keys "{DOWN}{ENTER}" 1500; Shot "place-back"
+Check (@(Get-Content $set | Where-Object { $_ -like "hide=*" }).Count -eq 0) "Restore the sidebar brings every place back"
 Keys "poster 1" 800; Keys "{DELETE}" 2500
 Keys "^z" 2000; Check (Test-Path "$work\Poster 1.png") "Ctrl+Z brings it back"
 Keys "poster 1"; Keys "+{DOWN}+{DOWN}+{DOWN}"; Keys "{F2}"; Keys "Shot ##"; Shot "rename-many"; Keys "{ENTER}" 2500
