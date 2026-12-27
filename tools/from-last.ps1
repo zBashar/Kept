@@ -29,7 +29,13 @@ New-Item -ItemType Directory -Force $own, C:\Mine\Projects | Out-Null
 $had = @(Get-Content "$own\settings.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch "^(style|dark|pin|seen)=" })
 [IO.File]::WriteAllLines("$own\settings.txt", [string[]]($had + @("style=1", "dark=1", "seen=1", "pin=C:\Mine\Projects")))
 # It looks for the new file every 45 seconds here, in place of every half hour.
-$env:KEPT_CHECK_SECONDS = "45"
+$env:KEPT_CHECK_SECONDS = "45"; $env:KEPT_TRACE = "1"
+# These checks run as an administrator, who may write everywhere. A person's Kept may not write into Program Files,
+# and that is how it knows it was installed: so the folder is shut to it here, and opened only for the updater.
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+function Shut { icacls $home_ /deny "${me}:(OI)(CI)(WD,AD,WEA,WA)" | Out-Null }
+function Unshut { icacls $home_ /remove:d $me /t | Out-Null }
+Shut
 $first = Start-Process "$home_\Kept.exe" "C:\Mine\Projects" -PassThru; Start-Sleep 8; $first.Refresh()
 "before: $($first.MainWindowTitle), file version $((Get-Item "$home_\Kept.exe").VersionInfo.FileVersion)"; Shot "update-before"
 $was = (Get-FileHash "$home_\Kept.exe").Hash
@@ -40,7 +46,8 @@ $hash = (Get-FileHash offered\Kept-Setup.exe -Algorithm SHA256).Hash.ToLower()
 [IO.File]::WriteAllText("$PWD\offered\kept-setup.json", "{`"version`":`"99.0.0`",`"sha256`":`"$hash`"}")
 $server = Start-Process python "-m http.server 8124 --bind 127.0.0.1 --directory offered" -PassThru -WindowStyle Hidden; Start-Sleep 4
 $env:SETUP_RELEASES = "http://127.0.0.1:8124"
-$r = Run "$home_\Uninstall.exe" "/update"; Check ($r -eq 10) "the new version is fetched and put in place while the program is in use ($r)"
+Unshut; $r = Run "$home_\Uninstall.exe" "/update"; Shut
+Check ($r -eq 10) "the new version is fetched and put in place while the program is in use, its window open ($r)"
 Check ((Get-FileHash "$home_\Kept.exe").Hash -eq (Get-FileHash $New).Hash -and (Get-FileHash $New).Hash -ne $was) "the program file is the new one"
 # The program in use waits until nobody has touched the PC for three minutes, then carries on as the new version.
 Add-Type @"
@@ -51,30 +58,17 @@ public static class Idle {
   public static int Seconds() { var l = new LII(); l.size = 8; GetLastInputInfo(ref l); return (int)(((uint)Environment.TickCount - l.time) / 1000); }
 }
 "@
-$took = 0; $how = "by itself, with its window open, once nobody touched the PC"
-foreach ($n in 1..130) { if ($first.HasExited -and (Mine).Count -ge 1) { break }; Start-Sleep 2; $took += 2; if ($took % 30 -eq 0) { "waiting $took s; this PC says it was last touched $([Idle]::Seconds()) s ago" } }
-if (-not $first.HasExited) {
-  # A test machine that never counts as left alone: then the other everyday way, the person closes the window.
-  $how = "after its window was closed"; $first.CloseMainWindow() | Out-Null
-  foreach ($n in 1..60) { if ($first.HasExited -and (Mine).Count -ge 1) { break }; Start-Sleep 2; $took += 2 }
-  Start-Sleep 3; Start-Process "$home_\Kept.exe" "C:\Mine\Projects"
-}
-Start-Sleep 6
-$now = Mine | Sort-Object StartTime | Select-Object -Last 1
-Check ($first.HasExited -and $null -ne $now) "the program carries on as the new version $how (after $took seconds)"
-$title = ""; foreach ($n in 1..10) { $now = Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if ($now) { $title = $now.MainWindowTitle; break }; Start-Sleep 1 }
-Check ($title -eq "Projects - Kept") "with the same folder open: '$title'"
-# Once more, now from the new version on, with its window open and nobody at the PC: the file is swapped the way
-# the updater swaps it, and the program must carry on by itself, without anyone closing anything.
-$env:KEPT_TRACE = "1"; Mine | Stop-Process -Force; Start-Sleep 2
-$second = Start-Process "$home_\Kept.exe" "C:\Mine\Projects" -PassThru; Start-Sleep 8
-Rename-Item "$home_\Kept.exe" "Kept.exe.old77"; Copy-Item $New "$home_\Kept.exe"; (Get-Item "$home_\Kept.exe").LastWriteTime = Get-Date
-$took = 0; foreach ($n in 1..150) { if ($second.HasExited) { break }; Start-Sleep 2; $took += 2; if ($took % 60 -eq 0) { "waiting $took s; last touched $([Idle]::Seconds()) s ago; the program says: $(Get-Content "$env:TEMP\kept-quiet.txt" -ErrorAction SilentlyContinue)" } }
-Start-Sleep 8; $title = (Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowTitle
-Check ($second.HasExited -and $title -eq "Projects - Kept") "with its window open and nobody at the PC, the program carries on by itself as the new file, same folder open (after $took seconds; '$title')"
+$took = 0
+foreach ($n in 1..150) { if ($first.HasExited) { break }; Start-Sleep 2; $took += 2; if ($took % 60 -eq 0) { "waiting $took s; this PC says it was last touched $([Idle]::Seconds()) s ago" } }
+Start-Sleep 8
+$now = Mine | Where-Object { $_.Id -ne $first.Id } | Sort-Object StartTime | Select-Object -Last 1
+Check ($first.HasExited -and $null -ne $now) "with its window open and nobody at the PC, version 220 carries on by itself as the new version (after $took seconds)"
+$title = ""; foreach ($n in 1..10) { $w = Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if ($w) { $title = $w.MainWindowTitle; break }; Start-Sleep 1 }
+Check ($title -eq "Projects - Kept") "with the same folder open, nobody having started it: '$title'"
+"now running: file version $((Get-Item "$home_\Kept.exe").VersionInfo.FileVersion)"
 $kept = Get-Content "$own\settings.txt"
 Check (($kept -contains "style=1") -and ($kept -contains "dark=1") -and ($kept -contains "pin=C:\Mine\Projects")) "and the look and the pinned folder are as they were"
 Shot "update-after"
-$server.Kill(); Mine | Stop-Process -Force
+$server.Kill(); Mine | Stop-Process -Force; Unshut
 "$fails failed"
 if ($fails) { exit 1 }

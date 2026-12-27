@@ -219,12 +219,16 @@ fn press(h: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_K
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, SetFocus, VIRTUAL_KEY};
     unsafe {
-        let before = GetForegroundWindow();
+        // Back to Kept's own window afterwards: the one of this thread that is in use, whatever is in front now.
+        let before = windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow();
+        let before = if before.is_invalid() { GetForegroundWindow() } else { before };
         let dialog = GetAncestor(h, GA_ROOT);
         let (ours, theirs) = (GetCurrentThreadId(), GetWindowThreadProcessId(h, None));
         _ = AttachThreadInput(ours, theirs, true);
         _ = SetForegroundWindow(dialog);
         _ = SetFocus(Some(h));
+        // A key pressed in the very moment the keyboard changes hands gets lost.
+        windows::Win32::System::Threading::Sleep(40);
         let key = |k: VIRTUAL_KEY, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };
         let all: Vec<INPUT> = keys.iter().flat_map(|k| [key(*k, false), key(*k, true)]).collect();
         SendInput(&all, size_of::<INPUT>() as i32);
@@ -235,8 +239,9 @@ fn press(h: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_K
                 break;
             }
         }
-        _ = AttachThreadInput(ours, theirs, false);
         _ = SetForegroundWindow(before);
+        _ = SetFocus(Some(before));
+        _ = AttachThreadInput(ours, theirs, false);
     }
 }
 
