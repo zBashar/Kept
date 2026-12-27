@@ -251,60 +251,50 @@ function Front($h) { $shell = New-Object -ComObject WScript.Shell; $id = (Get-Pr
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 [IO.File]::WriteAllLines($f, @($keep) + @("dialogs=1"))
 Set-Content "$work\chosen in kept.txt" "this came through Kept"
+function Small { $h = [St]::GetForegroundWindow(); $r = New-Object St+RECT; [St]::GetWindowRect($h, [ref]$r) | Out-Null; $t = New-Object Text.StringBuilder 300; [St]::GetWindowText($h, $t, 300) | Out-Null; "$t" -like "* - Kept" -and ($r.Right - $r.Left) -le 980 -and ($r.Bottom - $r.Top) -le 660 -and $r.Left -gt 0 -and $r.Top -gt 0 }
 $env:KEPT_TRACE = "1"
 $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
+# A program with an option of its own in the window (Notepad has "Encoding"): Kept cannot show that yet, so the window
+# of Windows stays, in sight, and nothing of it is lost.
 $np = Start-Process notepad -PassThru; Start-Sleep 4; Front ($np.MainWindowHandle) | Out-Null; Start-Sleep 1
-Keys "^o" 7000; Shot "pick"
+Keys "^o" 7000; Shot "pick-own"
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
-"PICK Kept answers: $((Get-Process Kept | ForEach-Object { "$($_.Id) $($_.Responding) [$($_.MainWindowTitle)]" }) -join '; '); in front: $(& { $t = New-Object Text.StringBuilder 300; [St]::GetWindowText([St]::GetForegroundWindow(), $t, 300) | Out-Null; "$t" }); Open windows of Notepad: $((Get-Process notepad | ForEach-Object { $_.MainWindowTitle }) -join ', ')"
-function Small { $h = [St]::GetForegroundWindow(); $r = New-Object St+RECT; [St]::GetWindowRect($h, [ref]$r) | Out-Null; $t = New-Object Text.StringBuilder 300; [St]::GetWindowText($h, $t, 300) | Out-Null; "$t" -like "* - Kept" -and ($r.Right - $r.Left) -le 980 -and ($r.Bottom - $r.Top) -le 660 -and $r.Left -gt 0 -and $r.Top -gt 0 }
-$k.Refresh(); Check (Small) "when Notepad asks for a file, a small window of Kept comes forward in the middle"
-Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "picked"
-$titles = (Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { $_.MainWindowTitle }) -join " | "
-Check ($titles -like "*chosen in kept*") "the file chosen in Kept opens in Notepad: $titles"
-Check (-not (Small)) "and the small window is gone again"
-# With Esc the window of Windows is back, as if Kept had never come.
-Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^o" 4000; Keys "{ESC}" 2000; Shot "pick-back"
-$k.Refresh(); Check (-not ((Get-Process notepad | Select-Object -First 1).MainWindowTitle -like "Open*") -and @(Get-Process notepad).Count -ge 1) "Esc cancels, and Notepad goes on"
-Keys "{ESC}" 1000
-# The Save window: Kept comes with the name in its own strip, and "Save here" saves without the window of Windows.
+$front = [St]::FindWindow("#32770", "Open"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
+Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and -not (Small)) "a window with the program's own options stays with Windows, in sight at $($place.Left), $($place.Top)"
+Keys "{ESC}" 1500; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+# A browser has plain windows: Kept comes for saving a page and for choosing a file to send.
+$edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+[IO.File]::WriteAllText("$work\page.html", "<html><head><meta charset='utf-8'><title>$([char]0x635)$([char]0x641)$([char]0x62D)$([char]0x629) Kept</title></head><body><input type='file' id='f' autofocus></body></html>", [Text.Encoding]::UTF8)
 New-Item -ItemType Directory "$work\Fresh\saved here" -Force | Out-Null
-Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000
-Check (Small) "when Notepad wants to save, a small window of Kept comes forward"
-"TREE of Notepad"; [St]::Tree([St]::FindWindow("#32770", "Save As"))
+$b = Start-Process $edge "--no-first-run --no-default-browser-check --user-data-dir=`"$env:TEMP\edge-kept`" `"$work\page.html`"" -PassThru; Start-Sleep 12
+$bw = (Get-Process msedge | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; [W]::MoveWindow($bw, 20, 10, 985, 690, $true) | Out-Null; Front $bw; Start-Sleep 1
+# Choosing a file to send.
+Click 75 114 8000; Shot "pick"
+"TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
+Check (Small) "when a browser asks for a file, a small window of Kept comes forward in the middle"
+Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "picked"
+Check (-not (Small) -and [St]::FindWindow("#32770", "Open") -eq [IntPtr]::Zero) "the file chosen in Kept goes to the browser, and both windows are gone"
+# With Esc the window of Windows is back, as if Kept had never come.
+Front $bw; Click 75 114 6000; Keys "{ESC}" 2000; Shot "pick-back"
+$back = [St]::FindWindow("#32770", "Open"); $place = New-Object St+RECT; [St]::GetWindowRect($back, [ref]$place) | Out-Null
+Check ($back -ne [IntPtr]::Zero -and $place.Left -gt -100) "Esc in Kept gives the window of Windows back, at $($place.Left), $($place.Top)"
+Keys "{ESC}" 1500
+# Saving: Kept comes with the name in its own strip, begins in Downloads, and saves without the window of Windows.
+Front $bw; Keys "^s" 8000; Shot "save-pick"
+Check (Small) "when a browser wants to save, a small window of Kept comes forward"
 $t = New-Object Text.StringBuilder 300; [St]::GetWindowText([St]::GetForegroundWindow(), $t, 300) | Out-Null; Check ("$t" -eq "Downloads - Kept") "and saving begins in Downloads: $t"
-Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-pick"; Keys "^s" 4000; Shot "save-done"
-Check (Test-Path "$work\Fresh\saved here\chosen in kept.txt") "the file is saved in the folder chosen in Kept, under its own name: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
-Check (-not (Get-Process notepad | Where-Object { $_.MainWindowTitle -like "Save*" })) "and the window of Windows is gone, not waiting"
-# Under a name typed in Kept: click the name, write another one, Enter.
-Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000
-Keys "^a" 300; Keys "named in kept" 500; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-name"; Keys "^s" 4000; Shot "save-named"
-Check (@(Get-ChildItem "$work\Fresh\saved here\named in kept*").Count -eq 1) "a name typed in Kept is the name the file gets: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
+Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 5000; Shot "save-done"
+$saved = @(Get-ChildItem "$work\Fresh\saved here" -Filter *.html)
+Check ($saved.Count -eq 1 -and @($saved[0].Name.ToCharArray() | Where-Object { [int]$_ -gt 1500 }).Count -eq 4) "the page is saved in the folder chosen in Kept, under its own Arabic name: $($saved.Name -join ', ')"
+Check ([St]::FindWindow("#32770", "Save As") -eq [IntPtr]::Zero) "and the window of Windows is gone, not waiting"
+# Under a name typed in Kept.
+Front $bw; Keys "^s" 7000; Keys "^a" 300; Keys "named in kept" 500; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-name"; Keys "^s" 5000; Shot "save-named"
+Check (@(Get-ChildItem "$work\Fresh\saved here\named in kept*" -File).Count -eq 1) "a name typed in Kept is the name the file gets: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
 # Over a file that is there already: Windows asks whether to replace it, and that question must be in sight.
-Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-Sleep 1; Keys "^+s" 6000; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 4000; Shot "save-replace"
-# The question is a window of its own, in front of the Save window it belongs to.
+Front $bw; Keys "^s" 7000; Keys "^a" 300; Keys "named in kept" 500; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 5000; Shot "save-replace"
 $front = [St]::FindWindow("#32770", "Confirm Save As"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
 Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen, at $($place.Left), $($place.Top)"
 Keys "{ESC}" 1500; Keys "{ESC}" 1500
-# A browser: saving a page with an Arabic name, and choosing a file to send. Told, not counted: the browser on this
-# machine is not ours to promise.
-try {
-  $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-  if ($edge) {
-    Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
-    [IO.File]::WriteAllText("$work\page.html", "<html><head><meta charset='utf-8'><title>$([char]0x635)$([char]0x641)$([char]0x62D)$([char]0x629) Kept</title></head><body><input type='file' id='f' autofocus></body></html>", [Text.Encoding]::UTF8)
-    Get-ChildItem "$work\Fresh\saved here" | Remove-Item -Recurse -Force
-    $b = Start-Process $edge "--no-first-run --no-default-browser-check --user-data-dir=`"$env:TEMP\edge-kept`" `"$work\page.html`"" -PassThru; Start-Sleep 12
-    $bw = (Get-Process msedge | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; Front $bw; Start-Sleep 1
-    Keys "^s" 8000; Shot "browser-save"; "TREE of the browser"; [St]::Tree([St]::FindWindow("#32770", "Save As")); "BROWSER save: a small window of Kept came forward: $(Small)"
-    Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 5000; Shot "browser-saved"
-    "BROWSER saved: $((Get-ChildItem "$work\Fresh\saved here" | ForEach-Object { $_.Name + ' [' + (($_.Name.ToCharArray() | Where-Object { [int]$_ -gt 1500 }).Count) + ' Arabic letters]' }) -join ', ')"
-    Keys "{ESC}" 1000; Front $bw; Start-Sleep 1; [W]::MoveWindow($bw, 20, 10, 985, 690, $true) | Out-Null; Start-Sleep 1; Click 75 114 7000; Shot "browser-open"; "BROWSER open: a small window of Kept came forward: $(Small)"
-    Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "browser-opened"; "BROWSER open: the small window is gone after choosing: $(-not (Small))"
-    Keys "{ESC}" 1000
-    Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
-  } else { "BROWSER none on this machine" }
-} catch { "BROWSER check stopped: $_" }
-Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process Kept, notepad, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
 "$fails failed"
 if ($fails) { exit 1 }

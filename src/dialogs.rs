@@ -121,6 +121,43 @@ fn name_field(dialog: HWND) -> Option<HWND> {
     (found != 0).then_some(HWND(found as *mut _))
 }
 
+/// Whether the program put something of its own into the window: a choice of encoding, "Use Artboards", a range of
+/// pages. Kept cannot show those yet, and a file must never be saved with options nobody saw, so such a window stays
+/// with Windows. Only looked at once, when the window shows; nothing is put into the program.
+pub fn has_extras(dialog: HWND) -> bool {
+    struct Seen {
+        dialog: HWND,
+        new_kind: bool,
+        parts: Vec<(String, i32)>,
+    }
+    extern "system" fn look(h: HWND, seen: LPARAM) -> BOOL {
+        unsafe {
+            let seen = &mut *(seen.0 as *mut Seen);
+            let class = class_of(h);
+            if class == "DUIViewWndClassName" {
+                seen.new_kind = true;
+            }
+            if GetParent(h).ok() == Some(seen.dialog) && IsWindowVisible(h).as_bool() {
+                seen.parts.push((class, GetDlgCtrlID(h)));
+            }
+        }
+        true.into()
+    }
+    let mut seen = Seen { dialog, new_kind: false, parts: Vec::new() };
+    unsafe { _ = EnumChildWindows(Some(dialog), Some(look), LPARAM(&mut seen as *mut _ as isize)) }
+    seen.parts.iter().any(|(class, id)| {
+        let frame = matches!(class.as_str(), "DUIViewWndClassName" | "WorkerW" | "ToolbarWindow32" | "ScrollBar" | "SHELLDLL_DefView");
+        let own = if seen.new_kind {
+            // Save or Open, and Cancel.
+            class == "Button" && matches!(id, 1 | 2)
+        } else {
+            // The old kind numbers its own parts from 0x400 on; Help is 9 or 0x40E.
+            matches!(id, 1 | 2 | 9) || (0x400..0x500).contains(id)
+        };
+        !frame && !own
+    })
+}
+
 pub fn is_file_window(h: HWND) -> bool {
     unsafe { IsWindowVisible(h).as_bool() && class_of(h) == "#32770" && GetDlgItem(Some(h), 1).is_ok() && name_field(h).is_some() }
 }
@@ -137,6 +174,10 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
         let h = HWND(h as *mut _);
         for _ in 0..60 {
             if is_file_window(h) {
+                if has_extras(h) {
+                    trace("the program has options of its own in it: left to Windows");
+                    return;
+                }
                 put_away(h);
                 let home = HWND(HOME.load(Ordering::Relaxed) as *mut _);
                 let posted = PostMessageW(Some(home), WM_PICK, WPARAM(h.0 as usize), LPARAM(0));
