@@ -65,6 +65,8 @@ $now = Mine | Where-Object { $_.Id -ne $first.Id } | Sort-Object StartTime | Sel
 Check ($first.HasExited -and $null -ne $now) "with its window open and nobody at the PC, version 220 carries on by itself as the new version (after $took seconds)"
 $title = ""; foreach ($n in 1..10) { $w = Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if ($w) { $title = $w.MainWindowTitle; break }; Start-Sleep 1 }
 Check ($title -eq "Projects - Kept") "with the same folder open, nobody having started it: '$title'"
+"settings say: " + ((Get-Content "$own\settings.txt" | Where-Object { $_ -match "^(tab|current)=" }) -join " | ")
+"running: " + ((Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join " | ")
 "now running: file version $((Get-Item "$home_\Kept.exe").VersionInfo.FileVersion)"
 $kept = Get-Content "$own\settings.txt"
 Check (($kept -contains "style=1") -and ($kept -contains "dark=1") -and ($kept -contains "pin=C:\Mine\Projects")) "and the look and the pinned folder are as they were"

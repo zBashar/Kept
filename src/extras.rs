@@ -239,9 +239,9 @@ fn press(h: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_K
                 break;
             }
         }
+        _ = AttachThreadInput(ours, theirs, false);
         _ = SetForegroundWindow(before);
         _ = SetFocus(Some(before));
-        _ = AttachThreadInput(ours, theirs, false);
     }
 }
 
