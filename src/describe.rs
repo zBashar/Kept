@@ -109,7 +109,7 @@ impl Window {
             d.areas.push((Area::Settings, px(z.area)));
         }
 
-        let first = (((t.scroll - g.top) / g.height).floor().max(0.) as usize).saturating_mul(g.columns);
+        let first = g.range(t).0;
         for i in first..t.items.len().min(first + 600) {
             let r = g.place(t, i);
             if r.t >= g.area.b {

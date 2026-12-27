@@ -302,25 +302,111 @@ fn paper(page: crate::convert::Pixels, p: &mut Picture) {
     (p.width, p.height, p.pixels) = (w as i32, t as i32, out);
 }
 
+/// How far a point is from a line between two points.
+fn far(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let along = if dx == 0. && dy == 0. { 0. } else { (((px - a.0) * dx + (py - a.1) * dy) / (dx * dx + dy * dy)).clamp(0., 1.) };
+    ((px - a.0 - along * dx).powi(2) + (py - a.1 - along * dy).powi(2)).sqrt()
+}
+
+/// Lays a colour over a picture where `cover` says so (0 to 1 for each point), with soft edges.
+fn lay(page: &mut crate::convert::Pixels, area: (f32, f32, f32, f32), colour: [u8; 3], cover: impl Fn(f32, f32) -> f32) {
+    let (w, t) = (page.width as i32, page.height as i32);
+    for y in (area.1.floor() as i32).max(0)..(area.3.ceil() as i32).min(t) {
+        for x in (area.0.floor() as i32).max(0)..(area.2.ceil() as i32).min(w) {
+            let much = cover(x as f32 + 0.5, y as f32 + 0.5).clamp(0., 1.);
+            if much > 0. {
+                let i = ((y * w + x) * 4) as usize;
+                for c in 0..3 {
+                    page.data[i + c] = (page.data[i + c] as f32 * (1. - much) + colour[c] as f32 * much) as u8;
+                }
+                page.data[i + 3] = (page.data[i + 3] as f32 * (1. - much) + 255. * much) as u8;
+            }
+        }
+    }
+}
+
+/// A coloured band from the left edge with a few capital letters in white: "PDF" or "AI". Drawn from lines, since
+/// no text can be written here, away from the window. The colour is blue, green, red, as the picture is.
+fn mark(page: &mut crate::convert::Pixels, left: u32, top: u32, high: u32, colour: [u8; 3], letters: &str) {
+    let (high, top, left) = (high as f32, top as f32, left as f32);
+    let tall = (high * 0.52).max(7.); // of the letters
+    let thick = (tall * 0.2).max(1.4);
+    let bend = |cx: f32, cy: f32, rx: f32, ry: f32| -> Vec<(f32, f32)> { (0..=10).map(|i| { let a = (i as f32 / 10. - 0.5) * std::f32::consts::PI; (cx + rx * a.cos(), cy + ry * a.sin()) }).collect() };
+    // Each letter: its lines in a box one high, and how wide it is.
+    let shape = |letter: char| -> (Vec<Vec<(f32, f32)>>, f32) {
+        match letter {
+            'P' => (vec![vec![(0., 0.), (0., 1.)], [vec![(0., 0.)], bend(0.3, 0.27, 0.27, 0.27), vec![(0., 0.54)]].concat()], 0.57),
+            'D' => (vec![vec![(0., 0.), (0., 1.)], [vec![(0., 0.)], bend(0.2, 0.5, 0.42, 0.5), vec![(0., 1.)]].concat()], 0.62),
+            'F' => (vec![vec![(0., 0.), (0., 1.)], vec![(0., 0.), (0.52, 0.)], vec![(0., 0.5), (0.44, 0.5)]], 0.52),
+            'A' => (vec![vec![(0., 1.), (0.33, 0.), (0.66, 1.)], vec![(0.12, 0.66), (0.54, 0.66)]], 0.66),
+            _ => (vec![vec![(0., 0.), (0., 1.)]], 0.),
+        }
+    };
+    let gap = tall * 0.3;
+    let room = high * 0.3;
+    let mut lines: Vec<((f32, f32), (f32, f32))> = Vec::new();
+    let mut x = left + room + thick / 2.;
+    let y = top + (high - tall) / 2.;
+    for letter in letters.chars() {
+        let (strokes, wide) = shape(letter);
+        for stroke in strokes {
+            for pair in stroke.windows(2) {
+                lines.push(((x + pair[0].0 * tall, y + pair[0].1 * tall), (x + pair[1].0 * tall, y + pair[1].1 * tall)));
+            }
+        }
+        x += wide * tall + gap + thick;
+    }
+    let right = (x - gap - thick / 2. + room).min(page.width as f32);
+    lay(page, (left, top, right, top + high), colour, |_, _| 1.);
+    lay(page, (left, top, right, top + high), [255, 255, 255], |px, py| thick / 2. + 0.5 - lines.iter().map(|l| far(px, py, l.0, l.1)).fold(f32::MAX, f32::min));
+}
+
+/// A grey padlock, `size` high, around a middle point: the sheet of a PDF that wants a password.
+fn lock(page: &mut crate::convert::Pixels, cx: f32, cy: f32, size: f32) {
+    let grey = [0x8E, 0x8A, 0x86];
+    let (wide, body) = (size * 0.74, size * 0.56);
+    let (l, t, r, b) = (cx - wide / 2., cy + size / 2. - body, cx + wide / 2., cy + size / 2.);
+    let round = size * 0.1;
+    // The body: a box with round corners.
+    lay(page, (l, t, r, b), grey, |px, py| {
+        let (dx, dy) = ((l + round - px).max(px - (r - round)).max(0.), (t + round - py).max(py - (b - round)).max(0.));
+        round + 0.5 - (dx * dx + dy * dy).sqrt()
+    });
+    // The bow above it.
+    let (thick, reach) = (size * 0.12, wide * 0.3);
+    let top = cy - size / 2. + thick / 2.;
+    let mut bow = vec![(cx - reach, t)];
+    bow.extend((0..=12).map(|i| { let a = std::f32::consts::PI * (1. - i as f32 / 12.); (cx + reach * a.cos(), top + reach - reach * a.sin()) }));
+    bow.push((cx + reach, t));
+    lay(page, (l, top - thick, r, t + 1.), grey, |px, py| thick / 2. + 0.5 - bow.windows(2).map(|p| far(px, py, p[0], p[1])).fold(f32::MAX, f32::min));
+    // The keyhole.
+    lay(page, (l, t, r, b), [255, 255, 255], |px, py| size * 0.07 + 0.5 - far(px, py, (cx, t + body * 0.42), (cx, t + body * 0.6)));
+}
+
 fn fetch(want: &Wanted, p: &mut Picture) {
     // What Windows shows as the icon of the program that opens it, Kept shows as what is in it.
     if want.thumbnail && !want.in_cloud && !want.folder && !want.by_type && want.size > 32 {
         let kind = extension(&want.path);
         if matches!(kind.as_str(), ".pdf" | ".ai") && std::fs::metadata(crate::archive::open_path(&want.path)).is_ok_and(|m| m.len() < 400 << 20) {
             match first_page(&want.path, (want.size as u32).clamp(64, 1024)) {
-                Ok(page) => paper(page, p),
+                Ok(mut page) => {
+                    // Names show without their ending, so the page says what it is: a small mark in its lower corner.
+                    let (tall, red) = (page.height, kind == ".pdf");
+                    let high = (tall * 15 / 100).max(13);
+                    mark(&mut page, 0, tall.saturating_sub(high + tall * 7 / 100), high, if red { [0x35, 0x3B, 0xD9] } else { [0x00, 0x8A, 0xF0] }, if red { "PDF" } else { "AI" });
+                    paper(page, p)
+                }
                 // Locked or broken: a plain sheet with a red band, not the sign of whatever program opens PDFs.
                 Err(_) if kind == ".pdf" => {
                     let t = (want.size as u32).clamp(64, 512);
                     let w = t * 3 / 4;
-                    let mut data = vec![255u8; (w * t * 4) as usize];
-                    for y in t * 62 / 100..t * 80 / 100 {
-                        for x in 0..w * 70 / 100 {
-                            let i = ((y * w + x) * 4) as usize;
-                            data[i..i + 4].copy_from_slice(&[0x35, 0x3B, 0xD9, 255]);
-                        }
+                    let mut sheet = crate::convert::Pixels { width: w, height: t, data: vec![255u8; (w * t * 4) as usize], dpi: 96. };
+                    mark(&mut sheet, 0, t * 62 / 100, (t * 20 / 100).max(13), [0x35, 0x3B, 0xD9], "PDF");
+                    if crate::peek::says_locked(&want.path) {
+                        lock(&mut sheet, w as f32 / 2., t as f32 * 0.34, t as f32 * 0.3);
                     }
-                    paper(crate::convert::Pixels { width: w, height: t, data, dpi: 96. }, p);
+                    paper(sheet, p);
                 }
                 Err(_) => {}
             }

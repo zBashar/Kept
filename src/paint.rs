@@ -15,6 +15,9 @@ use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 const COMPUTER: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 
+/// How tall the title of a group of files is.
+pub const GROUP_HEAD: f32 = 32.;
+
 /// Where the files are, for painting as well as for the mouse.
 #[derive(Clone, Copy, Default)]
 pub struct Grid {
@@ -65,8 +68,8 @@ impl Grid {
             }
             (g.left, g.top) = (8., 8.);
         }
-        g.all = g.top + count.div_ceil(g.columns) as f32 * g.height + 12.;
-        g.free = !details && !t.drives() && !t.packed && t.query.is_empty() && crate::spots::any(&t.path);
+        g.all = g.top + if t.groups.is_empty() { count.div_ceil(g.columns) as f32 * g.height } else { g.cell(t, count).1 } + 12.;
+        g.free = t.groups.is_empty() && !details && !t.drives() && !t.packed && t.query.is_empty() && crate::spots::any(&t.path);
         if g.free {
             g.all = g.all.max(crate::spots::lowest(&t.path) + g.height + 12.);
         }
@@ -81,14 +84,84 @@ impl Grid {
         crate::spots::get(&t.path, &t.items.get(i)?.name)
     }
 
+    /// In which column a file stands and how far down, from the first file, before scrolling. With groups, each
+    /// group begins on a row of its own below its title. Asked for one past the last file, it says where all ends.
+    pub fn cell(&self, t: &Tab, i: usize) -> (usize, f32) {
+        if t.groups.is_empty() {
+            return (i % self.columns, (i / self.columns) as f32 * self.height);
+        }
+        let mut y = 0.;
+        for (k, (start, _)) in t.groups.iter().enumerate() {
+            let end = t.groups.get(k + 1).map_or(t.items.len(), |g| g.0);
+            y += GROUP_HEAD;
+            if i < end {
+                return ((i - start) % self.columns, y + ((i - start) / self.columns) as f32 * self.height);
+            }
+            y += (end - start).div_ceil(self.columns) as f32 * self.height;
+        }
+        (0, y)
+    }
+
+    /// The file at a point given from the first file's corner, scrolling counted in.
+    pub fn index_at(&self, t: &Tab, x: f32, y: f32) -> Option<usize> {
+        if x < 0. || y < 0. || x >= self.columns as f32 * self.width {
+            return None;
+        }
+        let column = (x / self.width) as usize;
+        if t.groups.is_empty() {
+            return Some((y / self.height) as usize * self.columns + column).filter(|i| *i < t.items.len());
+        }
+        let mut top = 0.;
+        for (k, (start, _)) in t.groups.iter().enumerate() {
+            let end = t.groups.get(k + 1).map_or(t.items.len(), |g| g.0);
+            top += GROUP_HEAD;
+            let tall = (end - start).div_ceil(self.columns) as f32 * self.height;
+            if y < top {
+                return None; // on a title
+            }
+            if y < top + tall {
+                return Some(start + ((y - top) / self.height) as usize * self.columns + column).filter(|i| *i < end && *i < t.items.len());
+            }
+            top += tall;
+        }
+        None
+    }
+
+    /// The files that can be in sight, from the first to one past the last.
+    pub fn range(&self, t: &Tab) -> (usize, usize) {
+        let count = t.items.len();
+        if t.groups.is_empty() {
+            let first = (((t.scroll - self.top) / self.height).max(0.) as usize) * self.columns;
+            let last = ((((t.scroll + self.area.h() - self.top) / self.height).max(0.) as usize + 1) * self.columns).min(count);
+            return (first.min(count), last);
+        }
+        let (from, to) = (t.scroll - self.top - self.height, t.scroll + self.area.h() - self.top);
+        let first = (0..count).position(|i| self.cell(t, i).1 >= from).unwrap_or(count);
+        let last = (first..count).find(|&i| self.cell(t, i).1 > to).unwrap_or(count);
+        (first, last)
+    }
+
+    /// The titles of the groups: how far down each stands, its words, and how many files it has.
+    pub fn heads(&self, t: &Tab) -> Vec<(f32, String, usize)> {
+        let mut y = 0.;
+        let mut heads = Vec::new();
+        for (k, (start, title)) in t.groups.iter().enumerate() {
+            let end = t.groups.get(k + 1).map_or(t.items.len(), |g| g.0);
+            heads.push((y, title.clone(), end - start));
+            y += GROUP_HEAD + (end - start).div_ceil(self.columns) as f32 * self.height;
+        }
+        heads
+    }
+
     /// On screen.
     pub fn place(&self, t: &Tab, i: usize) -> Rect {
         if let Some((x, y)) = self.spot(t, i) {
             let (x, y) = (self.area.l + x, self.area.t + y - t.scroll);
             return rect(x, y, x + self.width, y + self.height);
         }
-        let x = self.area.l + self.left + (i % self.columns) as f32 * self.width;
-        let y = self.area.t + self.top + (i / self.columns) as f32 * self.height - t.scroll;
+        let (column, down) = self.cell(t, i);
+        let x = self.area.l + self.left + column as f32 * self.width;
+        let y = self.area.t + self.top + down - t.scroll;
         rect(x, y, x + self.width, y + self.height)
     }
 
@@ -683,11 +756,14 @@ impl Window {
                 self.slides.borrow_mut().remove(&SLIDE_LOOK);
                 self.moving.set(true);
             } else {
-                if shown < 1. {
+                // The picture itself stays solid from the first frame to the last: only the dark behind it comes
+                // and goes. Where Windows has movement turned off, the whole fades instead.
+                let fade = shown < 1. && !self.lively;
+                if fade {
                     self.canvas.veil(rect(0., 0., self.width, self.height), shown);
                 }
                 self.paint_look(shown);
-                if shown < 1. {
+                if fade {
                     self.canvas.unveil();
                 }
             }
@@ -1141,8 +1217,25 @@ impl Window {
             self.moving.set(true);
         }
         let count = t.items.len();
-        let first = (((t.scroll - g.top) / g.height).max(0.) as usize) * g.columns;
-        let last = ((((t.scroll + g.area.h() - g.top) / g.height).max(0.) as usize + 1) * g.columns).min(count);
+        let (first, last) = g.range(t);
+        // The title of each group: its words, how many, and a thin line to the edge.
+        for (down, title, many) in g.heads(t) {
+            let y = g.area.t + g.top + down - t.scroll;
+            if y + GROUP_HEAD < g.area.t || y > g.area.b {
+                continue;
+            }
+            let l = g.area.l + g.left + 8.;
+            let wide = c.measure(&title, Font::Strong);
+            let row = rect(l, y + 6., g.area.r - 16., y + GROUP_HEAD);
+            c.text_in(&title, rect(l, row.t, l + wide, row.b), Font::Strong, look.text, Align::Left, false);
+            let number = many.to_string();
+            let count_wide = c.measure(&number, Font::Small);
+            c.text_in(&number, rect(l + wide + 8., row.t, l + wide + 8. + count_wide, row.b), Font::Small, look.dim, Align::Left, false);
+            let from = l + wide + count_wide + 20.;
+            if from < row.r {
+                c.line(dot(from, (row.t + row.b) / 2. + 0.5), dot(row.r, (row.t + row.b) / 2. + 0.5), look.line, 1.);
+            }
+        }
         let extensions = app().settings.extensions;
         // Those put by hand are drawn last, above the rows, wherever they are.
         let placed = if g.free { crate::spots::of(&t.path) } else { Default::default() };
@@ -1607,7 +1700,11 @@ impl Window {
         let all = rect(0., 0., self.width, self.height);
         self.zones.borrow_mut().clear();
         self.add(Hot::Look, all, 0, "");
-        c.fill(all, look.scrim, 0.);
+        let mut scrim = look.scrim;
+        if self.lively {
+            scrim.a *= shown.clamp(0., 1.);
+        }
+        c.fill(all, scrim, 0.);
         let details = app().settings.details;
         let (mut card, pad) = self.look_card(&path, item);
         if details && pad == 0. {
@@ -1628,6 +1725,7 @@ impl Window {
         self.paint_card(item, &path, card, pad, radius, details);
         if moving {
             c.unzoom();
+            return; // Open and the cross come when the picture has arrived
         }
         // Above the card, at its end: Open, and the cross that closes. They never lie on what is shown.
         // Where there is no room above, they sit in the card's corner instead of on the window's own bar.
@@ -1652,7 +1750,7 @@ impl Window {
 
     fn paint_card(&self, item: &Item, path: &str, card: Rect, pad: f32, radius: f32, details: bool) {
         let (c, look) = (&self.canvas, &self.look);
-        c.fill(card, look.card, radius);
+        c.fill(card, Color { a: 1., ..look.card }, radius); // never see-through, on glass either
         let pdf = !item.folder() && crate::peek::is_pdf(&item.name);
         let top = if pdf { 34. } else { pad };
         let r = rect(card.l + pad, card.t + top, card.r - pad, card.b - if details { 60. } else { pad });

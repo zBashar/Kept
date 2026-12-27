@@ -91,6 +91,9 @@ Click 97 535 4000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Network - Kept"
 function MenuUp { for ($i = 0; $i -lt 60; $i++) { if ([W]::FindWindow("#32768", $null) -ne [IntPtr]::Zero) { Start-Sleep -Milliseconds 400; return $true }; Start-Sleep -Milliseconds 300 }; $false }
 $set = "$env:LOCALAPPDATA\Kept\settings.txt"
 RightClick 97 341 300; Check (MenuUp) "a right-click on a place of the sidebar opens its menu"; Shot "place-menu"
+# Its last line leads on to everything Windows and other programs offer for the folder.
+Keys "{UP}{ENTER}" 2500; Check (MenuUp) "More options opens the full menu of Windows for the place"; Shot "place-more"; Keys "{ESC}" 500; Keys "{ESC}" 500
+RightClick 97 341 300; Check (MenuUp) "and the short menu opens again"
 Keys "{DOWN}{DOWN}{DOWN}{ENTER}" 1500; Shot "place-gone"
 Check (@(Get-Content $set | Where-Object { $_ -like "hide=*Music*" }).Count -eq 1) "Remove from sidebar takes the place out, and it is remembered"
 RightClick 97 164 300; Check (MenuUp) "This PC then offers to restore the sidebar"; Shot "place-restore"
@@ -98,6 +101,13 @@ Keys "{DOWN}{ENTER}" 1500; Shot "place-back"
 Check (@(Get-Content $set | Where-Object { $_ -like "hide=*" }).Count -eq 0) "Restore the sidebar brings every place back"
 Keys "poster 1" 800; Keys "{DELETE}" 2500
 Keys "^z" 2000; Check (Test-Path "$work\Poster 1.png") "Ctrl+Z brings it back"
+Keys "^y" 2500; Check (-not (Test-Path "$work\Poster 1.png")) "Ctrl+Y does again what was taken back"; Keys "^z" 2500; Check (Test-Path "$work\Poster 1.png") "and Ctrl+Z takes that back too"
+# Files of a kind stand together under a title, chosen in Sort.
+Click 410 122 1000; Shot "sort-menu"; Keys "{UP}{UP}{UP}{ENTER}" 2000; Shot "groups"
+Check (@(Get-Content $set | Where-Object { $_ -match '^folder=.*work\t-?\d+\t\d\t\d\t1$' }).Count -eq 1) "Group by type is chosen in Sort and remembered for the folder"
+Keys "{HOME}" 500; Keys "{DOWN}" 500; Keys "{DOWN}" 500; Keys "{DOWN}" 500; Keys "{DOWN}" 500; Keys "{DOWN}" 800; Shot "groups-keys"
+Click 410 122 1000; Keys "{UP}{UP}{UP}{UP}{ENTER}" 2000
+Check (@(Get-Content $set | Where-Object { $_ -match '^folder=.*work\t-?\d+\t\d\t\d\t1$' }).Count -eq 0) "No groups puts the files back in one list"
 Keys "poster 1"; Keys "+{DOWN}+{DOWN}+{DOWN}"; Keys "{F2}"; Keys "Shot ##"; Shot "rename-many"; Keys "{ENTER}" 2500
 Check ((Test-Path "$work\Shot 01.png") -and (Test-Path "$work\Shot 04.png") -and -not (Test-Path "$work\Poster 2.png")) "a pattern renames many files at once"
 Keys "^z" 2500; Check ((Test-Path "$work\Poster 1.png") -and (Test-Path "$work\Poster 4.png")) "Ctrl+Z takes all the names back"
@@ -180,7 +190,7 @@ $x = $pdf.Length; $pdf += "xref`n0 $($objs.Count + 1)`n0000000000 65535 f `n"; f
 $pdf += "trailer`n<< /Size $($objs.Count + 1) /Root 1 0 R >>`nstartxref`n$x`n%%EOF`n"; [IO.File]::WriteAllBytes("$work\zz pages.pdf", [Text.Encoding]::ASCII.GetBytes($pdf))
 Start-Sleep 2; Keys "{ESC}"; Keys "zz p" 3500; Shot "peek-pdf"; [W]::SetCursorPos(845, 300) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -360, 0); Start-Sleep 1; Shot "peek-pdf-down"
 # The large look at a PDF: sharp, and one turn of the wheel goes to the next whole page.
-Keys " " 3000; Shot "look-pdf"; [W]::SetCursorPos(512, 380) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -120, 0); Burst "pdf-turn" 5; Start-Sleep 1; Shot "look-pdf-2"; Keys "{DOWN}" 1500; Shot "look-pdf-3"; Keys "{ESC}" 1500
+Keys " " 3000; Shot "look-pdf"; [W]::SetCursorPos(512, 380) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -120, 0); Burst "pdf-turn" 9; Start-Sleep 1; Shot "look-pdf-2"; Keys "{DOWN}" 1500; Shot "look-pdf-3"; Keys "{ESC}" 1500
 Keys "{ESC}"; Keys "notes" 1500; Shot "peek-text"; Keys " " 1500; Shot "look-text"; Keys " " 800
 [IO.File]::WriteAllLines("$work\zy lines.txt", [string[]](1..6000 | ForEach-Object { "line $_ of six thousand, with a few words after it" })); Start-Sleep 2
 Keys "{ESC}"; Keys "zy l" 2000; [W]::SetCursorPos(845, 300) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -360, 0); Start-Sleep 1; Shot "peek-lines"; foreach ($i in 1..12) { [W]::mouse_event(0x0800, 0, 0, -30000, 0); Start-Sleep -Milliseconds 80 }; Start-Sleep 1; Shot "peek-lines-end"
@@ -206,6 +216,9 @@ function Look($name, $lines) {
   $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh()
   [W]::SetForegroundWindow($q.MainWindowHandle) | Out-Null; Keys "poster 2" 2500; Shot $name
   Check ($q.MainWindowTitle -eq "Work - Kept") "the look '$name' opens"
+  if ($name -eq "arabic-dark") { RightClick 600 549 4000; Shot "arabic-dark-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; RightClick 927 341 300; MenuUp | Out-Null; Shot "arabic-dark-place-menu"; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-dark-settings"; Keys "{ESC}" 800 }
+  if ($name -eq "groups-dark") { RightClick 600 549 4000; Shot "dark-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; RightClick 97 341 300; MenuUp | Out-Null; Shot "dark-place-menu"; Keys "{ESC}" 500; Click 410 122 1000; Shot "dark-sort-menu"; Keys "{ESC}" 500 }
+  if ($name -eq "groups-icons") { New-Item -ItemType Directory -Force "C:\Hollow" | Out-Null; Keys "^l" 800; Keys "C:\Hollow{ENTER}" 3000; Shot "empty-folder"; $q.Refresh(); Check ($q.MainWindowTitle -eq "Hollow - Kept") "an empty folder opens: $($q.MainWindowTitle)"; Keys "%{LEFT}" 2000 }
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
   if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-settings"; Click 330 121 1200; Shot "arabic-settings-files"; Keys "{ESC}" 800 }
   $q.CloseMainWindow() | Out-Null; Start-Sleep 2
@@ -223,6 +236,9 @@ Look "glass" "style=4", "dark=0", "back=3", "preview=1"
 Look "glass-dark" "style=4", "dark=1", "back=3", "preview=1", "view=128`t0`t0"
 Look "glass-clear" "style=4", "dark=1", "palette=7", "back=4", "color=E96AA8 c:\work\clients"
 Look "sizes" "style=0", "dark=0", "sizes=1"
+Look "arabic-dark" "style=0", "dark=1", "language=ar"
+Look "groups-icons" "style=0", "dark=0", "view=96`t0`t0`t1"
+Look "groups-dark" "style=0", "dark=1", "view=0`t1`t1`t2"
 Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
 
 # The helper for the keys: Windows + E, and keys of one's own.

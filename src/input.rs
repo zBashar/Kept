@@ -84,11 +84,10 @@ impl Window {
                 return Some(i);
             }
         }
-        if !g.area.has(p) || x < 0. || y < 0. || x >= g.columns as f32 * g.width {
+        if !g.area.has(p) {
             return None;
         }
-        let index = (y / g.height) as usize * g.columns + (x / g.width) as usize;
-        (index < t.items.len() && g.spot(t, index).is_none()).then_some(index)
+        g.index_at(t, x, y).filter(|&index| g.spot(t, index).is_none())
     }
 
     pub fn scroll_by(&mut self, amount: f32) {
@@ -425,6 +424,7 @@ impl Window {
                 (VK_X, false) => self.copy_files(true),
                 (VK_V, false) => self.paste_files(),
                 (VK_Z, false) => self.undo(),
+                (VK_Y, false) | (VK_Z, true) => self.redo(),
                 (VK_SPACE, false) => {
                     let t = self.tab_mut();
                     if let Some(item) = t.focus.and_then(|f| t.items.get_mut(f)) {
@@ -443,6 +443,24 @@ impl Window {
 
     fn move_key(&mut self, key: VIRTUAL_KEY, shift: bool, focus: isize, columns: isize, count: isize, page: isize) -> bool {
         match key {
+            // With groups the rows do not line up by counting: the file straight above or below is looked for.
+            VK_UP | VK_DOWN if !self.tab().groups.is_empty() && focus >= 0 => {
+                let t = self.tab();
+                let g = self.grid(t);
+                let (column, down) = g.cell(t, focus as usize);
+                let x = (column as f32 + 0.5) * g.width;
+                let mut y = down + if key == VK_UP { -1. } else { g.height + 1. };
+                let mut to = focus;
+                // Over a title, and over the end of a short last row.
+                for _ in 0..3 {
+                    if let Some(i) = g.index_at(t, x, y).or_else(|| g.index_at(t, 1., y).map(|first| (first + g.columns - 1).min(t.items.len() - 1)).filter(|_| key == VK_DOWN)) {
+                        to = i as isize;
+                        break;
+                    }
+                    y += if key == VK_UP { -crate::paint::GROUP_HEAD } else { crate::paint::GROUP_HEAD };
+                }
+                self.move_to(to)
+            }
             VK_UP => self.move_to(if focus < 0 { 0 } else if focus < columns { focus } else { focus - columns }),
             VK_DOWN => self.move_to(if focus < 0 {
                 0
@@ -788,9 +806,10 @@ impl Window {
         } else {
             Vec::new()
         };
+        let cells: Vec<(usize, f32)> = { let t = self.tab(); (0..t.items.len()).map(|i| g.cell(t, i)).collect() };
         let t = self.tab_mut();
         for (i, item) in t.items.iter_mut().enumerate() {
-            let (x, y) = loose.get(i).copied().flatten().unwrap_or((g.left + (i % g.columns) as f32 * g.width, g.top + (i / g.columns) as f32 * g.height));
+            let (x, y) = loose.get(i).copied().flatten().unwrap_or((g.left + cells[i].0 as f32 * g.width, g.top + cells[i].1));
             let inside = x + 4. < r && x + g.width - 4. > l && y + 4. < b && y + g.height - 4. > a;
             let was = !before.is_empty() && before.contains(&i);
             item.selected = if toggles { inside != was } else { inside || was };

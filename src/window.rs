@@ -43,6 +43,8 @@ pub struct Tab {
     pub back: Vec<String>,
     pub next: Vec<String>,
     pub items: Vec<Item>,
+    /// With "Group by": where each group starts among the files, and its title. Empty without.
+    pub groups: Vec<(usize, String)>,
     pub focus: Option<usize>,
     pub anchor: Option<usize>,
     pub scroll: f32,
@@ -524,6 +526,80 @@ thread_local! {
     pub static SMALL: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Puts the files of a tab into their groups, in the order they already have, and notes where each group starts.
+/// Not in a search, in This PC, or in column view.
+pub(crate) fn regroup(t: &mut Tab) {
+    t.groups.clear();
+    if t.view.group == 0 || t.drives() || !t.query.is_empty() || t.view.icons < 0 || t.items.is_empty() {
+        return;
+    }
+    // A FILETIME counts tenths of microseconds since 1601.
+    // Days are counted by the clock of this PC, so "Today" begins at its midnight.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn FileTimeToLocalFileTime(from: *const u64, to: *mut u64) -> i32;
+    }
+    let here = |time: u64| {
+        let mut local = time;
+        unsafe { FileTimeToLocalFileTime(&time, &mut local) };
+        local / 10_000_000
+    };
+    let now = here((std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) + 11_644_473_600) * 10_000_000);
+    const DAY: u64 = 86_400;
+    let today = now / DAY;
+    let kinds: Vec<&'static str> = {
+        let mut kinds: Vec<&'static str> = t.items.iter().filter(|i| !i.folder()).map(|i| i.kind).collect::<std::collections::HashSet<_>>().into_iter().collect();
+        kinds.sort_by_key(|k| k.to_lowercase());
+        kinds
+    };
+    let by = t.view.group;
+    let of = |i: &Item| -> (usize, String) {
+        match by {
+            1 if i.folder() => (0, tr("Folders").to_string()),
+            1 => (1 + kinds.iter().position(|k| *k == i.kind).unwrap_or(0), if i.kind.is_empty() { tr("Files").to_string() } else { i.kind.to_string() }),
+            2 => {
+                let day = here(i.modified) / DAY;
+                let ago = today.saturating_sub(day);
+                match ago {
+                    0 => (0, tr("Today")),
+                    1 => (1, tr("Yesterday")),
+                    2..=7 => (2, tr("Last 7 days")),
+                    8..=30 => (3, tr("Last 30 days")),
+                    31..=365 => (4, tr("This year")),
+                    _ => (5, tr("Older")),
+                }
+                .pipe(|(n, s)| (n, s.to_string()))
+            }
+            _ if i.folder() => (0, tr("Folders").to_string()),
+            _ => match i.size {
+                0 => (1, tr("Empty")),
+                1..=1_048_575 => (2, tr("Small, under 1 MB")),
+                1_048_576..=104_857_599 => (3, tr("Medium, 1 to 100 MB")),
+                104_857_600..=1_073_741_823 => (4, tr("Large, 100 MB to 1 GB")),
+                _ => (5, tr("Huge, over 1 GB")),
+            }
+            .pipe(|(n, s)| (n, s.to_string())),
+        }
+    };
+    let mut ranked: Vec<(usize, String, Item)> = std::mem::take(&mut t.items).into_iter().map(|i| { let (n, title) = of(&i); (n, title, i) }).collect();
+    ranked.sort_by_key(|r| r.0); // stable: inside a group the chosen order stays
+    let mut last = usize::MAX;
+    for (index, (n, title, item)) in ranked.into_iter().enumerate() {
+        if n != last {
+            t.groups.push((index, title));
+            last = n;
+        }
+        t.items.push(item);
+    }
+}
+
+trait Pipe: Sized {
+    fn pipe<R>(self, f: impl FnOnce(Self) -> R) -> R {
+        f(self)
+    }
+}
+impl<T> Pipe for T {}
+
 impl Window {
     // ------------------------------------------------------------ the window itself
 
@@ -716,6 +792,7 @@ impl Window {
     pub fn dress(&mut self) {
         let theme = app().settings.theme.clone();
         self.look = Look::read(&theme);
+        crate::shell::menus_dark(self.look.dark);
         unsafe {
             let dark = BOOL::from(self.look.dark);
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
@@ -1272,6 +1349,7 @@ impl Window {
         // Column view goes along from folder to folder.
         t.view = if t.view.icons < 0 { View { icons: -1, ..view } } else { view };
         t.items.clear();
+        t.groups.clear();
         t.fresh = true;
         (t.focus, t.anchor, t.scroll, t.scroll_to) = (None, None, 0., 0.);
         t.pick.clear();
@@ -1331,6 +1409,7 @@ impl Window {
         if t.drives() {
             t.loading = drives.is_empty();
             t.items = drives;
+            t.groups.clear();
             for (i, item) in t.items.iter_mut().enumerate() {
                 if t.pick.iter().any(|p| same_path(&item.place, p)) {
                     item.selected = true;
@@ -1367,6 +1446,7 @@ impl Window {
             // Put them where their size belongs, and keep what was selected and in focus.
             let (focused, anchored) = (t.focus.map(|i| t.items[i].name.clone()), t.anchor.map(|i| t.items[i].name.clone()));
             sort_items(&mut t.items, t.view.sort, t.view.down);
+            regroup(t);
             t.focus = focused.and_then(|n| t.items.iter().position(|i| i.name == n));
             t.anchor = anchored.and_then(|n| t.items.iter().position(|i| i.name == n));
         }
@@ -1397,6 +1477,7 @@ impl Window {
         let was = t.focus;
         t.error = a.error;
         t.items = a.items;
+        regroup(t);
         if std::mem::take(&mut t.fresh) {
             t.arrived = ticks();
         }
@@ -1456,6 +1537,7 @@ impl Window {
         let t = self.tab_mut();
         let focused = t.focus.map(|i| t.path_at(i));
         sort_items(&mut t.items, t.view.sort, t.view.down);
+        regroup(t);
         t.focus = focused.and_then(|f| (0..t.items.len()).find(|&i| t.path_at(i) == f));
         t.anchor = t.focus;
         if let Some(f) = t.focus {
@@ -1573,6 +1655,7 @@ impl Window {
         for t in self.tabs.iter_mut().filter(|t| t.drives()) {
             let chosen: Vec<String> = t.items.iter().filter(|i| i.selected).map(|i| i.place.clone()).collect();
             t.items = drives.clone();
+            t.groups.clear();
             t.items.iter_mut().for_each(|i| i.selected = chosen.contains(&i.place));
             t.focus = t.focus.filter(|_| !t.items.is_empty()).map(|f| f.min(t.items.len() - 1));
             t.loading = false;
@@ -1893,10 +1976,22 @@ impl Window {
     }
 
     pub fn undo(&mut self) {
-        let last = app().undo.pop();
+        let last = {
+            let mut a = app();
+            a.undo.pop().map(|undo| (undo, a.did.pop()))
+        };
         match last {
-            Some(undo) => self.start(Job { kind: Kind::Undo, undo, ..Default::default() }),
+            Some((undo, was)) => self.start(Job { kind: Kind::Undo, undo, was: was.map(Box::new), ..Default::default() }),
             None => self.say(tr("Nothing to undo"), true),
+        }
+    }
+
+    /// What Ctrl+Z took back is done once more.
+    pub fn redo(&mut self) {
+        let last = app().redo.pop();
+        match last {
+            Some(job) => self.start(Job { again: true, undo: Vec::new(), was: None, ..job }),
+            None => self.say(tr("Nothing to redo"), true),
         }
     }
 
@@ -1957,8 +2052,20 @@ impl Window {
             }
         }
         let count = a.undo.len();
-        if count > 0 {
-            app().undo.push(a.undo);
+        {
+            let mut app = app();
+            if count > 0 {
+                app.undo.push(a.undo);
+                app.did.push(Job { undo: Vec::new(), was: None, ..a.job.clone() });
+            }
+            if a.job.kind == Kind::Undo {
+                // Taken back without a hitch: it can be done again.
+                if let Some(was) = a.job.was.clone().filter(|_| !a.stopped && a.result.is_ok()) {
+                    app.redo.push(*was);
+                }
+            } else if !a.job.again && count > 0 {
+                app.redo.clear(); // something new was done: the old way forward is gone
+            }
         }
         let failed = a.result.is_err();
         let cancelled = matches!(a.result.0 as u32, 0x800704C7 | 0x80270000);
@@ -2134,6 +2241,7 @@ impl Window {
             t.pick = selected; // back in the folder, keep what was found
             t.whole = false;
             t.items.clear();
+            t.groups.clear();
         } else {
             t.items.iter_mut().for_each(|i| i.selected = false);
         }
@@ -2151,6 +2259,7 @@ impl Window {
         if !t.query.is_empty() {
             (t.focus, t.anchor, t.scroll, t.scroll_to) = (None, None, 0., 0.);
             t.items.clear();
+            t.groups.clear();
             self.load(current, false);
         }
         self.redraw();
@@ -2220,6 +2329,17 @@ impl Window {
         self.redraw();
     }
 
+    /// Files of a kind, a time or a size stand together under a title, or not (0).
+    pub fn set_group(&mut self, group: u8) {
+        let t = self.tab_mut();
+        t.view.group = group;
+        if !t.path.is_empty() {
+            let (path, view) = (t.path.clone(), t.view);
+            app().settings.remember(&path, view);
+        }
+        self.arrange();
+    }
+
     pub fn set_sort(&mut self, by: Sort, down: bool) {
         let t = self.tab_mut();
         (t.view.sort, t.view.down) = (by, down);
@@ -2238,7 +2358,7 @@ impl Window {
 
     pub fn reveal(&mut self, index: usize) {
         let g = self.grid(self.tab());
-        let top = g.spot(self.tab(), index).map_or(g.top + (index / g.columns) as f32 * g.height, |s| s.1);
+        let top = g.spot(self.tab(), index).map_or(g.top + g.cell(self.tab(), index).1, |s| s.1);
         let t = self.tab_mut();
         if top < t.scroll_to {
             t.scroll_to = top - 4.;

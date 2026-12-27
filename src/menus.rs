@@ -74,8 +74,14 @@ const DUPLICATE: u32 = 148;
 const SHARE: u32 = 109;
 pub(crate) const KEYS: u32 = 29;
 /// Only in the menu of a place in the sidebar.
-const HIDE_PLACE: u32 = 7;
-const SHOW_PLACES: u32 = 8;
+const GROUP: u32 = 5; // four: none, type, date, size
+const GROUP_LAST: u32 = 8;
+// Only in the menu of a place in the sidebar, which answers by itself.
+const HIDE_PLACE: u32 = 42;
+const SHOW_PLACES: u32 = 43;
+const PLACE_MORE: u32 = 44;
+const PLACE_ABOUT: u32 = 48;
+const PLACE_OPEN: u32 = 49;
 const COPY_PACKED: u32 = 38;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
@@ -152,6 +158,8 @@ impl Window {
         let v = self.tab().view;
         let mut lines: Vec<Line> = [tr("Name"), tr("Date modified"), tr("Type"), tr("Size")].iter().enumerate().map(|(i, n)| check(SORT + i as u32, n, v.sort as usize == i)).collect();
         lines.extend([gap(), check(UP, tr("Ascending"), !v.down), check(DOWN, tr("Descending"), v.down)]);
+        lines.push(gap());
+        lines.extend([tr("No groups"), tr("Group by type"), tr("Group by date"), tr("Group by size")].iter().enumerate().map(|(i, n)| check(GROUP + i as u32, n, v.group as usize == i)));
         let at = self.below(Hot::Sort);
         self.later(move |h| choose(h, lines, at));
     }
@@ -315,6 +323,7 @@ impl Window {
     pub(crate) fn command(&mut self, id: u32) {
         let v = self.tab().view;
         match id {
+            GROUP..=GROUP_LAST => self.set_group((id - GROUP) as u8),
             SORT..UP => self.set_sort(Sort::from((id - SORT) as i32), v.down),
             UP | DOWN => self.set_sort(v.sort, id == DOWN),
             DETAILS => self.set_view(0),
@@ -665,34 +674,42 @@ impl Window {
             }
             return;
         }
+        // A short menu of Kept's own; what Windows and other programs add waits behind "More options".
         let bin = place.path.starts_with(':');
-        let mut extras = Vec::new();
-        if !bin {
-            extras.extend([line(OPEN_TAB, tr("Open in new tab")), line(OPEN_WINDOW, tr("Open in new window"))]);
-        }
-        if place.pinned {
-            extras.push(line(UNPIN, tr("Unpin from sidebar")));
+        let real = !bin && !crate::net::is(&place.path) && !place.path.starts_with("ftp://");
+        let mut lines = Vec::new();
+        if bin {
+            lines.push(line(PLACE_OPEN, tr("Open")));
         } else {
-            extras.push(line(HIDE_PLACE, tr("Remove from sidebar")));
+            lines.extend([line(OPEN_TAB, tr("Open in new tab")), line(OPEN_WINDOW, tr("Open in new window"))]);
         }
+        lines.push(gap());
+        lines.push(if place.pinned { line(UNPIN, tr("Unpin from sidebar")) } else { line(HIDE_PLACE, tr("Remove from sidebar")) });
         if any_hidden {
-            extras.push(line(SHOW_PLACES, tr("Restore the sidebar")));
+            lines.push(line(SHOW_PLACES, tr("Restore the sidebar")));
+        }
+        if real {
+            lines.extend([gap(), line(PLACE_ABOUT, tr("Properties")), line(PLACE_MORE, tr("More options"))]);
         }
         self.later(move |h| {
             let paths = [place.path.clone()];
-            match shell::context_menu(h, at, "", &paths, &extras) {
-                Choice::Ours(HIDE_PLACE) => hide(Some(place.path.clone())),
-                Choice::Ours(SHOW_PLACES) => hide(None),
-                Choice::Ours(id) => _ = with(h, |w| w.files_command(id, &paths)),
-                Choice::Verb(verb) => match verb.as_str() {
-                    "open" if crate::bin::is(&place.path) || crate::net::is(&place.path) => _ = with(h, |w| w.go(&place.path)),
-                    "open" if bin => shell::open_file(h, &place.path),
-                    "open" => _ = with(h, |w| w.go(&place.path)),
-                    "properties" => shell::properties(h, &paths),
-                    "copy" => _ = shell::put_files(&paths, false),
-                    _ => {}
+            match shell::popup(h, &lines, at) {
+                0 => {}
+                HIDE_PLACE => hide(Some(place.path.clone())),
+                SHOW_PLACES => hide(None),
+                PLACE_OPEN => _ = with(h, |w| w.go(&place.path)),
+                PLACE_ABOUT => shell::properties(h, &paths),
+                PLACE_MORE => match shell::context_menu(h, at, "", &paths, &[]) {
+                    Choice::Ours(id) => _ = with(h, |w| w.files_command(id, &paths)),
+                    Choice::Verb(verb) => match verb.as_str() {
+                        "open" => _ = with(h, |w| w.go(&place.path)),
+                        "properties" => shell::properties(h, &paths),
+                        "copy" => _ = shell::put_files(&paths, false),
+                        _ => {}
+                    },
+                    Choice::Nothing => {}
                 },
-                Choice::Nothing => {}
+                id => _ = with(h, |w| w.files_command(id, &paths)),
             }
         });
     }

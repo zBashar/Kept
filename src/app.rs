@@ -37,6 +37,9 @@ pub struct App {
     pub settings: Settings,
     pub drives: Vec<Item>,
     pub undo: Vec<Vec<Step>>,
+    /// The job behind each entry of `undo`, and the jobs that were taken back and can be done again.
+    pub did: Vec<crate::jobs::Job>,
+    pub redo: Vec<crate::jobs::Job>,
     /// A newer version that waits for a restart.
     pub update: Option<String>,
     pub home: Win,
@@ -314,7 +317,7 @@ pub fn run() {
         note(&format!("start: after {after:?}, hidden {wait}, asked for {:?}, tabs remembered {:?}", request.paths, settings.tabs));
         crate::words::choose(&settings.language);
         let find = settings.find;
-        let state = App { settings, drives: Vec::new(), undo: Vec::new(), update: None, home: Win::of(hidden), windows: Vec::new() };
+        let state = App { settings, drives: Vec::new(), undo: Vec::new(), did: Vec::new(), redo: Vec::new(), update: None, home: Win::of(hidden), windows: Vec::new() };
         APP.set(Some(Box::leak(Box::new(RefCell::new(state)))));
         files::drives_in_background(Win::of(hidden), WM_PLACES);
 

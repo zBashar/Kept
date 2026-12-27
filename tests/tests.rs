@@ -306,11 +306,11 @@ fn settings() {
     s.theme.dark = Some(true);
     s.theme.font = "Georgia".into();
     s.theme.text = 1.1;
-    s.remember("C:\\Work", View { icons: 96, sort: Sort::Size, down: true });
+    s.remember("C:\\Work", View { icons: 96, sort: Sort::Size, down: true, group: 2 });
     s.save();
     let t = Settings::load();
     check!(t.tabs == s.tabs && t.pins == s.pins && t.colors == s.colors && t.theme == s.theme);
-    check!(t.view_for("c:\\work") == View { icons: 96, sort: Sort::Size, down: true } && t.view_for("C:\\Other") == View::default());
+    check!(t.view_for("c:\\work") == View { icons: 96, sort: Sort::Size, down: true, group: 2 } && t.view_for("C:\\Other") == View::default());
     // A colour and a tag go with a folder that gets a new name, and with what is inside it.
     let mut c = Settings::load();
     c.colors.insert(key("C:\\Work\\Old\\Deep"), 0x57B26A);

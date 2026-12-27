@@ -497,7 +497,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 /// The pages of the PDF that is previewed. Every page has its place from the start; its picture is drawn when it
 /// comes into view, and only the ones near are kept.
 /// Whether a PDF says of itself that it is behind a password: the word stands near its end, or near its start.
-fn says_locked(path: &str) -> bool {
+pub(crate) fn says_locked(path: &str) -> bool {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut file) = std::fs::File::open(crate::archive::open_path(path)) else { return false };
     let has = |bytes: &[u8]| bytes.windows(8).any(|w| w == b"/Encrypt");
@@ -687,11 +687,14 @@ impl Window {
         }
         c.push(r);
         let wide = r.w() - 8.;
-        pdf.tops = pdf.shapes.iter().scan(0f32, |sum, s| { let top = *sum; *sum += wide * s + 10.; Some(top) }).collect();
-        let tall: f32 = pdf.shapes.iter().map(|s| wide * s + 10.).sum();
+        // Each page has room of its own, at least as tall as what is in sight, and stands in its middle: a page
+        // that has arrived is alone there, with nothing of its neighbours above or below.
+        let room = |s: &f32| (wide * s).max(r.h()) + 10.;
+        pdf.tops = pdf.shapes.iter().scan(0f32, |sum, s| { let top = *sum; *sum += room(s); Some(top) }).collect();
+        let tall: f32 = pdf.shapes.iter().map(room).sum::<f32>() - 10.;
         // A page on its way comes to the middle: quick at first, soft at the end, and at once without animations.
         if let Some(page) = pdf.aim {
-            let to = pdf.tops.get(page).map_or(0., |top| top - ((r.h() - wide * pdf.shapes[page]) / 2.).max(0.)).clamp(0., (tall - r.h()).max(0.));
+            let to = pdf.tops.get(page).copied().unwrap_or(0.).clamp(0., (tall - r.h()).max(0.));
             if (to - pdf.scroll).abs() < 0.6 || !self.lively {
                 (pdf.scroll, pdf.aim) = (to, None);
             } else {
@@ -700,10 +703,11 @@ impl Window {
             }
         }
         pdf.scroll = pdf.scroll.clamp(0., (tall - r.h()).max(0.));
-        let mut y = r.t - pdf.scroll;
+        let mut slot = r.t - pdf.scroll;
         let mut near = Vec::new();
         for (i, shape) in pdf.shapes.clone().iter().enumerate() {
             let (i, page_tall) = (i as u32, wide * shape);
+            let y = (slot + (room(shape) - 10. - page_tall) / 2.).round();
             if y + page_tall > r.t - r.h() && y < r.b + r.h() {
                 near.push(i);
             }
@@ -715,7 +719,7 @@ impl Window {
                 }
                 c.stroke(place, look.field_line, 0., 1.);
             }
-            y += page_tall + 10.;
+            slot += room(shape);
         }
         // The pages in view and one screen around them are drawn. Those far away give their room back.
         for i in &near {
@@ -731,7 +735,7 @@ impl Window {
             pdf.asked.retain(|i| i >> 31 == 1 || kept.contains(i) || near.contains(i));
         }
         c.pop();
-        pdf.at = pdf.shapes.iter().scan(0f32, |sum, s| { *sum += wide * s + 10.; Some(*sum) }).position(|end| end > pdf.scroll + r.h() / 2.).unwrap_or(0) + 1;
+        pdf.at = pdf.shapes.iter().scan(0f32, |sum, s| { *sum += room(s); Some(*sum) }).position(|end| end > pdf.scroll + r.h() / 2.).unwrap_or(0) + 1;
         if tall > r.h() {
             let top = r.t + pdf.scroll / tall * r.h();
             c.fill(rect(r.r - 4., top, r.r - 1., top + r.h() * r.h() / tall), look.faint, 2.);

@@ -73,6 +73,10 @@ pub struct Job {
     pub undo: Vec<Step>,
     /// Tests only: no windows, and yes to every question.
     pub quiet: bool,
+    /// An undo: the job that is being taken back, so that it can be done again (Ctrl+Y).
+    pub was: Option<Box<Job>>,
+    /// Done again after an undo: what else could be done again stays.
+    pub again: bool,
 }
 
 #[derive(Default, Debug)]

@@ -392,6 +392,21 @@ pub fn build(lines: &[Line]) -> HMENU {
     }
 }
 
+/// The menus of Windows (ours are built from them, and the right-click menu of files is Windows' own) are dark when
+/// Kept is dark and light when it is light, whatever Windows itself is set to. Windows keeps this door without a
+/// name: numbers 135 and 136 of uxtheme.dll, there since Windows 10 of 2019. Where they are missing, nothing happens.
+pub fn menus_dark(dark: bool) {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    unsafe {
+        let Ok(theme) = LoadLibraryW(windows::core::w!("uxtheme.dll")) else { return };
+        let (Some(mode), Some(flush)) = (GetProcAddress(theme, windows::core::PCSTR(135 as *const u8)), GetProcAddress(theme, windows::core::PCSTR(136 as *const u8))) else { return };
+        let mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(mode);
+        let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+        mode(if dark { 2 } else { 3 });
+        flush();
+    }
+}
+
 pub fn popup(window: HWND, lines: &[Line], at: POINT) -> u32 {
     unsafe {
         let menu = build(lines);

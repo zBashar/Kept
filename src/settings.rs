@@ -32,6 +32,8 @@ pub struct View {
     pub icons: i32,
     pub sort: Sort,
     pub down: bool,
+    /// Files standing together under a title: 0 not, 1 by kind, 2 by date, 3 by size.
+    pub group: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -103,12 +105,12 @@ fn windows_says(name: PCWSTR, value: u32) -> bool {
 }
 
 fn view_text(v: &View) -> String {
-    format!("{}\t{}\t{}", v.icons, v.sort as i32, v.down as i32)
+    format!("{}\t{}\t{}\t{}", v.icons, v.sort as i32, v.down as i32, v.group)
 }
 fn read_view(text: &str) -> View {
     let n: Vec<i32> = text.split('\t').map(|p| p.parse().unwrap_or(0)).collect();
     let at = |i: usize| n.get(i).copied().unwrap_or(0);
-    View { icons: if at(0) <= 0 { at(0).max(-1) } else { at(0).clamp(48, 256) }, sort: Sort::from(at(1)), down: at(2) != 0 }
+    View { icons: if at(0) <= 0 { at(0).max(-1) } else { at(0).clamp(48, 256) }, sort: Sort::from(at(1)), down: at(2) != 0, group: at(3).clamp(0, 3) as u8 }
 }
 
 /// Whether Kept's own folder on this PC was made before that moment (seconds since 1970).
