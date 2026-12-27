@@ -21,8 +21,6 @@ function Mine { @(Get-Process Kept -ErrorAction SilentlyContinue | Where-Object 
 New-Item -ItemType Directory -Force last, offered | Out-Null
 $from = "https://github.com/zBashar/Kept/releases/download/test"
 Invoke-WebRequest "$from/Kept-Setup.exe" -OutFile last\Kept-Setup.exe -UseBasicParsing
-$last = (Invoke-WebRequest "$from/kept-setup.json" -UseBasicParsing).Content | ConvertFrom-Json
-"the last version out: $($last.version)"
 Check ((Run "$PWD\last\Kept-Setup.exe" "/quiet") -eq 0) "the last version out installs"
 Start-Sleep 3; Mine | Stop-Process -Force; Start-Sleep 1
 
@@ -30,7 +28,8 @@ Start-Sleep 3; Mine | Stop-Process -Force; Start-Sleep 1
 New-Item -ItemType Directory -Force $own, C:\Mine\Projects | Out-Null
 $had = @(Get-Content "$own\settings.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch "^(style|dark|pin|seen)=" })
 [IO.File]::WriteAllLines("$own\settings.txt", [string[]]($had + @("style=1", "dark=1", "seen=1", "pin=C:\Mine\Projects")))
-$env:KEPT_CHECK_SECONDS = "4"
+# It looks for the new file every 45 seconds here, in place of every half hour.
+$env:KEPT_CHECK_SECONDS = "45"
 $first = Start-Process "$home_\Kept.exe" "C:\Mine\Projects" -PassThru; Start-Sleep 8; $first.Refresh()
 "before: $($first.MainWindowTitle), file version $((Get-Item "$home_\Kept.exe").VersionInfo.FileVersion)"; Shot "update-before"
 $was = (Get-FileHash "$home_\Kept.exe").Hash
@@ -44,7 +43,7 @@ $env:SETUP_RELEASES = "http://127.0.0.1:8124"
 $r = Run "$home_\Uninstall.exe" "/update"; Check ($r -eq 10) "the new version is fetched and put in place while the program is in use ($r)"
 Check ((Get-FileHash "$home_\Kept.exe").Hash -eq (Get-FileHash $New).Hash -and (Get-FileHash $New).Hash -ne $was) "the program file is the new one"
 # The program in use waits until nobody has touched the PC for three minutes, then carries on as the new version.
-$took = 0; foreach ($n in 1..150) { if ($first.HasExited -and (Mine).Count -ge 1) { break }; Start-Sleep 2; $took += 2 }
+$took = 0; foreach ($n in 1..190) { if ($first.HasExited -and (Mine).Count -ge 1) { break }; Start-Sleep 2; $took += 2 }
 Start-Sleep 6
 $now = Mine | Sort-Object StartTime | Select-Object -Last 1
 Check ($first.HasExited -and $null -ne $now) "the program carries on by itself as the new version (after $took seconds)"

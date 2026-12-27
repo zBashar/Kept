@@ -91,13 +91,26 @@ extern "system" fn look(h: HWND, seen: LPARAM) -> BOOL {
         let seen = &mut *(seen.0 as *mut Seen);
         let parent = GetParent(h).unwrap_or_default();
         let class = class_of(h);
-        // In a Save window of the newer kind the kinds of file stand in a box of their own, beside the name: the
-        // one of the two lists there that nobody can type in.
-        if parent != seen.dialog {
-            if class == "ComboBox" && class_of(parent) == "FloatNotifySink" && GetWindow(h, GW_CHILD).is_err() {
-                seen.types = Some(h);
-            }
+        // In a window of the newer kind Windows puts each part into a small box of its own (FloatNotifySink): the
+        // name, the kinds of file, and after them whatever the program added. Round choices stand together in a
+        // box inside such a box.
+        let inside = class_of(parent);
+        let boxed = inside == "FloatNotifySink" || (inside == "RadioButtonList" && GetParent(parent).is_ok_and(|p| class_of(p) == "FloatNotifySink"));
+        if parent != seen.dialog && !boxed {
             return true.into();
+        }
+        if boxed {
+            if class == "RadioButtonList" {
+                return true.into();
+            }
+            if class == "ComboBox" && GetWindow(h, GW_CHILD).is_ok() {
+                return true.into(); // the name
+            }
+            // The first list nobody can type in is the kinds of file.
+            if class == "ComboBox" && seen.types.is_none() {
+                seen.types = Some(h);
+                return true.into();
+            }
         }
         let id = GetDlgCtrlID(h);
         if id == 1 && class == "Button" {
@@ -178,24 +191,29 @@ pub fn understood(dialog: HWND) -> bool {
     read(dialog).known
 }
 
-/// Ticks a box or a choice, or takes the tick away, and tells the program's window that it was pressed. (The press
-/// message itself only works in a window that is in front, and theirs is not.)
+/// Ticks a box or a choice, or takes the tick away, the way a person does: the box gets the keyboard for a moment
+/// and the space bar is pressed. Where that does not take, the box is set directly and its window told.
 pub fn tick(h: isize, on: bool, tell: bool) {
-    let h = HWND(h as *mut _);
-    ask(h, BM_SETCHECK, on as usize, 0);
-    if tell && let Ok(parent) = unsafe { GetParent(h) } {
-        let id = unsafe { GetDlgCtrlID(h) } as usize & 0xFFFF;
-        ask(parent, WM_COMMAND, id, h.0 as isize); // BN_CLICKED
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
+    let w = HWND(h as *mut _);
+    let is = |w: HWND| ask(w, BM_GETCHECK, 0, 0) == 1;
+    if tell && is(w) != on {
+        press(w, &[VK_SPACE], &|| is(w) == on);
+    }
+    if is(w) != on {
+        ask(w, BM_SETCHECK, on as usize, 0);
+        if tell && let Ok(parent) = unsafe { GetParent(w) } {
+            let id = unsafe { GetDlgCtrlID(w) } as usize & 0xFFFF;
+            ask(parent, WM_COMMAND, id, h); // BN_CLICKED
+        }
     }
 }
 
-/// Another line of a list. A program only believes a choice that was really made in its window, so it is made
-/// there: for a moment the list has the keyboard, the keys Home and Down are pressed as a person would press them,
-/// and the keyboard goes back to where it was.
-pub fn choose(h: isize, index: usize) {
+/// Keys pressed in a part of the program's window as a person would press them. A program only believes a choice
+/// that was really made in its window: for a moment that part has the keyboard, then it goes back to where it was.
+fn press(h: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY], done: &dyn Fn() -> bool) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_HOME};
-    let h = HWND(h as *mut _);
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, SetFocus, VIRTUAL_KEY};
     unsafe {
         let before = GetForegroundWindow();
         let dialog = GetAncestor(h, GA_ROOT);
@@ -204,21 +222,27 @@ pub fn choose(h: isize, index: usize) {
         _ = SetForegroundWindow(dialog);
         _ = SetFocus(Some(h));
         let key = |k: VIRTUAL_KEY, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };
-        let mut keys = vec![key(VK_HOME, false), key(VK_HOME, true)];
-        for _ in 0..index {
-            keys.extend([key(VK_DOWN, false), key(VK_DOWN, true)]);
-        }
-        SendInput(&keys, size_of::<INPUT>() as i32);
-        // The program takes the keys in its own time: a short wait, until the list stands where it should.
+        let all: Vec<INPUT> = keys.iter().flat_map(|k| [key(*k, false), key(*k, true)]).collect();
+        SendInput(&all, size_of::<INPUT>() as i32);
+        // The program takes the keys in its own time: a short wait, until it shows what was asked.
         for _ in 0..40 {
             windows::Win32::System::Threading::Sleep(25);
-            if ask(h, CB_GETCURSEL, 0, 0) == index as isize {
+            if done() {
                 break;
             }
         }
         _ = AttachThreadInput(ours, theirs, false);
         _ = SetForegroundWindow(before);
     }
+}
+
+/// Another line of a list: Home and then Down as often as needed, pressed in the list itself.
+pub fn choose(h: isize, index: usize) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_HOME};
+    let h = HWND(h as *mut _);
+    let mut keys = vec![VK_HOME];
+    keys.extend(std::iter::repeat_n(VK_DOWN, index));
+    press(h, &keys, &|| ask(h, CB_GETCURSEL, 0, 0) == index as isize);
     if ask(h, CB_GETCURSEL, 0, 0) != index as isize {
         // A list that did not follow the keys is set directly, and its window told.
         ask(h, CB_SETCURSEL, index, 0);

@@ -53,6 +53,7 @@ jobs:
             build/opener.exe
             tools/*.ps1
             tools/*.py
+            tests/samples/*
   test:
     needs: build
     strategy:

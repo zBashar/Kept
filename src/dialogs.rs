@@ -124,48 +124,6 @@ fn name_field(dialog: HWND) -> Option<HWND> {
     (found != 0).then_some(HWND(found as *mut _))
 }
 
-/// Whether the program put something of its own into the window: a choice of encoding, "Use Artboards", a range of
-/// pages. Kept cannot show those yet, and a file must never be saved with options nobody saw, so such a window stays
-/// with Windows. Only looked at once, when the window shows; nothing is put into the program.
-pub fn has_extras(dialog: HWND) -> bool {
-    struct Seen {
-        dialog: HWND,
-        new_kind: bool,
-        extras: bool,
-    }
-    extern "system" fn look(h: HWND, seen: LPARAM) -> BOOL {
-        unsafe {
-            let seen = &mut *(seen.0 as *mut Seen);
-            if GetParent(h).ok() != Some(seen.dialog) {
-                return true.into();
-            }
-            let (class, id) = (class_of(h), GetDlgCtrlID(h));
-            if class == "DUIViewWndClassName" {
-                seen.new_kind = true;
-            }
-            if !IsWindowVisible(h).as_bool() {
-                return true.into();
-            }
-            let frame = matches!(class.as_str(), "DUIViewWndClassName" | "WorkerW" | "ToolbarWindow32" | "ScrollBar" | "SHELLDLL_DefView");
-            // Windows numbers its own parts: Save or Open is 1, Cancel 2, Help 9, the name and the kind of file
-            // with their labels 1148, 1090, 1136 and 1089, and in the older window everything from 0x400 on.
-            let own = matches!(id, 1 | 2 | 9 | 1089 | 1090 | 1136 | 1148) || (0x440..0x500).contains(&id);
-            // A plain button of the program (a browser's "Upload from mobile") and an empty label choose nothing
-            // about the file, so they do not count.
-            let style = GetWindowLongW(h, GWL_STYLE) as u32;
-            let harmless = (class == "Button" && style & 0xF <= 1) || (class == "Static" && GetWindowTextLengthW(h) == 0);
-            if !frame && !own && !harmless {
-                seen.extras = true;
-            }
-        }
-        true.into()
-    }
-    let mut seen = Seen { dialog, new_kind: false, extras: false };
-    unsafe { _ = EnumChildWindows(Some(dialog), Some(look), LPARAM(&mut seen as *mut _ as isize)) }
-    _ = seen.new_kind;
-    seen.extras
-}
-
 pub fn is_file_window(h: HWND) -> bool {
     unsafe { IsWindowVisible(h).as_bool() && class_of(h) == "#32770" && GetDlgItem(Some(h), 1).is_ok() && name_field(h).is_some() }
 }
@@ -184,7 +142,7 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
             if is_file_window(h) {
                 // What the program added (a kind of file, tick boxes, a field) Kept shows too. Only a part it does
                 // not understand keeps the window with Windows.
-                if has_extras(h) && !crate::extras::understood(h) {
+                if !crate::extras::understood(h) {
                     trace("the program has options in it that Kept cannot show: left to Windows");
                     return;
                 }
@@ -463,6 +421,14 @@ impl Window {
             let (mut theirs, mut in_front) = (0, 0);
             GetWindowThreadProcessId(dialog, Some(&mut theirs));
             GetWindowThreadProcessId(front, Some(&mut in_front));
+            // A program may add its options a moment after its window shows: they are read again meanwhile.
+            let read = crate::extras::read(dialog);
+            if read.known && self.pick.as_ref().is_some_and(|p| p.extras.len() != read.extras.len()) {
+                if let Some(p) = self.pick.as_mut() {
+                    p.extras = read.extras;
+                }
+                self.redraw();
+            }
             if front != self.hwnd && theirs == in_front {
                 trace("the program took the keyboard back: Kept comes forward again");
                 forward(self.hwnd, dialog);
@@ -551,19 +517,7 @@ impl Window {
                 self.extras_again();
             }
             Kind::Radio => {
-                // Of the choices standing together only one is ticked: the others around it lose theirs first.
-                let all = self.pick.as_ref().map(|p| p.extras.clone()).unwrap_or_default();
-                let radio = |k: usize| all.get(k).is_some_and(|e| e.kind == Kind::Radio);
-                let (mut first, mut last) = (i, i);
-                while first > 0 && radio(first - 1) {
-                    first -= 1;
-                }
-                while radio(last + 1) {
-                    last += 1;
-                }
-                for k in (first..=last).filter(|k| *k != i) {
-                    crate::extras::tick(all[k].h, false, false);
-                }
+                // Pressed as a person presses it: the others standing with it lose their tick by themselves.
                 crate::extras::tick(extra.h, true, true);
                 self.extras_again();
             }

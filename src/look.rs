@@ -1005,8 +1005,11 @@ impl Canvas {
         if widths.len() > 4000 {
             widths.clear();
         }
-        widths.insert((font, text.to_string()), m.widthIncludingTrailingWhitespace);
-        m.widthIncludingTrailingWhitespace
+        // A hair more than measured: a box exactly as wide as its words cuts the last letters off now and then,
+        // because the words are set anew, on whole pixels, when they are drawn.
+        let wide = m.widthIncludingTrailingWhitespace.ceil() + 1.;
+        widths.insert((font, text.to_string()), wide);
+        wide
     }
 
     pub fn bitmap(&self, p: &Picture) -> Option<ID2D1Bitmap> {
