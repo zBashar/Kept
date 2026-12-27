@@ -2335,7 +2335,9 @@ impl Window {
         t.view.group = group;
         if !t.path.is_empty() {
             let (path, view) = (t.path.clone(), t.view);
-            app().settings.remember(&path, view);
+            let mut a = app();
+            a.settings.remember(&path, view);
+            a.settings.save();
         }
         self.arrange();
     }
