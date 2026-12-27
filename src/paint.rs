@@ -187,6 +187,21 @@ impl Window {
     // ------------------------------------------------------------ pictures
 
     fn picture<'a>(&'a self, path: &str, item: Option<&Item>, size: f32, thumbnail: bool, dimensions: bool) -> Option<&'a Cached> {
+        self.picture_or(path, item, size, thumbnail, dimensions, true)
+    }
+
+    /// A smaller picture of the file that is there already, from the list or the pane: it stands in, drawn large,
+    /// until the large one has been read, so that no empty card is ever shown.
+    fn standby<'a>(&'a self, path: &str, item: &Item) -> Option<&'a Cached> {
+        let icons = self.tab().view.icons.max(0) as f32;
+        // Only for what is a picture itself: the small picture of another kind of file is just its icon.
+        if item.folder() || !(crate::convert::KINDS.contains(&extension_of(&item.name).to_lowercase().as_str()) || [".psd", ".ai", ".svg"].contains(&extension_of(&item.name).to_lowercase().as_str())) {
+            return None;
+        }
+        self.picture_or(path, Some(item), 512., true, true, false).or_else(|| self.picture_or(path, Some(item), icons, true, false, false)).filter(|p| p.bitmap.is_some())
+    }
+
+    fn picture_or<'a>(&'a self, path: &str, item: Option<&Item>, size: f32, thumbnail: bool, dimensions: bool, ask: bool) -> Option<&'a Cached> {
         let folder = item.is_none_or(|i| i.folder());
         let in_cloud = item.is_some_and(|i| i.in_cloud());
         let px = (size * self.canvas.scale()).round() as i32;
@@ -204,7 +219,9 @@ impl Window {
             found.used.set(self.frame);
             return Some(found);
         }
-        self.wanted.borrow_mut().push(want);
+        if ask {
+            self.wanted.borrow_mut().push(want);
+        }
         None
     }
 
@@ -212,7 +229,12 @@ impl Window {
     /// dimensions are, or else the size of the picture Windows made of it.
     pub(crate) fn size_of(&self, path: &str, item: &Item) -> Option<(f32, f32)> {
         let size = (self.width.max(self.height).clamp(256., 1600.) / 256.).round() * 256.;
-        let found = self.picture(path, Some(item), size, true, true)?;
+        let Some(found) = self.picture(path, Some(item), size, true, true) else {
+            // Not read yet: the shape of the smaller picture will do, as large as the window lets it be.
+            let real = unsafe { self.standby(path, item)?.bitmap.as_ref()?.GetPixelSize() };
+            let grow = 4000. / real.width.max(real.height).max(1) as f32;
+            return Some((real.width as f32 * grow, real.height as f32 * grow));
+        };
         let real = unsafe { found.bitmap.as_ref()?.GetPixelSize() };
         if real.height == 0 || real.width == 0 {
             return None;
@@ -1397,7 +1419,10 @@ impl Window {
         let details = app().settings.details;
         // Only the file itself, unless the small "i" asked for more.
         let side = if details { r.w().min((r.h() - 190.).max(80.)) } else { r.h() - 26. };
-        let (dimensions, colors) = self.paint_peek(&path, item, rect(r.l, r.t, r.r, r.t + side), 512.);
+        // While the large look shows a PDF, the pane behind it leaves the pages to it: the two would otherwise ask
+        // for them at two sizes, over and over.
+        let busy = self.looking && !item.folder() && crate::peek::is_pdf(&item.name);
+        let (dimensions, colors) = if busy { Default::default() } else { self.paint_peek(&path, item, rect(r.l, r.t, r.r, r.t + side), 512.) };
         self.info_button(dot(panel.r - 6., panel.b - 6.), details);
         if !details {
             c.pop();
@@ -1437,6 +1462,15 @@ impl Window {
             return Default::default();
         }
         let large = self.picture(path, Some(item), size, true, true);
+        if large.is_none()
+            && let Some(small) = self.standby(path, item).and_then(|p| p.bitmap.as_ref())
+        {
+            let real = unsafe { small.GetPixelSize() };
+            let fit = (r.w() / real.width as f32).min(r.h() / real.height as f32);
+            let (w, h) = (real.width as f32 * fit, real.height as f32 * fit);
+            self.canvas.image(small, rect(r.l + (r.w() - w) / 2., r.t + (r.h() - h) / 2., r.l + (r.w() + w) / 2., r.t + (r.h() + h) / 2.), 1.);
+            return Default::default();
+        }
         let shown = large.or_else(|| self.picture(path, Some(item), 96., false, false));
         self.draw_picture(shown.and_then(|p| p.bitmap.as_ref()), r, 1.);
         large.map_or(Default::default(), |p| (p.dimensions.clone(), p.colors.clone()))

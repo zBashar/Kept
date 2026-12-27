@@ -29,6 +29,9 @@ function Burst($name, $count) {
   $i = 0
   foreach ($one in $all) { $i++; $small = New-Object Drawing.Bitmap $one[0], 512, 360; $m = New-Object IO.MemoryStream; $small.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); "SHOT $name-$i-at$($one[1])ms " + [Convert]::ToBase64String($m.ToArray()) }
 }
+# GitHub's machine has "Animation effects" turned off. A person's PC has them on, and so do these checks.
+Add-Type -Namespace K -Name Anim -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);'
+[K.Anim]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3) | Out-Null
 function Keys($k, $wait = 500) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
 function Click($x, $y, $wait = 500) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 80; [W]::mouse_event(2,0,0,0,0); [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
 function DragTo($x, $y, $tx, $ty) {
@@ -93,7 +96,7 @@ Keys "notes"; Keys "^c"; Keys "Fresh" 1200; Keys "{ENTER}" 1200
 $p.Refresh(); Check ($p.MainWindowTitle -eq "Fresh - Kept") "Enter opens the folder: $($p.MainWindowTitle)"
 Keys "^v" 2000; Check (Test-Path "$work\Fresh\notes.txt") "copy and paste"
 Keys "%{UP}" 1200; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "Alt+Up"
-Keys "^+2" 3000; Keys "poster 2" 1200; Keys "%p" 2500; Shot "icons"
+Keys "^+2" 3000; Keys "poster 2" 1200; Keys "%p" 2500; Shot "icons"; Keys "{HOME}" 1500; Shot "icons-top"; Keys "poster 2" 1200
 Keys " " 0; Burst "look-in" 8; Start-Sleep 2; Shot "look"; Keys "{ESC}" 0; Burst "look-out" 6; Start-Sleep 1
 Keys "%p"; Keys "^+6"
 Keys "clients" 800; Keys "{ENTER}" 2000; Keys "^+7" 2000; Shot "columns"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Clients - Kept") "column view: $($p.MainWindowTitle)"
@@ -293,7 +296,8 @@ Check (-not (Small) -and [St]::FindWindow("#32770", "Open") -eq [IntPtr]::Zero) 
 Front $bw; Start-Sleep 1; Click 75 114 6000
 # The first click after another window closed may only wake the browser.
 if (-not (Small) -and [St]::FindWindow("#32770", "Open") -eq [IntPtr]::Zero) { Click 75 114 6000 }
-Keys "{ESC}" 2000; Shot "pick-back"
+Shot "pick-again"; Keys "{ESC}" 2000; Shot "pick-back"
+"TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Select-Object -Last 8 | ForEach-Object { "TRACE $_" }
 $back = [St]::FindWindow("#32770", "Open"); $place = New-Object St+RECT; [St]::GetWindowRect($back, [ref]$place) | Out-Null
 Check ($back -ne [IntPtr]::Zero -and $place.Left -gt -100) "Esc in Kept gives the window of Windows back, at $($place.Left), $($place.Top)"
 Keys "{ESC}" 1500
