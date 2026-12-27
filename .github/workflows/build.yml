@@ -82,7 +82,7 @@ jobs:
           KEPT_QUIET: 1 # the settings do not open by themselves on the first start
         run: ${{ matrix.run }}
   publish:
-    needs: [build, test]
+    needs: [build, test, setup-test]
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
