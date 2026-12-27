@@ -258,6 +258,7 @@ $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
 # of Windows stays, in sight, and nothing of it is lost.
 $np = Start-Process notepad -PassThru; Start-Sleep 4; Front ($np.MainWindowHandle) | Out-Null; Start-Sleep 1
 Keys "^o" 7000; Shot "pick-own"
+"TREE of Notepad's Open"; [St]::Tree([St]::FindWindow("#32770", "Open")) -split "`n" | Where-Object { $_ -like "*in=#32770*" -and $_ -like "*shown=True*" }
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
 $front = [St]::FindWindow("#32770", "Open"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
 Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and -not (Small)) "a window with the program's own options stays with Windows, in sight at $($place.Left), $($place.Top)"

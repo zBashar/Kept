@@ -127,27 +127,40 @@ fn name_field(dialog: HWND) -> Option<HWND> {
 pub fn has_extras(dialog: HWND) -> bool {
     struct Seen {
         dialog: HWND,
-        parts: Vec<(String, i32)>,
+        new_kind: bool,
+        extras: bool,
     }
     extern "system" fn look(h: HWND, seen: LPARAM) -> BOOL {
         unsafe {
             let seen = &mut *(seen.0 as *mut Seen);
-            let class = class_of(h);
-            if GetParent(h).ok() == Some(seen.dialog) && IsWindowVisible(h).as_bool() {
-                seen.parts.push((class, GetDlgCtrlID(h)));
+            if GetParent(h).ok() != Some(seen.dialog) {
+                return true.into();
+            }
+            let (class, id) = (class_of(h), GetDlgCtrlID(h));
+            if class == "DUIViewWndClassName" {
+                seen.new_kind = true;
+            }
+            if !IsWindowVisible(h).as_bool() {
+                return true.into();
+            }
+            let frame = matches!(class.as_str(), "DUIViewWndClassName" | "WorkerW" | "ToolbarWindow32" | "ScrollBar" | "SHELLDLL_DefView");
+            // Windows numbers its own parts: Save or Open is 1, Cancel 2, Help 9, the name and the kind of file
+            // with their labels 1148, 1090, 1136 and 1089, and in the older window everything from 0x400 on.
+            let own = matches!(id, 1 | 2 | 9 | 1089 | 1090 | 1136 | 1148) || (0x440..0x500).contains(&id);
+            // A plain button of the program (a browser's "Upload from mobile") and an empty label choose nothing
+            // about the file, so they do not count.
+            let style = GetWindowLongW(h, GWL_STYLE) as u32;
+            let harmless = (class == "Button" && style & 0xF <= 1) || (class == "Static" && GetWindowTextLengthW(h) == 0);
+            if !frame && !own && !harmless {
+                seen.extras = true;
             }
         }
         true.into()
     }
-    let mut seen = Seen { dialog, parts: Vec::new() };
+    let mut seen = Seen { dialog, new_kind: false, extras: false };
     unsafe { _ = EnumChildWindows(Some(dialog), Some(look), LPARAM(&mut seen as *mut _ as isize)) }
-    seen.parts.iter().any(|(class, id)| {
-        let frame = matches!(class.as_str(), "DUIViewWndClassName" | "WorkerW" | "ToolbarWindow32" | "ScrollBar" | "SHELLDLL_DefView");
-        // Windows numbers its own parts: Save or Open is 1, Cancel 2, Help 9, the rest from 0x400 on. What a program
-        // adds has no such number.
-        let own = matches!(id, 1 | 2 | 9) || (0x400..0x500).contains(id);
-        !frame && !own
-    })
+    _ = seen.new_kind;
+    seen.extras
 }
 
 pub fn is_file_window(h: HWND) -> bool {
