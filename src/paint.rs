@@ -1628,7 +1628,7 @@ impl Window {
         // Above the card, at its end: Open, and the cross that closes. They never lie on what is shown.
         // Where there is no room above, they sit in the card's corner instead of on the window's own bar.
         let above = card.t >= TITLE + 40.;
-        let (y, end) = if above { (card.t - 36., card.r) } else { (card.t + 8., card.r - 8.) };
+        let (y, end) = if above { (card.t - 36., card.r) } else { (card.t + 3., card.r - 6.) };
         let chip = |hot: Hot, r: Rect, tip: &'static str| {
             let warm = self.warm(hot, 0);
             c.fill(r, rgb(0x202020, 0.62 + 0.2 * warm), 14.);
@@ -1658,8 +1658,10 @@ impl Window {
             // The name, and which page of how many, in a thin bar above the pages.
             let count = self.pdf_count();
             let wide = c.measure(&count, Font::Small);
-            c.text_in(&item.name, rect(card.l + 14., card.t, card.r - wide - 28., card.t + 34.), Font::Small, look.text, Align::Left, false);
-            c.text_in(&count, rect(card.r - wide - 16., card.t, card.r - 12., card.t + 34.), Font::Small, look.dim, Align::Right, false);
+            // Open and the cross may sit in this corner: the count steps aside for them.
+            let end = card.r - if card.t < TITLE + 40. { 56. + c.measure(tr("Open"), Font::Small) + 24. } else { 12. };
+            c.text_in(&item.name, rect(card.l + 14., card.t, end - wide - 16., card.t + 34.), Font::Small, look.text, Align::Left, false);
+            c.text_in(&count, rect(end - wide - 4., card.t, end, card.t + 34.), Font::Small, look.dim, Align::Right, false);
         }
         c.stroke(card, look.line, radius, 1.);
         self.info_button(dot(card.r - 8., card.b - 8.), details);
