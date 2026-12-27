@@ -22,6 +22,13 @@ function Shot($name) {
   $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Png)
   "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
 }
+# Several pictures one right after the other, to see a movement frame by frame. Half size, to keep the log short.
+function Burst($name, $count) {
+  $all = @(); $watch = [Diagnostics.Stopwatch]::StartNew()
+  foreach ($i in 1..$count) { $b = New-Object Drawing.Bitmap 1024, 720; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $all += ,@($b, $watch.ElapsedMilliseconds) }
+  $i = 0
+  foreach ($one in $all) { $i++; $small = New-Object Drawing.Bitmap $one[0], 512, 360; $m = New-Object IO.MemoryStream; $small.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); "SHOT $name-$i-at$($one[1])ms " + [Convert]::ToBase64String($m.ToArray()) }
+}
 function Keys($k, $wait = 500) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
 function Click($x, $y, $wait = 500) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 80; [W]::mouse_event(2,0,0,0,0); [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
 function DragTo($x, $y, $tx, $ty) {
@@ -87,7 +94,7 @@ $p.Refresh(); Check ($p.MainWindowTitle -eq "Fresh - Kept") "Enter opens the fol
 Keys "^v" 2000; Check (Test-Path "$work\Fresh\notes.txt") "copy and paste"
 Keys "%{UP}" 1200; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "Alt+Up"
 Keys "^+2" 3000; Keys "poster 2" 1200; Keys "%p" 2500; Shot "icons"
-Keys " " 2000; Shot "look"; Keys "{ESC}"
+Keys " " 0; Burst "look-in" 8; Start-Sleep 2; Shot "look"; Keys "{ESC}" 0; Burst "look-out" 6; Start-Sleep 1
 Keys "%p"; Keys "^+6"
 Keys "clients" 800; Keys "{ENTER}" 2000; Keys "^+7" 2000; Shot "columns"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Clients - Kept") "column view: $($p.MainWindowTitle)"
 Keys "{LEFT}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Work - Kept") "the left arrow goes up in column view: $($p.MainWindowTitle)"; Shot "columns-up"
@@ -148,6 +155,8 @@ foreach ($i in 0..($objs.Count - 1)) { $at += $pdf.Length; $pdf += "$($i + 1) 0 
 $x = $pdf.Length; $pdf += "xref`n0 $($objs.Count + 1)`n0000000000 65535 f `n"; foreach ($a in $at) { $pdf += ("{0:D10} 00000 n `n" -f $a) }
 $pdf += "trailer`n<< /Size $($objs.Count + 1) /Root 1 0 R >>`nstartxref`n$x`n%%EOF`n"; [IO.File]::WriteAllBytes("$work\zz pages.pdf", [Text.Encoding]::ASCII.GetBytes($pdf))
 Start-Sleep 2; Keys "{ESC}"; Keys "zz p" 3500; Shot "peek-pdf"; [W]::SetCursorPos(845, 300) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -360, 0); Start-Sleep 1; Shot "peek-pdf-down"
+# The large look at a PDF: sharp, and one turn of the wheel goes to the next whole page.
+Keys " " 3000; Shot "look-pdf"; [W]::SetCursorPos(512, 380) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -120, 0); Burst "pdf-turn" 5; Start-Sleep 1; Shot "look-pdf-2"; Keys "{DOWN}" 1500; Shot "look-pdf-3"; Keys "{ESC}" 1500
 Keys "{ESC}"; Keys "notes" 1500; Shot "peek-text"; Keys " " 1500; Shot "look-text"; Keys " " 800
 [IO.File]::WriteAllLines("$work\zy lines.txt", [string[]](1..6000 | ForEach-Object { "line $_ of six thousand, with a few words after it" })); Start-Sleep 2
 Keys "{ESC}"; Keys "zy l" 2000; [W]::SetCursorPos(845, 300) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(0x0800, 0, 0, -360, 0); Start-Sleep 1; Shot "peek-lines"; foreach ($i in 1..12) { [W]::mouse_event(0x0800, 0, 0, -30000, 0); Start-Sleep -Milliseconds 80 }; Start-Sleep 1; Shot "peek-lines-end"
