@@ -56,6 +56,8 @@ pub struct Settings {
     pub dialogs: bool,
     /// Whether that was ever chosen in the settings. Until then it follows the File Explorer switch.
     pub dialogs_chosen: bool,
+    /// An "off" from before the one switch meant everything has been set aside once.
+    pub together: bool,
     /// A preview shows the details of the file below it.
     pub details: bool,
     /// The settings were shown once, on the first start.
@@ -128,6 +130,7 @@ impl Settings {
             motion: true,
             dialogs: false,
             dialogs_chosen: false,
+            together: false,
             details: false,
             seen: false,
             offered: false,
@@ -172,6 +175,7 @@ impl Settings {
                 "find" => s.find = n != 0,
                 "motion" => s.motion = n != 0,
                 "dialogs" => (s.dialogs, s.dialogs_chosen) = (n != 0, true),
+                "together" => s.together = n != 0,
                 "details" => s.details = n != 0,
                 "seen" => s.seen = n != 0,
                 "offered" => s.offered = n != 0,
@@ -274,6 +278,7 @@ impl Settings {
         put("early", on(self.tests));
         put("find", on(self.find));
         put("motion", on(self.motion));
+        put("together", on(self.together));
         if self.dialogs_chosen {
             put("dialogs", on(self.dialogs));
         }

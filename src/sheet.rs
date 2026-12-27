@@ -555,6 +555,9 @@ impl Window {
             REPLACE => {
                 let on = !explorer::is_on();
                 let done = if on { explorer::turn_on() } else { explorer::turn_off() };
+                if on && done {
+                    change(&|s| s.dialogs_chosen = false);
+                }
                 crate::dialogs::sync(crate::dialogs::wanted());
                 helpers();
                 if !done {
@@ -576,8 +579,8 @@ impl Window {
             }
             EVERYWHERE => {
                 let done = explorer::is_on() || explorer::turn_on();
+                change(&|s| (s.win_e, s.dialogs_chosen) = (true, false));
                 crate::dialogs::sync(crate::dialogs::wanted());
-                change(&|s| s.win_e = true);
                 helpers();
                 self.say(if done { tr("Kept is now the default wherever Windows allows it.") } else { tr("Windows did not allow that change, so nothing is different.") }, done);
             }

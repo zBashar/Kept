@@ -68,6 +68,9 @@ pub fn by_installer(on: bool) {
 /// The settings after someone has said yes or no to Kept in place of File Explorer: the first start asks no more.
 pub fn decided(settings: &mut crate::settings::Settings, on: bool) {
     settings.win_e = on;
+    if on {
+        settings.dialogs_chosen = false;
+    }
     settings.offered = true;
     settings.chosen = true;
 }

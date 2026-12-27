@@ -266,6 +266,25 @@ Front ((Get-Process notepad | Select-Object -First 1).MainWindowHandle); Start-S
 $front = [St]::FindWindow("#32770", "Confirm Save As"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
 Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen, at $($place.Left), $($place.Top)"
 Keys "{ESC}" 1500; Keys "{ESC}" 1500
+# A browser: saving a page with an Arabic name, and choosing a file to send. Told, not counted: the browser on this
+# machine is not ours to promise.
+try {
+  $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if ($edge) {
+    Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+    [IO.File]::WriteAllText("$work\page.html", "<html><head><meta charset='utf-8'><title>$([char]0x635)$([char]0x641)$([char]0x62D)$([char]0x629) Kept</title></head><body><input type='file' id='f' autofocus></body></html>", [Text.Encoding]::UTF8)
+    Get-ChildItem "$work\Fresh\saved here" | Remove-Item -Recurse -Force
+    $b = Start-Process $edge "--no-first-run --no-default-browser-check --user-data-dir=`"$env:TEMP\edge-kept`" `"$work\page.html`"" -PassThru; Start-Sleep 12
+    $bw = (Get-Process msedge | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; Front $bw; Start-Sleep 1
+    Keys "^s" 8000; Shot "browser-save"; "BROWSER save: a small window of Kept came forward: $(Small)"
+    Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 5000; Shot "browser-saved"
+    "BROWSER saved: $((Get-ChildItem "$work\Fresh\saved here" | ForEach-Object { $_.Name + ' [' + (($_.Name.ToCharArray() | Where-Object { [int]$_ -gt 1500 }).Count) + ' Arabic letters]' }) -join ', ')"
+    Keys "{ESC}" 1000; Front $bw; Start-Sleep 1; Keys "{TAB}" 500; Keys " " 7000; Shot "browser-open"; "BROWSER open: a small window of Kept came forward: $(Small)"
+    Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "browser-opened"; "BROWSER open: the small window is gone after choosing: $(-not (Small))"
+    Keys "{ESC}" 1000
+    Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+  } else { "BROWSER none on this machine" }
+} catch { "BROWSER check stopped: $_" }
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 "$fails failed"
 if ($fails) { exit 1 }

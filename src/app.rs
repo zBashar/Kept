@@ -302,6 +302,19 @@ pub fn run() {
         }
         index::switch(find);
         explorer::start();
+        {
+            // One switch means everything: "Kept in place of File Explorer" covers the Open and Save windows of
+            // programs too. A copy from before, where those were off, follows along once; the line of their own
+            // in the settings still turns them off afterwards.
+            let mut a = app();
+            if !a.settings.together {
+                a.settings.together = true;
+                if a.settings.dialogs_chosen && !a.settings.dialogs {
+                    a.settings.dialogs_chosen = false;
+                }
+                a.settings.save();
+            }
+        }
         let dialogs = crate::dialogs::wanted();
         crate::dialogs::sync(dialogs);
         let settings = app().settings.clone();

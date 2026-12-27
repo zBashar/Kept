@@ -375,6 +375,11 @@ impl Window {
             REPLACE => {
                 let on = !explorer::is_on();
                 let done = if on { explorer::turn_on() } else { explorer::turn_off() };
+                if on && done {
+                    let mut a = app();
+                    a.settings.dialogs_chosen = false;
+                    a.settings.save();
+                }
                 self.later(|_| crate::dialogs::sync(crate::dialogs::wanted()));
                 let settings = app().settings.clone();
                 std::thread::spawn(move || crate::start::sync(&settings));
