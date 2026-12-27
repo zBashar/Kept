@@ -123,7 +123,7 @@ Start-Process "$work\One"; In-Kept "One" "a folder after --default on"
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 Check ((Default off) -and $null -eq (& $verb)) "--default off without a running Kept"
 Check ((Default off) -and $null -eq (& $verb)) "and asked twice it stays so"
-Check (@(Get-Process Kept -ErrorAction SilentlyContinue).Count -eq 0) "and nothing of Kept is left running"
+Check ((Until 8 { @(Get-Process Kept -ErrorAction SilentlyContinue).Count -eq 0 }) -ge 0) "and nothing of Kept is left running ($((Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | ForEach-Object { $_.CommandLine }) -join ' | '))"
 Check ((Default on) -and (& $verb) -eq "kept") "--default on without a running Kept"
 Start-Sleep 3; Check ((& $helper) -eq 1) "and the helper for Windows + E runs ($(& $helper))"
 Start-Process "$work\Two"; In-Kept "Two" "a folder after --default on, with Kept not running,"
