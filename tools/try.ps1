@@ -277,7 +277,10 @@ Check (Small) "when a browser asks for a file, a small window of Kept comes forw
 Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "picked"
 Check (-not (Small) -and [St]::FindWindow("#32770", "Open") -eq [IntPtr]::Zero) "the file chosen in Kept goes to the browser, and both windows are gone"
 # With Esc the window of Windows is back, as if Kept had never come.
-Front $bw; Click 75 114 6000; Keys "{ESC}" 2000; Shot "pick-back"
+Front $bw; Start-Sleep 1; Click 75 114 6000
+# The first click after another window closed may only wake the browser.
+if (-not (Small) -and [St]::FindWindow("#32770", "Open") -eq [IntPtr]::Zero) { Click 75 114 6000 }
+Keys "{ESC}" 2000; Shot "pick-back"
 $back = [St]::FindWindow("#32770", "Open"); $place = New-Object St+RECT; [St]::GetWindowRect($back, [ref]$place) | Out-Null
 Check ($back -ne [IntPtr]::Zero -and $place.Left -gt -100) "Esc in Kept gives the window of Windows back, at $($place.Left), $($place.Top)"
 Keys "{ESC}" 1500
