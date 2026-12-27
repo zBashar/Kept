@@ -82,6 +82,18 @@ impl Drop for Pick {
     }
 }
 static HOME: AtomicIsize = AtomicIsize::new(0);
+/// The window of Windows that Kept last made a window of its own for.
+static TAKEN: AtomicIsize = AtomicIsize::new(0);
+
+/// A line about what happens here, only while someone looks for a fault (KEPT_TRACE is set).
+fn trace(what: &str) {
+    if std::env::var_os("KEPT_TRACE").is_some() {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("kept-dialogs.txt")) {
+            _ = writeln!(file, "{} {what}", ticks());
+        }
+    }
+}
 
 fn class_of(h: HWND) -> String {
     let mut name = [0u16; 64];
@@ -117,6 +129,7 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
     if object != 0 || h.is_invalid() || !ON.load(Ordering::Relaxed) || class_of(h) != "#32770" {
         return;
     }
+    trace(&format!("a dialog shows: {:?}", h.0));
     // Its parts are put in after it shows, and the first such window of a program takes seconds for that. A thread
     // of its own waits, so that the next window is not kept waiting.
     let h = h.0 as isize;
@@ -125,7 +138,15 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
         for _ in 0..60 {
             if is_file_window(h) {
                 put_away(h);
-                _ = PostMessageW(Some(HWND(HOME.load(Ordering::Relaxed) as *mut _)), WM_PICK, WPARAM(h.0 as usize), LPARAM(0));
+                let home = HWND(HOME.load(Ordering::Relaxed) as *mut _);
+                let posted = PostMessageW(Some(home), WM_PICK, WPARAM(h.0 as usize), LPARAM(0));
+                trace(&format!("put away {:?}, told {:?}: {:?}", h.0, home.0, posted));
+                // Should Kept not come, for whatever reason, the window of Windows must not stay out of sight.
+                windows::Win32::System::Threading::Sleep(4000);
+                if TAKEN.load(Ordering::Relaxed) != h.0 as isize {
+                    trace("Kept did not come: the window of Windows is back");
+                    bring_back(h);
+                }
                 return;
             }
             if !IsWindow(Some(h)).as_bool() {
@@ -185,6 +206,7 @@ fn forward(window: HWND, beside: HWND) {
 
 /// A program asks for a file: a window of Kept comes forward to choose it in.
 pub fn offer(dialog: HWND) {
+    trace(&format!("asked for {:?}: on {}, a file window {}", dialog.0, is_on(), is_file_window(dialog)));
     if !is_on() || !is_file_window(dialog) {
         return bring_back(dialog);
     }
@@ -210,7 +232,9 @@ pub fn offer(dialog: HWND) {
     crate::window::SMALL.set(true);
     let made = Window::create(vec![(folder, None)]);
     crate::window::SMALL.set(false);
+    trace(&format!("a window of Kept: {}", made.is_some()));
     let Some(window) = made else { return bring_back(dialog) };
+    TAKEN.store(dialog.0 as isize, Ordering::Relaxed);
     with(window.hwnd(), |w| {
         w.pick = Some(Pick { dialog: dialog.0 as isize, program, save });
         w.save_window = save;
