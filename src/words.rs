@@ -409,4 +409,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Remove from sidebar", "إزالة من الشريط الجانبي"),
     ("Restore the sidebar", "استعادة الشريط الجانبي"),
     ("Close", "إغلاق"),
+    ("Up to date", "محدَّث"),
+    ("Try again", "إعادة المحاولة"),
+    ("Checking…", "جارٍ البحث…"),
 ];

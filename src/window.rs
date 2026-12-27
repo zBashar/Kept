@@ -360,6 +360,8 @@ pub struct Window {
     pub closing: bool,
     /// "Check for updates" was pressed here and the answer is not in yet: the settings show how far it is.
     pub updating: bool,
+    /// What the last look for an update found, for the button that asked: "Up to date".
+    pub update_said: &'static str,
 
     after: Vec<Later>,
 }
@@ -647,6 +649,7 @@ impl Window {
                 active: true,
                 closing: false,
                 updating: false,
+                update_said: "",
                 after: Vec::new(),
             };
             window.dress();
@@ -1165,6 +1168,11 @@ impl Window {
     pub fn updated(&mut self, a: &update::Answer) {
         let here = std::mem::take(&mut self.updating);
         if a.asked {
+            self.update_said = match a.what {
+                update::What::Latest => "Up to date",
+                update::What::Unreachable | update::What::Refused | update::What::Blocked => "Try again",
+                update::What::Ready => "",
+            };
             match a.what {
                 // Asked for in this window: the new version starts at once, with the same windows and tabs, and the
                 // settings open again where they were.

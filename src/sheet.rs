@@ -410,7 +410,7 @@ impl Window {
             }
             _ => {
                 p.heading(&format!("{} {}", crate::NAME, crate::VERSION));
-                p.action(UPDATE, tr("Updates"), tr("Kept looks for a new version by itself. This looks right now."), tr("Check for updates"));
+                p.action(UPDATE, tr("Updates"), tr("Kept looks for a new version by itself. This looks right now."), if self.updating { tr("Checking…") } else if !self.update_said.is_empty() { tr(self.update_said) } else { tr("Check for updates") });
                 if self.updating {
                     use std::sync::atomic::Ordering::Relaxed;
                     let (got, size) = (crate::update::GOT.load(Relaxed) as f32, crate::update::SIZE.load(Relaxed) as f32);

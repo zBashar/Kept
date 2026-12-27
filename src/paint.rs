@@ -56,7 +56,7 @@ impl Grid {
             (g.width, g.height, g.left, g.top) = (space - 16., w.look.row, 6., 4.);
         } else {
             let icons = t.view.icons as f32;
-            (g.width, g.height) = if t.drives() { (270., 80.) } else { ((icons + 28.).max(96.), icons + 56.) };
+            (g.width, g.height) = if t.drives() { (270., 80.) } else { ((icons + 28.).max(96.), icons + 64.) };
             g.columns = (((space - 24.) / g.width) as usize).max(1);
             if t.drives() {
                 g.width = g.width.min(space - 24.);
@@ -1325,13 +1325,14 @@ impl Window {
         let faded = self.faded(item, &path);
         let size = t.view.icons as f32;
         let x = (r.l + r.r - size) / 2.;
-        self.draw_item(&path, item, rect(x, r.t + 8., x + size, r.t + 8. + size), size, true, faded);
-        let name = rect(r.l + 8., r.t + size + 13., r.r - 8., r.b - 6.);
+        // The same room above the picture as beside it (12 inside the highlight), and 8 between picture and name.
+        self.draw_item(&path, item, rect(x, r.t + 14., x + size, r.t + 14. + size), size, true, faded);
+        let name = rect(r.l + 8., r.t + size + 22., r.r - 8., r.b - 6.);
         if self.renaming == path && self.field == Some(Which::Rename) {
             return self.paint_rename(rect(r.l + 4., name.t, r.r - 4., name.t + 26.));
         }
         let (shown, color) = (shown(item, extensions), fade(look.text, faded));
-        self.tag_dots(&path, r.r - 8., r.t + 12.);
+        self.tag_dots(&path, r.r - 10., r.t + 14.);
         if c.measure(shown, Font::Small) <= name.w() {
             c.text_in(shown, rect(name.l, name.t, name.r, name.t + 18.), Font::Small, color, Align::Center, false);
         } else {
