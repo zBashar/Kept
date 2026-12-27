@@ -298,7 +298,13 @@ pub fn offer(dialog: HWND) {
             w.focus(Some(Which::Save));
         }
         w.redraw();
+        // The program's window is still being put together when it shows, and when it is done it takes the keyboard
+        // back, which would leave Kept's window lying behind the program. So Kept's stays above all others, and for
+        // a few seconds it looks whether it still is the one being typed in.
+        w.front_tries = 0;
+        w.timer(T_FRONT, 350);
     });
+    unsafe { _ = SetWindowPos(window.hwnd(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
     forward(window.hwnd(), dialog);
 }
 
@@ -444,6 +450,23 @@ impl Window {
             self.text_box(field, editing, self.is(Hot::Pick, 2));
             self.add(Hot::Pick, field, 2, "");
             self.save_name.draw(c, look, rect(field.l + 10., field.t + 1., field.r - 8., field.b - 1.), editing && self.active, tr("Name"));
+        }
+    }
+
+    /// Should the program have taken the keyboard back while its window was being put together, Kept takes it again.
+    /// Only while the program itself is the one in front: someone who went to another program is left alone.
+    pub(crate) fn pick_front(&mut self) {
+        self.front_tries += 1;
+        let Some(dialog) = self.pick.as_ref().map(|p| HWND(p.dialog as *mut _)).filter(|_| self.front_tries <= 20) else { return self.stop_timer(T_FRONT) };
+        unsafe {
+            let front = GetForegroundWindow();
+            let (mut theirs, mut in_front) = (0, 0);
+            GetWindowThreadProcessId(dialog, Some(&mut theirs));
+            GetWindowThreadProcessId(front, Some(&mut in_front));
+            if front != self.hwnd && theirs == in_front {
+                trace("the program took the keyboard back: Kept comes forward again");
+                forward(self.hwnd, dialog);
+            }
         }
     }
 

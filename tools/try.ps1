@@ -274,12 +274,12 @@ Keys "saved through Kept" 500; Keys "^s" 8000; Shot "pick-own"
 Check (Small) "a window with the program's own options goes through Kept too"
 Keys "^a" 300; Keys "own options.txt" 500; Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500
 # The list under "Encoding" opens as a menu: the third line down from the first is UTF-16 LE.
-if ($env:KEPT_ENCODING_AT) { $xy = $env:KEPT_ENCODING_AT -split ","; Click ([int]$xy[0]) ([int]$xy[1]) 1500; Shot "pick-own-list"; Keys "{HOME}{DOWN}{DOWN}{ENTER}" 1500 }
+Click 480 563 1500; Shot "pick-own-list"; Keys "{HOME}{DOWN}{DOWN}{ENTER}" 1500
 Shot "pick-own-chosen"; Keys "^s" 5000; Shot "pick-own-saved"
 $bytes = if (Test-Path "$work\own options.txt") { [IO.File]::ReadAllBytes("$work\own options.txt") } else { @() }
 "OWN saved: $($bytes.Count) bytes, begins $(($bytes | Select-Object -First 4 | ForEach-Object { $_.ToString('X2') }) -join ' ')"
 Check ($bytes.Count -gt 0) "the program saves under the name and in the folder chosen in Kept"
-if ($env:KEPT_ENCODING_AT) { Check ($bytes.Count -gt 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) "and with the encoding chosen in Kept" }
+Check ($bytes.Count -gt 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) "and with the encoding chosen in Kept"
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 # A browser has plain windows: Kept comes for saving a page and for choosing a file to send.
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1

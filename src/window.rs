@@ -250,6 +250,8 @@ pub const T_WORK: usize = 6;
 pub const T_SHARE: usize = 7;
 pub const T_PLAY: usize = 8;
 pub const T_UPDATING: usize = 9;
+/// The small window for a program's file makes sure, for a few seconds, that it is the one in front.
+pub const T_FRONT: usize = 10;
 
 type Later = Box<dyn FnOnce(HWND)>;
 
@@ -297,6 +299,7 @@ pub struct Window {
     /// The field of the program that is being typed in, and which one of its additions that is.
     pub extra_text: Field,
     pub extra_at: usize,
+    pub front_tries: u32,
     /// A small window that is only there to choose a file for another program. It closes when that is done.
     pub small: bool,
     /// It was made for saving. Where something was saved is not where the next file to open is looked for.
@@ -610,6 +613,7 @@ impl Window {
                 save_name: Field::default(),
                 extra_text: Field::default(),
                 extra_at: 0,
+                front_tries: 0,
                 small,
                 save_window: false,
                 field: None,
@@ -1060,6 +1064,7 @@ impl Window {
     fn tick(&mut self, id: usize) {
         match id {
             T_BLINK => self.redraw(),
+            T_FRONT => self.pick_front(),
             T_WORK => {
                 if jobs::running() == 0 {
                     self.stop_timer(T_WORK);
