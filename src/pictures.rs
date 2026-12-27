@@ -108,7 +108,124 @@ impl IFileSystemBindData_Impl for About_Impl {
 /// System.Image.Dimensions
 const DIMENSIONS: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x6444048F_4C8B_11D1_8B70_080036B11A03), pid: 13 };
 
+/// The first page of a PDF, as Windows draws it, `wide` across. An Illustrator file mostly holds a PDF of itself and
+/// is drawn the same way. Nothing is started for it: Windows' own reader of PDFs does the work.
+fn first_page(path: &str, wide: u32) -> Result<crate::convert::Pixels> {
+    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+    use windows::Storage::StorageFile;
+    use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
+    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
+    let page = PdfDocument::LoadFromFileAsync(&file)?.join()?.GetPage(0)?;
+    let size = page.Size()?;
+    let options = PdfPageRenderOptions::new()?;
+    // The longer side decides, so that a tall page is not drawn larger than it will be shown.
+    let across = if size.Height > size.Width && size.Height > 0. { (wide as f32 * size.Width / size.Height).max(16.) as u32 } else { wide };
+    options.SetDestinationWidth(across)?;
+    let stream = InMemoryRandomAccessStream::new()?;
+    page.RenderWithOptionsToStreamAsync(&stream, &options)?.join()?;
+    let length = stream.Size()? as u32;
+    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+    reader.LoadAsync(length)?.join()?;
+    let mut bytes = vec![0u8; length as usize];
+    reader.ReadBytes(&mut bytes)?;
+    read_bytes(&bytes, "png")
+}
+
+/// A picture that is held in memory, by way of a file that is gone again at once.
+fn read_bytes(bytes: &[u8], ending: &str) -> Result<crate::convert::Pixels> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let folder = format!("{}Kept", std::env::temp_dir().to_string_lossy());
+    _ = std::fs::create_dir_all(&folder);
+    let temp = format!("{folder}\\small-{}-{}.{ending}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    std::fs::write(&temp, bytes).map_err(|_| Error::empty())?;
+    let read = crate::convert::read(&temp);
+    _ = std::fs::remove_file(&temp);
+    read
+}
+
+/// The small picture Photoshop keeps inside its files, ready made (image resource 1036, a JPEG).
+fn inside_psd(path: &str) -> Option<crate::convert::Pixels> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(crate::archive::open_path(path)).ok()?;
+    // The resources come early in the file, before the layers: two megabytes hold them.
+    let mut head = Vec::new();
+    file.by_ref().take(2 << 20).read_to_end(&mut head).ok()?;
+    let number = |at: usize| Some(u32::from_be_bytes(head.get(at..at + 4)?.try_into().ok()?) as usize);
+    if head.get(..4)? != b"8BPS" {
+        return None;
+    }
+    let mut at = 26 + 4 + number(26)?;
+    let end = at + 4 + number(at)?;
+    at += 4;
+    while at + 12 <= end.min(head.len()) {
+        if head.get(at..at + 4)? != b"8BIM" {
+            return None;
+        }
+        let id = u16::from_be_bytes(head.get(at + 4..at + 6)?.try_into().ok()?);
+        let name = (*head.get(at + 6)? as usize + 2) & !1;
+        let size = number(at + 6 + name)?;
+        let data = at + 6 + name + 4;
+        if id == 1036 {
+            return read_bytes(head.get(data + 28..data + size)?, "jpg").ok();
+        }
+        at = data + ((size + 1) & !1);
+    }
+    None
+}
+
+/// A page on white paper with a thin edge, as the picture of its file.
+fn paper(page: crate::convert::Pixels, p: &mut Picture) {
+    let (w, t) = (page.width as usize, page.height as usize);
+    if w < 4 || t < 4 || page.data.len() < w * t * 4 {
+        return;
+    }
+    let mut out = vec![0u8; w * t * 4];
+    for y in 0..t {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let edge = x == 0 || y == 0 || x == w - 1 || y == t - 1;
+            let a = page.data[i + 3] as u32;
+            for c in 0..3 {
+                // Over white: a page without a ground of its own is paper.
+                out[i + c] = if edge { 0xB4 } else { ((page.data[i + c] as u32 * a + 255 * (255 - a)) / 255) as u8 };
+            }
+            out[i + 3] = 255;
+        }
+    }
+    (p.width, p.height, p.pixels) = (w as i32, t as i32, out);
+}
+
 fn fetch(want: &Wanted, p: &mut Picture) {
+    // What Windows shows as the icon of the program that opens it, Kept shows as what is in it.
+    if want.thumbnail && !want.in_cloud && !want.folder && !want.by_type && want.size > 32 {
+        let kind = extension(&want.path);
+        if matches!(kind.as_str(), ".pdf" | ".ai") && std::fs::metadata(crate::archive::open_path(&want.path)).is_ok_and(|m| m.len() < 400 << 20) {
+            match first_page(&want.path, (want.size as u32).clamp(64, 1024)) {
+                Ok(page) => paper(page, p),
+                // Locked or broken: a plain sheet with a red band, not the sign of whatever program opens PDFs.
+                Err(_) if kind == ".pdf" => {
+                    let t = (want.size as u32).clamp(64, 512);
+                    let w = t * 3 / 4;
+                    let mut data = vec![255u8; (w * t * 4) as usize];
+                    for y in t * 62 / 100..t * 80 / 100 {
+                        for x in 0..w * 70 / 100 {
+                            let i = ((y * w + x) * 4) as usize;
+                            data[i..i + 4].copy_from_slice(&[0x35, 0x3B, 0xD9, 255]);
+                        }
+                    }
+                    paper(crate::convert::Pixels { width: w, height: t, data, dpi: 96. }, p);
+                }
+                Err(_) => {}
+            }
+        } else if kind == ".psd" || kind == ".psb" {
+            if let Some(small) = inside_psd(&want.path) {
+                paper(small, p);
+            }
+        }
+        if !p.pixels.is_empty() {
+            return;
+        }
+    }
     unsafe {
         let path = h(&want.path);
         let kind = if want.folder { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
