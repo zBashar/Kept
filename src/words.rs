@@ -413,4 +413,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Try again", "إعادة المحاولة"),
     ("Checking…", "جارٍ البحث…"),
     ("Save as type:", "حفظ بنوع:"),
+    ("This PDF is locked with a password", "ملف PDF هذا مقفل بكلمة مرور"),
+    ("Open it to type the password", "افتحه لكتابة كلمة المرور"),
+    ("This PDF cannot be read", "تعذّرت قراءة ملف PDF هذا"),
+    ("The file may be damaged or incomplete", "قد يكون الملف تالفًا أو غير مكتمل"),
 ];

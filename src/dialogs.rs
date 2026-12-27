@@ -261,6 +261,7 @@ pub fn offer(dialog: HWND) {
         // a few seconds it looks whether it still is the one being typed in.
         w.front_tries = 0;
         w.timer(T_FRONT, 350);
+        w.extras_told();
     });
     unsafe { _ = SetWindowPos(window.hwnd(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
     forward(window.hwnd(), dialog);
@@ -428,6 +429,7 @@ impl Window {
                     p.extras = read.extras;
                 }
                 self.redraw();
+                self.extras_told();
             }
             if front != self.hwnd && theirs == in_front {
                 trace("the program took the keyboard back: Kept comes forward again");
@@ -472,6 +474,19 @@ impl Window {
         (places, row + 1.)
     }
 
+    /// For the checks: where each addition stands on the screen, written to the trace.
+    pub(crate) fn extras_told(&self) {
+        if std::env::var_os("KEPT_TRACE").is_none() {
+            return;
+        }
+        let Some(pick) = &self.pick else { return };
+        let top = self.height - STATUS - self.pick_tall();
+        for (e, r) in pick.extras.iter().zip(self.extras_places().0) {
+            let at = self.to_screen(dot((r.l + r.r) / 2., top + (r.t + r.b) / 2.));
+            trace(&format!("EXTRA {:?} {} {} [{}] on={} chosen={}", e.kind, at.x, at.y, e.text, e.on, e.chosen));
+        }
+    }
+
     pub(crate) fn extra_is_field(&self, i: usize) -> bool {
         self.pick.as_ref().and_then(|p| p.extras.get(i)).is_some_and(|e| e.kind == crate::extras::Kind::Field)
     }
@@ -505,6 +520,7 @@ impl Window {
             pick.extras = read.extras;
         }
         self.redraw();
+        self.extras_told();
     }
 
     /// A press on one of the program's additions: a tick box and a choice are pressed there, a list opens here.

@@ -449,6 +449,9 @@ impl Window {
         if is_pdf(name) {
             // The shape of the first page; the others are fitted into it.
             let pdf = self.pdf.borrow();
+            if pdf.failed {
+                return (around(400., 320.), 20.);
+            }
             let shape = pdf.shapes.first().copied().unwrap_or(1.414).clamp(0.2, 5.);
             let strip = if pdf.shapes.len() > 1 { 104. } else { 0. };
             let tall = (h * 0.94 - 34.).min((w * 0.9 - strip) * shape);
@@ -493,6 +496,22 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 /// The pages of the PDF that is previewed. Every page has its place from the start; its picture is drawn when it
 /// comes into view, and only the ones near are kept.
+/// Whether a PDF says of itself that it is behind a password: the word stands near its end, or near its start.
+fn says_locked(path: &str) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(crate::archive::open_path(path)) else { return false };
+    let has = |bytes: &[u8]| bytes.windows(8).any(|w| w == b"/Encrypt");
+    let mut part = vec![0u8; 64 << 10];
+    let read = file.read(&mut part).unwrap_or(0);
+    if has(&part[..read]) {
+        return true;
+    }
+    let long = file.metadata().map_or(0, |m| m.len());
+    _ = file.seek(SeekFrom::Start(long.saturating_sub(64 << 10)));
+    let read = file.read(&mut part).unwrap_or(0);
+    has(&part[..read])
+}
+
 #[derive(Default)]
 pub struct Pdf {
     /// Which file, and when it was last changed.
@@ -512,6 +531,8 @@ pub struct Pdf {
     /// The page that is on its way to the middle (from 0), after a turn of the wheel or a key.
     pub aim: Option<usize>,
     pub failed: bool,
+    /// Why it could not be read: behind a password, or not.
+    pub locked: bool,
 }
 
 pub enum Drawn {
@@ -595,6 +616,9 @@ impl Window {
                 match news {
                     Drawn::Shapes(shapes) => {
                         pdf.failed |= shapes.is_empty() && pdf.shapes.is_empty();
+                        if pdf.failed {
+                            pdf.locked = says_locked(path);
+                        }
                         if !shapes.is_empty() {
                             pdf.shapes = shapes;
                         }
@@ -610,9 +634,20 @@ impl Window {
             drawn.truncate(64); // what was drawn for a file that is no longer looked at
         }
         if pdf.shapes.is_empty() {
-            // Until Windows has opened it, or when it cannot read this PDF: the picture of the file.
+            let (failed, locked) = (pdf.failed, pdf.locked);
             drop(pdf);
-            self.paint_large(path, item, r, size);
+            if !failed {
+                // Until Windows has opened it: the picture of the file.
+                self.paint_large(path, item, r, size);
+                return;
+            }
+            // It cannot be shown: the picture of the file, small, and a plain word why.
+            let middle = (r.t + r.b) / 2.;
+            self.paint_large(path, item, rect(r.l, (middle - 96.).max(r.t), r.r, (middle + 16.).min(r.b)), 256.);
+            let why = if locked { tr("This PDF is locked with a password") } else { tr("This PDF cannot be read") };
+            c.text_in(why, rect(r.l + 12., middle + 28., r.r - 12., middle + 50.), Font::Body, look.text, Align::Center, false);
+            let then = if locked { tr("Open it to type the password") } else { tr("The file may be damaged or incomplete") };
+            c.text_in(then, rect(r.l + 12., middle + 50., r.r - 12., middle + 70.), Font::Small, look.dim, Align::Center, false);
             return;
         }
         // With room for it, a strip of small pages stands at the side: a press on one goes to that page.

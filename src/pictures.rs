@@ -173,6 +173,113 @@ fn inside_psd(path: &str) -> Option<crate::convert::Pixels> {
     None
 }
 
+/// The whole picture of a Photoshop file, all layers together, as Photoshop keeps it at the end of the file. Made
+/// smaller while it is read, so that the longer side is about `size`. Only the common kind: 8 bits, RGB or grey.
+fn whole_psd(path: &str, size: u32) -> Option<crate::convert::Pixels> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(crate::archive::open_path(path)).ok()?);
+    let mut head = [0u8; 26];
+    file.read_exact(&mut head).ok()?;
+    let big = match (&head[..4], u16::from_be_bytes([head[4], head[5]])) {
+        (b"8BPS", 1) => false,
+        (b"8BPS", 2) => true,
+        _ => return None,
+    };
+    let channels = u16::from_be_bytes([head[12], head[13]]) as usize;
+    let (tall, wide) = (u32::from_be_bytes(head[14..18].try_into().ok()?) as usize, u32::from_be_bytes(head[18..22].try_into().ok()?) as usize);
+    let (depth, mode) = (u16::from_be_bytes([head[22], head[23]]), u16::from_be_bytes([head[24], head[25]]));
+    let colours = match mode {
+        1 => 1,
+        3 => 3,
+        _ => return None,
+    };
+    if depth != 8 || channels < colours || wide == 0 || tall == 0 || wide * tall > 120_000_000 {
+        return None;
+    }
+    let number = |file: &mut std::io::BufReader<std::fs::File>, eight: bool| -> Option<u64> {
+        let mut b = [0u8; 8];
+        if eight {
+            file.read_exact(&mut b).ok()?;
+            Some(u64::from_be_bytes(b))
+        } else {
+            file.read_exact(&mut b[..4]).ok()?;
+            Some(u32::from_be_bytes(b[..4].try_into().ok()?) as u64)
+        }
+    };
+    // The colour table, the notes and the layers are stepped over.
+    for part in 0..3 {
+        let long = number(&mut file, big && part == 2)?;
+        file.seek(SeekFrom::Current(long as i64)).ok()?;
+    }
+    let mut two = [0u8; 2];
+    file.read_exact(&mut two).ok()?;
+    let packed = match u16::from_be_bytes(two) {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    // Packed rows say first how long each one is.
+    let mut longs = Vec::new();
+    if packed {
+        let mut all = vec![0u8; channels * tall * if big { 4 } else { 2 }];
+        file.read_exact(&mut all).ok()?;
+        longs = if big { all.chunks(4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize).collect() } else { all.chunks(2).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize).collect() };
+    }
+    let step = (wide.max(tall) / size.max(64) as usize).max(1);
+    let (w, t) = (wide / step, tall / step);
+    if w == 0 || t == 0 {
+        return None;
+    }
+    let mut sums = vec![0u32; w * t * colours];
+    let (mut row, mut tight) = (vec![0u8; wide], Vec::new());
+    for channel in 0..colours {
+        for y in 0..tall {
+            if packed {
+                tight.resize(*longs.get(channel * tall + y)?, 0);
+                file.read_exact(&mut tight).ok()?;
+                unpack(&tight, &mut row);
+            } else {
+                file.read_exact(&mut row).ok()?;
+            }
+            if y / step >= t {
+                continue;
+            }
+            let line = &mut sums[(y / step) * w * colours..];
+            for x in 0..w * step {
+                line[(x / step) * colours + channel] += row[x] as u32;
+            }
+        }
+    }
+    let area = (step * step) as u32;
+    let mut data = vec![255u8; w * t * 4];
+    for i in 0..w * t {
+        let at = |c: usize| (sums[i * colours + c.min(colours - 1)] / area) as u8;
+        (data[i * 4], data[i * 4 + 1], data[i * 4 + 2]) = (at(2), at(1), at(0));
+    }
+    Some(crate::convert::Pixels { width: w as u32, height: t as u32, data, dpi: 96. })
+}
+
+/// A row as Photoshop packs it: a count, then either that many bytes as they are or one byte that many times.
+fn unpack(tight: &[u8], row: &mut [u8]) {
+    let (mut at, mut to) = (0, 0);
+    while at < tight.len() && to < row.len() {
+        let n = tight[at] as i8;
+        at += 1;
+        if n >= 0 {
+            let many = (n as usize + 1).min(tight.len() - at).min(row.len() - to);
+            row[to..to + many].copy_from_slice(&tight[at..at + many]);
+            (at, to) = (at + many, to + many);
+        } else if n != -128 {
+            let many = (1 - n as isize) as usize;
+            let many = many.min(row.len() - to);
+            if let Some(&b) = tight.get(at) {
+                row[to..to + many].fill(b);
+            }
+            (at, to) = (at + 1, to + many);
+        }
+    }
+}
+
 /// A page on white paper with a thin edge, as the picture of its file.
 fn paper(page: crate::convert::Pixels, p: &mut Picture) {
     let (w, t) = (page.width as usize, page.height as usize);
@@ -218,8 +325,11 @@ fn fetch(want: &Wanted, p: &mut Picture) {
                 Err(_) => {}
             }
         } else if kind == ".psd" || kind == ".psb" {
-            if let Some(small) = inside_psd(&want.path) {
-                paper(small, p);
+            // For the large look the picture itself is read, as Photoshop last saved it; for an icon the small
+            // one Photoshop keeps ready is enough.
+            let whole = if want.size > 256 { whole_psd(&want.path, want.size as u32) } else { None };
+            if let Some(picture) = whole.or_else(|| inside_psd(&want.path)) {
+                paper(picture, p);
             }
         }
         if !p.pixels.is_empty() {

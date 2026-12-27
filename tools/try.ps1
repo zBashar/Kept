@@ -119,6 +119,7 @@ Keys "^l"; Keys "c:\real{ENTER}" 2500; Shot "real-list"; Keys "^+2" 5000; Shot "
 Keys "report" 1500; Keys " " 3500; Shot "real-look-pdf"; Keys "{DOWN}" 2500; Shot "real-look-pdf-wide"; Keys "{ESC}" 1500
 Keys "logo" 1500; Keys " " 3500; Shot "real-look-ai"; Keys "{ESC}" 1500
 Keys "cover" 1500; Keys " " 3500; Shot "real-look-psd"; Keys "{ESC}" 1500
+Keys "poster" 1500; Keys " " 3500; Shot "real-look-psd-tall"; Keys "{ESC}" 1500
 Keys "locked" 1500; Keys " " 3500; Shot "real-look-locked"; Keys "{ESC}" 1500
 Keys "torn" 1500; Keys " " 3500; Shot "real-look-torn"; Keys "{ESC}" 1500
 Keys "^+6" 1500; Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the real files: $($p.MainWindowTitle)"
@@ -307,8 +308,19 @@ $ask = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`""
 "TREE of the asking program"; [St]::Tree([St]::FindWindow("#32770", "Save As")) -split "`n" | Where-Object { $_ -like "*shown=True*" }
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Select-Object -Last 12 | ForEach-Object { "TRACE $_" }
 Check (Small) "a window with a tick box, round buttons, a field and a list goes through Kept"
+# Kept writes where each of the program's options stands on the screen; they are pressed there, as a person would.
+function Options { @(Get-Content "$env:TEMP\kept-dialogs.txt" | Where-Object { $_ -match " EXTRA " } | Select-Object -Last 9 | ForEach-Object { if ($_ -match "EXTRA (\w+) (-?\d+) (-?\d+) \[(.*)\]") { [pscustomobject]@{ Kind = $Matches[1]; X = [int]$Matches[2]; Y = [int]$Matches[3]; Text = $Matches[4] } } }) }
+function Press($kind, $text, $which = 0) { $o = @(Options | Where-Object { $_.Kind -eq $kind -and ($text -eq "" -or $_.Text -eq $text) })[$which]; if ($o) { Click $o.X $o.Y 1500 } else { "no option $kind $text $which"; $script:fails++ } }
+Options | ForEach-Object { "OPTION $($_.Kind) $($_.X) $($_.Y) [$($_.Text)]" }
+Check (@(Options).Count -eq 9) "all the program's options show in Kept: kinds of file, tick box, two round choices, field and list, each with its words"
+Press "Check" "Use artboards"; Press "Radio" "Range"
+Press "Field" ""; Keys "^a" 300; Keys "second" 500
+Press "Combo" "" 1; Keys "{HOME}{DOWN}{DOWN}{ENTER}" 1500
+Press "Combo" "" 0; Keys "{HOME}{DOWN}{ENTER}" 1500; Shot "pick-asks-chosen"
 Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Shot "pick-asks-there"; Keys "^s" 5000
-"ASKED " + (Get-Content $asked -ErrorAction SilentlyContinue)
+$said = "$(Get-Content $asked -ErrorAction SilentlyContinue)"; "ASKED $said"
+Check ($said -like "tick=True round=2 field=second list=3 *") "the program saves with every choice made in Kept: the tick, the round choice, the field and the list"
+Check ($said -like "*path=$work\drawing.jpg kind=2 *") "and with the kind of file chosen in Kept, the name following it"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force
 # A browser has plain windows: Kept comes for saving a page and for choosing a file to send.
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1

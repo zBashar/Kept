@@ -84,3 +84,41 @@ resource = b"8BIM" + struct.pack(">H", 1036) + b"\0\0" + struct.pack(">I", len(t
 r, g, b = art.split()
 psd = b"8BPS" + struct.pack(">H6xHIIHH", 1, 3, t, w, 8, 3) + struct.pack(">I", 0) + struct.pack(">I", len(resource)) + resource + struct.pack(">I", 0) + struct.pack(">H", 0) + r.tobytes() + g.tobytes() + b.tobytes()
 open(f"{out}/Cover.psd", "wb").write(psd)
+
+# The same kind of file as Photoshop mostly writes it: rows packed, here a poster taller than wide.
+w, t = 600, 900
+art = Image.new("RGB", (w, t), (18, 18, 28))
+d = ImageDraw.Draw(art)
+d.rectangle((60, 60, 540, 420), fill=(250, 82, 82))
+d.ellipse((150, 480, 450, 780), fill=(255, 212, 59))
+ar = words("ملصق", 120, (255, 255, 255))
+art.paste(ar, (w - 60 - ar.width, 90), ar)
+
+
+def pack(row):
+    out, i = bytearray(), 0
+    while i < len(row):
+        run = 1
+        while i + run < len(row) and run < 128 and row[i + run] == row[i]:
+            run += 1
+        if run > 1:
+            out += bytes([257 - run, row[i]])
+            i += run
+        else:
+            j = i
+            while j < len(row) and j - i < 128 and (j + 1 >= len(row) or row[j + 1] != row[j]):
+                j += 1
+            out += bytes([j - i - 1]) + row[i:j]
+            i = j
+    return bytes(out)
+
+
+rows = [pack(ch.tobytes()[y * w:(y + 1) * w]) for ch in art.split() for y in range(t)]
+small = art.resize((107, 160))
+jpeg = io.BytesIO()
+small.save(jpeg, "JPEG", quality=85)
+jpeg = jpeg.getvalue()
+thumb = struct.pack(">IIIIIIHH", 1, 107, 160, (107 * 24 + 31) // 32 * 4, (107 * 24 + 31) // 32 * 4 * 160, len(jpeg), 24, 1) + jpeg
+resource = b"8BIM" + struct.pack(">H", 1036) + b"\0\0" + struct.pack(">I", len(thumb)) + thumb + (b"\0" if len(thumb) % 2 else b"")
+psd = b"8BPS" + struct.pack(">H6xHIIHH", 1, 3, t, w, 8, 3) + struct.pack(">I", 0) + struct.pack(">I", len(resource)) + resource + struct.pack(">I", 0) + struct.pack(">H", 1) + b"".join(struct.pack(">H", len(r)) for r in rows) + b"".join(rows)
+open(f"{out}/Poster.psd", "wb").write(psd)

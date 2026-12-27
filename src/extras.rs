@@ -131,6 +131,10 @@ extern "system" fn look(h: HWND, seen: LPARAM) -> BOOL {
         let mut place = RECT::default();
         _ = GetWindowRect(h, &mut place);
         let mut extra = Extra { h: h.0 as isize, kind: Kind::Label, text: String::new(), on: false, enabled: windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(h).as_bool(), items: Vec::new(), chosen: 0, at: ((place.top + place.bottom) / 2 / 20, place.left) };
+        if boxed {
+            // What Windows keeps in boxes stands in the order the program added it, whatever the boxes' places.
+            extra.at = (1_000_000 + seen.read.extras.len() as i32, 0);
+        }
         match class.as_str() {
             "Static" => {
                 extra.text = words(h);

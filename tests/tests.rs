@@ -1026,10 +1026,46 @@ fn packing_speed(root: &str) {
 }
 
 /// A Save window with a tick box, two round buttons, a field and a list of its own. What comes back is what the
-/// program would save with.
+/// program would save with: read at the moment Save is pressed, as programs do, and once more afterwards.
 fn asks() -> String {
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Shell::*;
+    static AT_SAVE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    fn answers(dialog: &IFileDialog) -> Result<String> {
+        unsafe {
+            let own: IFileDialogCustomize = dialog.cast()?;
+            let field = PWSTR(own.GetEditBoxText(103)?).to_string()?;
+            Ok(format!("tick={} round={} field={field} list={}", own.GetCheckButtonState(101)?.as_bool(), own.GetSelectedControlItem(102)?, own.GetSelectedControlItem(104)?))
+        }
+    }
+    #[implement(IFileDialogEvents)]
+    struct Hears;
+    impl IFileDialogEvents_Impl for Hears_Impl {
+        fn OnFileOk(&self, dialog: Ref<'_, IFileDialog>) -> Result<()> {
+            if let Some(dialog) = dialog.as_ref() {
+                *AT_SAVE.lock().unwrap() = answers(dialog).unwrap_or_else(|e| format!("unreadable: {e}"));
+            }
+            Ok(())
+        }
+        fn OnFolderChanging(&self, _: Ref<'_, IFileDialog>, _: Ref<'_, IShellItem>) -> Result<()> {
+            Ok(())
+        }
+        fn OnFolderChange(&self, _: Ref<'_, IFileDialog>) -> Result<()> {
+            Ok(())
+        }
+        fn OnSelectionChange(&self, _: Ref<'_, IFileDialog>) -> Result<()> {
+            Ok(())
+        }
+        fn OnShareViolation(&self, _: Ref<'_, IFileDialog>, _: Ref<'_, IShellItem>) -> Result<FDE_SHAREVIOLATION_RESPONSE> {
+            Ok(FDESVR_DEFAULT)
+        }
+        fn OnTypeChange(&self, _: Ref<'_, IFileDialog>) -> Result<()> {
+            Ok(())
+        }
+        fn OnOverwrite(&self, _: Ref<'_, IFileDialog>, _: Ref<'_, IShellItem>) -> Result<FDE_OVERWRITE_RESPONSE> {
+            Ok(FDEOR_DEFAULT)
+        }
+    }
     unsafe {
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let run = || -> Result<String> {
@@ -1048,12 +1084,15 @@ fn asks() -> String {
             own.AddControlItem(104, 2, w!("Medium"))?;
             own.AddControlItem(104, 3, w!("High"))?;
             own.SetSelectedControlItem(104, 1)?;
+            dialog.SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: w!("PNG picture"), pszSpec: w!("*.png") }, windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: w!("JPEG picture"), pszSpec: w!("*.jpg") }])?;
+            dialog.SetDefaultExtension(w!("png"))?;
             dialog.SetFileName(w!("drawing.png"))?;
             dialog.SetOkButtonLabel(w!("Export"))?;
+            let hears: IFileDialogEvents = Hears.into();
+            dialog.Advise(&hears)?;
             dialog.Show(None)?;
             let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?.to_string()?;
-            let field = PWSTR(own.GetEditBoxText(103)?).to_string()?;
-            Ok(format!("tick={} round={} field={field} list={} path={path}", own.GetCheckButtonState(101)?.as_bool(), own.GetSelectedControlItem(102)?, own.GetSelectedControlItem(104)?))
+            Ok(format!("{} path={path} kind={} afterwards: {}", AT_SAVE.lock().unwrap(), dialog.GetFileTypeIndex()?, answers(&dialog.cast()?).unwrap_or_else(|e| format!("unreadable: {e}"))))
         };
         run().unwrap_or_else(|e| format!("closed: {e}"))
     }

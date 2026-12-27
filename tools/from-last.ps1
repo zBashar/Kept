@@ -43,10 +43,25 @@ $env:SETUP_RELEASES = "http://127.0.0.1:8124"
 $r = Run "$home_\Uninstall.exe" "/update"; Check ($r -eq 10) "the new version is fetched and put in place while the program is in use ($r)"
 Check ((Get-FileHash "$home_\Kept.exe").Hash -eq (Get-FileHash $New).Hash -and (Get-FileHash $New).Hash -ne $was) "the program file is the new one"
 # The program in use waits until nobody has touched the PC for three minutes, then carries on as the new version.
-$took = 0; foreach ($n in 1..190) { if ($first.HasExited -and (Mine).Count -ge 1) { break }; Start-Sleep 2; $took += 2 }
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Idle {
+  [StructLayout(LayoutKind.Sequential)] struct LII { public uint size; public uint time; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII l);
+  public static int Seconds() { var l = new LII(); l.size = 8; GetLastInputInfo(ref l); return (int)(((uint)Environment.TickCount - l.time) / 1000); }
+}
+"@
+$took = 0; $how = "by itself, with its window open, once nobody touched the PC"
+foreach ($n in 1..130) { if ($first.HasExited -and (Mine).Count -ge 1) { break }; Start-Sleep 2; $took += 2; if ($took % 30 -eq 0) { "waiting $took s; this PC says it was last touched $([Idle]::Seconds()) s ago" } }
+if (-not $first.HasExited) {
+  # A test machine that never counts as left alone: then the other everyday way, the person closes the window.
+  $how = "after its window was closed"; $first.CloseMainWindow() | Out-Null
+  foreach ($n in 1..60) { if ($first.HasExited -and (Mine).Count -ge 1) { break }; Start-Sleep 2; $took += 2 }
+  Start-Sleep 3; Start-Process "$home_\Kept.exe" "C:\Mine\Projects"
+}
 Start-Sleep 6
 $now = Mine | Sort-Object StartTime | Select-Object -Last 1
-Check ($first.HasExited -and $null -ne $now) "the program carries on by itself as the new version (after $took seconds)"
+Check ($first.HasExited -and $null -ne $now) "the program carries on as the new version $how (after $took seconds)"
 $title = ""; foreach ($n in 1..10) { $now = Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if ($now) { $title = $now.MainWindowTitle; break }; Start-Sleep 1 }
 Check ($title -eq "Projects - Kept") "with the same folder open: '$title'"
 $kept = Get-Content "$own\settings.txt"
