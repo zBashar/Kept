@@ -150,8 +150,6 @@ fn plain_folder(path: &str) -> bool {
 }
 
 pub(crate) const SLIDE_PANE: usize = 9001;
-/// From here on one for each tab, by its number.
-const SLIDE_TAB: usize = 100_000;
 const SLIDE_LOOK: usize = 9002;
 
 thread_local! {
@@ -176,6 +174,12 @@ fn free_on(path: &str) -> Option<u64> {
         }
         f.2
     })
+}
+
+/// A button while it is held: it gives way a little, around its middle.
+fn pressed(r: Rect) -> Rect {
+    let part = (1. - crate::rules::motion::PRESSED) / 2.;
+    r.inset(r.w() * part, r.h() * part)
 }
 
 impl Window {
@@ -477,9 +481,6 @@ impl Window {
 
     /// How much the mouse is on something, from 0 to 1. It rises and falls softly when the small animations are on.
     pub(crate) fn warm(&self, hot: Hot, index: usize) -> f32 {
-        if !self.lively {
-            return if self.is(hot, index) { 1. } else { 0. };
-        }
         let v = self.glow.borrow().get(&(hot, index)).copied().unwrap_or(0.);
         v * v * (3. - 2. * v)
     }
@@ -508,11 +509,11 @@ impl Window {
         let held = over && self.pressed_zone.hot == what;
         let warm = if enabled { self.warm(what, 0) } else { 0. };
         if held || on {
-            self.canvas.fill(r, if held { look.press } else { look.hover }, look.radius);
+            self.canvas.fill(if held { pressed(r) } else { r }, if held { look.press } else { look.hover }, look.radius);
         } else if warm > 0. {
             self.canvas.fill(r, alpha(look.hover, look.hover.a * warm), look.radius);
         }
-        self.canvas.icon(glyph, r, 16., if !enabled { look.faint } else if on { look.accent } else { look.text });
+        self.canvas.icon(glyph, r, if held { 16. * crate::rules::motion::PRESSED } else { 16. }, if !enabled { look.faint } else if on { look.accent } else { look.text });
         if enabled {
             self.add(what, r, 0, tip);
         }
@@ -523,7 +524,8 @@ impl Window {
         let r = rect(*x, y, *x + 34. + text + if arrow { 24. } else { 10. }, y + BUTTON);
         let look = &self.look;
         if self.hot.hot == what {
-            self.canvas.fill(r, if self.pressed_zone.hot == what { look.press } else { look.hover }, look.radius);
+            let held = self.pressed_zone.hot == what;
+            self.canvas.fill(if held { pressed(r) } else { r }, if held { look.press } else { look.hover }, look.radius);
         }
         self.canvas.icon(glyph, rect(*x + 4., y, *x + 32., y + BUTTON), 16., if what == Hot::New { look.accent } else { look.text });
         self.canvas.text(label, rect(*x + 34., y, *x + 36. + text, y + BUTTON), Font::Body, look.text);
@@ -563,7 +565,7 @@ impl Window {
         self.painted = now;
         self.moving.set(false);
         let open = if self.preview { 1. } else { 0. };
-        self.slide(SLIDE_PANE, open, open, 0.18);
+        self.slide(SLIDE_PANE, open, open, if self.preview { crate::rules::motion::PANEL } else { crate::rules::motion::PANEL_OUT });
         self.frame += 1;
         self.tidy_pick();
         self.canvas.mirror(arabic(), self.width);
@@ -597,17 +599,19 @@ impl Window {
             self.moving.set(true);
         }
         // What the mouse is over lights up over a few frames, and what it left fades a little slower.
-        self.lively = true;
+        if self.frame % 120 == 1 {
+            self.lively = crate::rules::animations();
+        }
         {
             let mut glow = self.glow.borrow_mut();
             let key = (self.hot.hot, self.hot.index);
-            if self.lively && key.0 != Hot::None {
+            if key.0 != Hot::None {
                 glow.entry(key).or_insert(0.);
             }
             let mut busy = false;
             glow.retain(|k, v| {
                 let to = if *k == key { 1. } else { 0. };
-                let step = passed * if to > *v { 11. } else { 6. };
+                let step = passed / if to > *v { crate::rules::motion::HOVER } else { crate::rules::motion::HOVER_OUT };
                 if (to - *v).abs() <= step {
                     *v = to;
                 } else {
@@ -616,9 +620,7 @@ impl Window {
                 }
                 *v > 0.
             });
-            if !self.lively {
-                glow.clear();
-            } else if busy {
+            if busy {
                 self.moving.set(true);
             }
         }
@@ -640,7 +642,7 @@ impl Window {
         }
         if self.looking {
             // The look at a file comes out of the dark softly, in a seventh of a second.
-            let shown = self.slide(SLIDE_LOOK, 1., 0., 0.14);
+            let shown = self.slide(SLIDE_LOOK, 1., 0., crate::rules::motion::SMALL);
             if shown < 1. {
                 self.canvas.veil(rect(0., 0., self.width, self.height), shown);
             }
@@ -688,8 +690,8 @@ impl Window {
         let each = (room / self.tabs.len() as f32).clamp(TAB_LEAST, TAB);
         let mut x = start;
         for (i, t) in self.tabs.iter().enumerate() {
-            // A new tab grows out of the row. Those that are there when the window opens just are.
-            let grown = self.slide(SLIDE_TAB + t.id, 1., if self.frame < 3 { 1. } else { 0. }, 0.13);
+            // A tab is simply there: it is opened by a key far too often to put on a show.
+            let grown = 1f32;
             let r = rect(x, 8., (x + each * grown).min(start + room), TITLE);
             if r.w() < 40. && grown == 1. {
                 break;
@@ -1084,8 +1086,9 @@ impl Window {
 
         c.push(g.area.inset(1., 1.));
         // The files of a folder just opened come in softly, quick at first: over in an eighth of a second.
-        let age = ticks().wrapping_sub(t.arrived) as f32 / 130.;
-        let veiled = self.lively && age < 1.;
+        // A folder that is opened is there at once: nothing done all day long fades or moves.
+        let age = 1f32;
+        let veiled = false;
         if veiled {
             c.veil(g.area, 1. - (1. - age).powi(3));
             self.moving.set(true);

@@ -289,7 +289,7 @@ impl Window {
         let Some(sheet) = &self.sheet else { return };
         let wide = WIDE.min(self.width - 40.);
         // It comes in from the edge it belongs to, quick at first, and is there in a fifth of a second.
-        let shown = self.slide(SLIDE_SHEET, 1., 0., 0.2);
+        let shown = self.slide(SLIDE_SHEET, 1., 0., crate::rules::motion::PANEL);
         let aside = (1. - shown) * 36.;
         let all = rect(self.width - wide + aside, TITLE, self.width + aside, self.height);
         if shown < 1. {

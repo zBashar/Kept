@@ -26,6 +26,7 @@ pub mod menus;
 pub mod paint;
 pub mod peek;
 pub mod pictures;
+pub mod rules;
 pub mod settings;
 pub mod share;
 pub mod sheet;

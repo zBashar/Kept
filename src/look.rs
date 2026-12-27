@@ -304,8 +304,8 @@ impl Look {
             selected_hover: alpha(accent, if dark { 0.28 } else { 0.2 }),
             row: [26., 32., 38.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
             place: [28., 32., 37.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
-            radius: if kashkool { 0. } else if frost { 8. } else if mac { 7. } else if aero { 5. } else { 4. },
-            panel_radius: if kashkool { 0. } else if frost { 14. } else if mac { 12. } else { 8. },
+            radius: if kashkool { 0. } else if frost || mac { crate::rules::corner::CARD } else { crate::rules::corner::CONTROL },
+            panel_radius: if kashkool { 0. } else if frost || mac { crate::rules::corner::SHEET } else { crate::rules::corner::CARD },
         };
         if frost {
             // The glass keeps the colours behind it, soft, under a calm tint. What one reads lies on a solid sheet.
@@ -533,10 +533,10 @@ impl Canvas {
             Result::Ok(f)
         };
         *self.fonts.borrow_mut() = vec![
-            make(&[own, "Segoe UI Variable Text"], 13.5, DWRITE_FONT_WEIGHT_NORMAL)?,
-            make(&[own, "Segoe UI Variable Text"], 13.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
-            make(&[own, "Segoe UI Variable Small"], 12., DWRITE_FONT_WEIGHT_NORMAL)?,
-            make(&[own, "Segoe UI Variable Display"], 20., DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+            make(&[own, "Segoe UI Variable Text"], crate::rules::text::BODY, DWRITE_FONT_WEIGHT_NORMAL)?,
+            make(&[own, "Segoe UI Variable Text"], crate::rules::text::BODY, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+            make(&[own, "Segoe UI Variable Small"], crate::rules::text::SMALL, DWRITE_FONT_WEIGHT_NORMAL)?,
+            make(&[own, "Segoe UI Variable Display"], crate::rules::text::TITLE, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
         ];
         self.widths.borrow_mut().clear();
         self.laid.borrow_mut().clear();
