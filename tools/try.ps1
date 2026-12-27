@@ -266,15 +266,21 @@ Set-Content "$work\chosen in kept.txt" "this came through Kept"
 function Small { $h = [St]::GetForegroundWindow(); $r = New-Object St+RECT; [St]::GetWindowRect($h, [ref]$r) | Out-Null; $t = New-Object Text.StringBuilder 300; [St]::GetWindowText($h, $t, 300) | Out-Null; "$t" -like "* - Kept" -and ($r.Right - $r.Left) -le 980 -and ($r.Bottom - $r.Top) -le 660 -and $r.Left -gt 0 -and $r.Top -gt 0 }
 $env:KEPT_TRACE = "1"
 $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
-# A program with an option of its own in the window (Notepad has "Encoding"): Kept cannot show that yet, so the window
-# of Windows stays, in sight, and nothing of it is lost.
+# A program with options of its own in the window (Notepad has "Encoding" and kinds of file): Kept shows them in its
+# own small window, and a choice made there is the one the program saves with.
 $np = Start-Process notepad -PassThru; Start-Sleep 4; Front ($np.MainWindowHandle) | Out-Null; Start-Sleep 1
-Keys "^o" 7000; Shot "pick-own"
-"TREE of Notepad's Open"; [St]::Tree([St]::FindWindow("#32770", "Open")) -split "`n" | Where-Object { $_ -like "*in=#32770*" -and $_ -like "*shown=True*" }
+Keys "saved through Kept" 500; Keys "^s" 8000; Shot "pick-own"
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
-$front = [St]::FindWindow("#32770", "Open"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
-Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and -not (Small)) "a window with the program's own options stays with Windows, in sight at $($place.Left), $($place.Top)"
-Keys "{ESC}" 1500; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+Check (Small) "a window with the program's own options goes through Kept too"
+Keys "^a" 300; Keys "own options.txt" 500; Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500
+# The list under "Encoding" opens as a menu: the third line down from the first is UTF-16 LE.
+if ($env:KEPT_ENCODING_AT) { $xy = $env:KEPT_ENCODING_AT -split ","; Click ([int]$xy[0]) ([int]$xy[1]) 1500; Shot "pick-own-list"; Keys "{HOME}{DOWN}{DOWN}{ENTER}" 1500 }
+Shot "pick-own-chosen"; Keys "^s" 5000; Shot "pick-own-saved"
+$bytes = if (Test-Path "$work\own options.txt") { [IO.File]::ReadAllBytes("$work\own options.txt") } else { @() }
+"OWN saved: $($bytes.Count) bytes, begins $(($bytes | Select-Object -First 4 | ForEach-Object { $_.ToString('X2') }) -join ' ')"
+Check ($bytes.Count -gt 0) "the program saves under the name and in the folder chosen in Kept"
+if ($env:KEPT_ENCODING_AT) { Check ($bytes.Count -gt 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) "and with the encoding chosen in Kept" }
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 # A browser has plain windows: Kept comes for saving a page and for choosing a file to send.
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 [IO.File]::WriteAllText("$work\page.html", "<html><head><meta charset='utf-8'><title>$([char]0x635)$([char]0x641)$([char]0x62D)$([char]0x629) Kept</title></head><body><input type='file' id='f' autofocus></body></html>", [Text.Encoding]::UTF8)

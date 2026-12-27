@@ -412,4 +412,5 @@ const ARABIC: &[(&str, &str)] = &[
     ("Up to date", "محدَّث"),
     ("Try again", "إعادة المحاولة"),
     ("Checking…", "جارٍ البحث…"),
+    ("Save as type:", "حفظ بنوع:"),
 ];

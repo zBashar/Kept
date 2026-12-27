@@ -22,6 +22,9 @@ pub struct Pick {
     pub program: String,
     /// The program wants to save: Kept then also asks for the name, so the window of Windows is not needed at all.
     pub save: bool,
+    /// What the program added to its window, and the word on its own button.
+    pub extras: Vec<crate::extras::Extra>,
+    pub button: String,
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -179,8 +182,10 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
         let h = HWND(h as *mut _);
         for _ in 0..60 {
             if is_file_window(h) {
-                if has_extras(h) {
-                    trace("the program has options of its own in it: left to Windows");
+                // What the program added (a kind of file, tick boxes, a field) Kept shows too. Only a part it does
+                // not understand keeps the window with Windows.
+                if has_extras(h) && !crate::extras::understood(h) {
+                    trace("the program has options in it that Kept cannot show: left to Windows");
                     return;
                 }
                 put_away(h);
@@ -282,7 +287,8 @@ pub fn offer(dialog: HWND) {
     let Some(window) = made else { return bring_back(dialog) };
     TAKEN.store(dialog.0 as isize, Ordering::Relaxed);
     with(window.hwnd(), |w| {
-        w.pick = Some(Pick { dialog: dialog.0 as isize, program, save });
+        let read = crate::extras::read(dialog);
+        w.pick = Some(Pick { dialog: dialog.0 as isize, program, save, extras: read.extras, button: read.button });
         w.save_window = save;
         if save {
             // As in the window of Windows: the name is ready to be typed over, up to its ending.
@@ -365,11 +371,60 @@ impl Window {
     pub(crate) fn paint_pick(&self) {
         let (c, look) = (&self.canvas, &self.look);
         let Some(pick) = &self.pick else { return };
-        let r = rect(0., self.height - STATUS - 52., self.width, self.height - STATUS);
+        let r = rect(0., self.height - STATUS - self.pick_tall(), self.width, self.height - STATUS);
         c.fill(r, look.card, 0.);
         c.fill(rect(r.l, r.t, r.r, r.t + 1.), look.field_line, 0.);
+        // What the program added to its own window, in the same order: the kind of file, tick boxes, choices, fields.
+        for (i, (extra, place)) in pick.extras.iter().zip(self.extras_places().0).enumerate() {
+            use crate::extras::Kind;
+            let place = rect(place.l, r.t + place.t, place.r, r.t + place.b);
+            let ink = if extra.enabled { look.text } else { look.faint };
+            let (middle, over) = ((place.t + place.b) / 2., extra.enabled && self.is(Hot::Pick, 10 + i));
+            match extra.kind {
+                Kind::Label => c.text_in(&extra.text, place, Font::Body, ink, Align::Left, false),
+                Kind::Check | Kind::Radio => {
+                    let mark = rect(place.l, middle - 8., place.l + 16., middle + 8.);
+                    let round = if extra.kind == Kind::Radio { 8. } else { crate::rules::corner::CONTROL };
+                    if extra.on && extra.kind == Kind::Check {
+                        c.fill(mark, if extra.enabled { look.accent } else { look.faint }, round);
+                        c.icon(glyph::CHECK, mark, 10., look.on_accent);
+                    } else {
+                        c.fill(mark, if over { look.hover } else { look.field }, round);
+                        c.stroke(mark, if over { look.dim } else { look.faint }, round, 1.);
+                        if extra.on {
+                            c.fill(mark.inset(4., 4.), if extra.enabled { look.accent } else { look.faint }, 4.);
+                        }
+                    }
+                    c.text_in(&extra.text, rect(place.l + 24., place.t, place.r, place.b), Font::Body, ink, Align::Left, false);
+                }
+                Kind::Combo => {
+                    self.text_box(place, false, over);
+                    c.text_in(extra.items.get(extra.chosen).map_or("", |s| s.as_str()), rect(place.l + 10., place.t, place.r - 28., place.b), Font::Body, ink, Align::Left, false);
+                    c.icon(glyph::CHEVRON_DOWN, rect(place.r - 26., place.t, place.r - 6., place.b), 9., look.dim);
+                }
+                Kind::Field => {
+                    let editing = self.field == Some(Which::Extra) && self.extra_at == i;
+                    self.text_box(place, editing, over);
+                    let inner = rect(place.l + 8., place.t + 1., place.r - 6., place.b - 1.);
+                    if editing {
+                        self.extra_text.draw(c, look, inner, self.active, "");
+                    } else {
+                        c.text_in(&extra.text, inner, Font::Body, ink, Align::Left, false);
+                    }
+                }
+            }
+            if extra.kind != Kind::Label && extra.enabled {
+                self.add(Hot::Pick, place, 10 + i, "");
+            }
+        }
+        let r = rect(r.l, r.b - 52., r.r, r.b);
+        // The button says what the program's own button says: "Export" stays "Export".
+        let does: &str = match pick.button.to_lowercase().as_str() {
+            "" | "save" | "open" => if pick.save { tr("Save") } else { tr("Open") },
+            _ => &pick.button,
+        };
         let mut right = r.r - 14.;
-        for (id, label) in [(1, tr("Cancel")), (0, if pick.save { tr("Save") } else { tr("Open") })] {
+        for (id, label) in [(1, tr("Cancel")), (0, does)] {
             let wide = (c.measure(label, Font::Body) + 28.).max(86.);
             let button = rect(right - wide, r.t + 10., right, r.b - 10.);
             c.fill(button, if id == 0 { look.accent } else if self.is(Hot::Pick, id) { look.hover } else { look.field }, look.radius);
@@ -392,9 +447,144 @@ impl Window {
         }
     }
 
+    /// The room the bar of the small window takes at the bottom: its buttons, and above them a row for each row of
+    /// what the program added.
+    pub(crate) fn pick_tall(&self) -> f32 {
+        match &self.pick {
+            None => 0.,
+            Some(pick) if pick.extras.is_empty() => 52.,
+            Some(_) => 52. + 6. + self.extras_places().1 * 36.,
+        }
+    }
+
+    /// Where each addition of the program stands in the bar, from the bar's top edge, and how many rows they take.
+    /// A label stays in the row of what it names.
+    fn extras_places(&self) -> (Vec<Rect>, f32) {
+        use crate::extras::Kind;
+        let Some(pick) = &self.pick else { return (Vec::new(), 0.) };
+        let c = &self.canvas;
+        let wide = |e: &crate::extras::Extra| match e.kind {
+            Kind::Label => c.measure(&e.text, Font::Body) + 2.,
+            Kind::Check | Kind::Radio => c.measure(&e.text, Font::Body) + 26.,
+            Kind::Combo => (e.items.iter().map(|i| c.measure(i, Font::Body)).fold(0., f32::max) + 44.).clamp(120., (self.width - 28.).min(320.)),
+            Kind::Field => 110.,
+        };
+        let (mut places, mut x, mut row) = (Vec::new(), 14f32, 0f32);
+        for (i, e) in pick.extras.iter().enumerate() {
+            let w = wide(e);
+            // A label and the thing after it go to the next row together.
+            let with_next = if e.kind == Kind::Label { pick.extras.get(i + 1).map_or(0., |n| 8. + wide(n)) } else { 0. };
+            if x > 14. && x + w + with_next > self.width - 14. {
+                (x, row) = (14., row + 1.);
+            }
+            places.push(rect(x, 8. + row * 36., x + w, 8. + row * 36. + 28.));
+            x += w + if e.kind == Kind::Label { 8. } else { 20. };
+        }
+        (places, row + 1.)
+    }
+
+    pub(crate) fn extra_is_field(&self, i: usize) -> bool {
+        self.pick.as_ref().and_then(|p| p.extras.get(i)).is_some_and(|e| e.kind == crate::extras::Kind::Field)
+    }
+
+    /// Typing begins in a field of the program.
+    pub(crate) fn extra_edit(&mut self, i: usize) {
+        if self.field == Some(Which::Extra) && self.extra_at == i {
+            return;
+        }
+        self.focus(None);
+        let text = self.pick.as_ref().and_then(|p| p.extras.get(i)).map(|e| e.text.clone()).unwrap_or_default();
+        self.extra_text.set(&text, true);
+        self.extra_at = i;
+        self.focus(Some(Which::Extra));
+    }
+
+    /// What was typed goes into the program's own field.
+    pub(crate) fn extra_flush(&mut self) {
+        let text = self.extra_text.text();
+        if let Some(e) = self.pick.as_mut().and_then(|p| p.extras.get_mut(self.extra_at)) {
+            crate::extras::write(e.h, &text);
+            e.text = text;
+        }
+    }
+
+    /// The program may have changed other parts in answer to a change: they are read once more.
+    fn extras_again(&mut self) {
+        let Some(pick) = self.pick.as_mut() else { return };
+        let read = crate::extras::read(HWND(pick.dialog as *mut _));
+        if read.known {
+            pick.extras = read.extras;
+        }
+        self.redraw();
+    }
+
+    /// A press on one of the program's additions: a tick box and a choice are pressed there, a list opens here.
+    pub(crate) fn extra_click(&mut self, i: usize) {
+        use crate::extras::Kind;
+        let Some(extra) = self.pick.as_ref().and_then(|p| p.extras.get(i)).cloned() else { return };
+        match extra.kind {
+            Kind::Check => {
+                crate::extras::tick(extra.h, !extra.on, true);
+                self.extras_again();
+            }
+            Kind::Radio => {
+                // Of the choices standing together only one is ticked: the others around it lose theirs first.
+                let all = self.pick.as_ref().map(|p| p.extras.clone()).unwrap_or_default();
+                let radio = |k: usize| all.get(k).is_some_and(|e| e.kind == Kind::Radio);
+                let (mut first, mut last) = (i, i);
+                while first > 0 && radio(first - 1) {
+                    first -= 1;
+                }
+                while radio(last + 1) {
+                    last += 1;
+                }
+                for k in (first..=last).filter(|k| *k != i) {
+                    crate::extras::tick(all[k].h, false, false);
+                }
+                crate::extras::tick(extra.h, true, true);
+                self.extras_again();
+            }
+            Kind::Combo => {
+                let lines: Vec<crate::shell::Line> = extra.items.iter().enumerate().map(|(k, text)| crate::shell::check(3000 + k as u32, text, k == extra.chosen)).collect();
+                let place = self.extras_places().0.get(i).copied().unwrap_or_default();
+                let at = self.to_screen(dot(place.l, self.height - STATUS - self.pick_tall() + place.b + 2.));
+                self.later(move |h| {
+                    let id = crate::shell::popup(h, &lines, at);
+                    if id >= 3000 {
+                        with(h, |w| w.extra_choose(i, (id - 3000) as usize));
+                    }
+                });
+            }
+            Kind::Field | Kind::Label => {}
+        }
+    }
+
+    fn extra_choose(&mut self, i: usize, line: usize) {
+        let Some(pick) = self.pick.as_ref() else { return };
+        let Some(extra) = pick.extras.get(i) else { return };
+        let (dialog, save) = (HWND(pick.dialog as *mut _), pick.save);
+        crate::extras::choose(extra.h, line);
+        self.extras_again();
+        // Another kind of file gives the name another ending in the program's window: the name here follows.
+        if save && let Some(field) = name_field(dialog) {
+            let mut text = [0u16; 520];
+            let mut length = 0;
+            unsafe { _ = SendMessageTimeoutW(field, WM_GETTEXT, WPARAM(text.len()), LPARAM(text.as_mut_ptr() as isize), SMTO_ABORTIFHUNG, 2000, Some(&mut length)) };
+            let theirs = String::from_utf16_lossy(&text[..length.min(text.len())]);
+            let (ending, mine) = (extension_of(leaf(&theirs)).to_string(), self.save_name.text());
+            if !ending.is_empty() && !mine.is_empty() && !extension_of(&mine).eq_ignore_ascii_case(&ending) {
+                self.save_name.set(&format!("{}{ending}", stem(&mine)), false);
+            }
+        }
+        self.redraw();
+    }
+
     /// The button "Open": the file that is selected, or else the folder that is open (which is what a program that
     /// asks for a folder, or an older Save window, wants).
     pub fn pick_open(&mut self) {
+        if self.field == Some(Which::Extra) {
+            self.focus(None); // what was typed in a field of the program goes there first
+        }
         let chosen = self.tab().selected();
         match chosen.first() {
             Some(path) if is_folder(path) => {
@@ -425,6 +615,9 @@ impl Window {
 
     /// Hands the chosen file or folder to the program that asked, or goes back to its own window.
     pub fn answer_pick(&mut self, path: Option<&str>) {
+        if self.field == Some(Which::Extra) {
+            self.focus(None); // what was typed in a field of the program goes there first
+        }
         let Some(pick) = self.pick.take() else { return };
         if self.field == Some(Which::Save) {
             self.focus(None);
@@ -450,6 +643,9 @@ impl Window {
     /// Saves under the name in the strip, in the folder that is open. The window of Windows gets the whole path and
     /// its own Save button is pressed: what it then has to ask, such as whether to replace a file, it asks itself.
     pub fn answer_save(&mut self) {
+        if self.field == Some(Which::Extra) {
+            self.focus(None); // what was typed in a field of the program goes there first
+        }
         let (folder, name) = (self.tab().path.clone(), self.save_name.text().trim().to_string());
         if folder.is_empty() || self.tab().packed || !self.tab().query.is_empty() {
             return self.say(tr("Open the folder to save in first."), false);

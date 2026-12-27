@@ -15,6 +15,7 @@ pub mod dialogs;
 pub mod download;
 pub mod drop;
 pub mod explorer;
+pub mod extras;
 pub mod field;
 pub mod files;
 pub mod index;

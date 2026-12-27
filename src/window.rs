@@ -230,6 +230,8 @@ pub enum Which {
     Rename,
     /// The name a program's file is saved under, in the strip at the bottom.
     Save,
+    /// A field the program added to its Open or Save window, shown in Kept's bar.
+    Extra,
 }
 
 pub struct Cached {
@@ -292,6 +294,9 @@ pub struct Window {
     pub search: Field,
     pub rename: Field,
     pub save_name: Field,
+    /// The field of the program that is being typed in, and which one of its additions that is.
+    pub extra_text: Field,
+    pub extra_at: usize,
     /// A small window that is only there to choose a file for another program. It closes when that is done.
     pub small: bool,
     /// It was made for saving. Where something was saved is not where the next file to open is looked for.
@@ -603,6 +608,8 @@ impl Window {
                 search: Field::default(),
                 rename: Field::default(),
                 save_name: Field::default(),
+                extra_text: Field::default(),
+                extra_at: 0,
                 small,
                 save_window: false,
                 field: None,
@@ -1994,6 +2001,9 @@ impl Window {
         if self.field == Some(Which::Rename) && which != self.field {
             self.end_rename(true);
         }
+        if self.field == Some(Which::Extra) && which != self.field {
+            self.extra_flush();
+        }
         self.field = which;
         let blink = unsafe { GetCaretBlinkTime() };
         if which.is_some() && blink != 0 && blink != u32::MAX { self.timer(T_BLINK, blink) } else { self.stop_timer(T_BLINK) }
@@ -2006,6 +2016,7 @@ impl Window {
             Which::Search => Some(&mut self.search),
             Which::Rename => Some(&mut self.rename),
             Which::Save => Some(&mut self.save_name),
+            Which::Extra => Some(&mut self.extra_text),
         }
     }
 

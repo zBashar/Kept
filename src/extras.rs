@@ -1,0 +1,206 @@
+//! What a program put into its Open or Save window besides the file list: the kind of file to save as, an encoding,
+//! tick boxes such as "Use Artboards", a choice between "All" and "Range", a field for the range.
+//! Kept reads them once when the window shows and once after each change it makes itself, shows them in its own small
+//! window, and passes every change to the real control with the messages Windows has for that. Nothing is put into
+//! the program, and its window is never watched. A part Kept does not understand makes the whole window stay with
+//! Windows: a file is never saved with a choice nobody saw.
+use windows::Win32::Foundation::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::BOOL;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Label,
+    Check,
+    Radio,
+    Combo,
+    Field,
+}
+
+#[derive(Clone, Debug)]
+pub struct Extra {
+    pub h: isize,
+    pub kind: Kind,
+    pub text: String,
+    pub on: bool,
+    pub enabled: bool,
+    pub items: Vec<String>,
+    pub chosen: usize,
+    /// Where it stands in the program's window, for the order: top, then left.
+    pub at: (i32, i32),
+}
+
+#[derive(Default)]
+pub struct Read {
+    pub extras: Vec<Extra>,
+    /// False when the window holds something Kept cannot show.
+    pub known: bool,
+    /// What the program wrote on the button that does it: "Save", "Export", "Open".
+    pub button: String,
+}
+
+fn class_of(h: HWND) -> String {
+    let mut name = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut name) };
+    String::from_utf16_lossy(&name[..n.max(0) as usize])
+}
+
+fn ask(h: HWND, message: u32, w: usize, l: isize) -> isize {
+    let mut answer = 0usize;
+    unsafe { _ = SendMessageTimeoutW(h, message, WPARAM(w), LPARAM(l), SMTO_ABORTIFHUNG, 1500, Some(&mut answer)) }
+    answer as isize
+}
+
+/// The words on a control, without the "&" that marks its key.
+fn words(h: HWND) -> String {
+    let mut text = [0u16; 300];
+    let n = ask(h, WM_GETTEXT, text.len(), text.as_mut_ptr() as isize).clamp(0, text.len() as isize) as usize;
+    String::from_utf16_lossy(&text[..n]).replace("&&", "\u{1}").replace('&', "").replace('\u{1}', "&").trim().to_string()
+}
+
+fn combo(h: HWND) -> Option<(Vec<String>, usize)> {
+    let count = ask(h, CB_GETCOUNT, 0, 0);
+    if !(1..=80).contains(&count) {
+        return None;
+    }
+    let mut items = Vec::new();
+    for i in 0..count as usize {
+        let length = ask(h, CB_GETLBTEXTLEN, i, 0);
+        if !(0..400).contains(&length) {
+            return None;
+        }
+        let mut text = [0u16; 402];
+        let n = ask(h, CB_GETLBTEXT, i, text.as_mut_ptr() as isize).clamp(0, 400) as usize;
+        items.push(String::from_utf16_lossy(&text[..n]));
+    }
+    // A list drawn by the program itself hands out no words: that one cannot be shown.
+    if items.iter().all(|i| i.is_empty()) {
+        return None;
+    }
+    Some((items, ask(h, CB_GETCURSEL, 0, 0).max(0) as usize))
+}
+
+struct Seen {
+    dialog: HWND,
+    read: Read,
+    types: Option<HWND>,
+}
+
+extern "system" fn look(h: HWND, seen: LPARAM) -> BOOL {
+    unsafe {
+        let seen = &mut *(seen.0 as *mut Seen);
+        let parent = GetParent(h).unwrap_or_default();
+        let class = class_of(h);
+        // In a Save window of the newer kind the kinds of file stand in a box of their own, beside the name: the
+        // one of the two lists there that nobody can type in.
+        if parent != seen.dialog {
+            if class == "ComboBox" && class_of(parent) == "FloatNotifySink" && GetWindow(h, GW_CHILD).is_err() {
+                seen.types = Some(h);
+            }
+            return true.into();
+        }
+        let id = GetDlgCtrlID(h);
+        if id == 1 && class == "Button" {
+            seen.read.button = words(h);
+        }
+        if !IsWindowVisible(h).as_bool() {
+            return true.into();
+        }
+        if matches!(class.as_str(), "DUIViewWndClassName" | "WorkerW" | "ToolbarWindow32" | "ScrollBar" | "SHELLDLL_DefView") {
+            return true.into();
+        }
+        // Windows' own: the buttons, the name and its label, the label of the kinds, and the older window's list.
+        let old_own = (0x440..0x500).contains(&id) && !matches!(id, 0x470 | 0x441);
+        if matches!(id, 1 | 2 | 9 | 1090 | 1148) || old_own {
+            return true.into();
+        }
+        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+        let mut place = RECT::default();
+        _ = GetWindowRect(h, &mut place);
+        let mut extra = Extra { h: h.0 as isize, kind: Kind::Label, text: String::new(), on: false, enabled: windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(h).as_bool(), items: Vec::new(), chosen: 0, at: (place.top, place.left) };
+        match class.as_str() {
+            "Static" => {
+                extra.text = words(h);
+                if extra.text.is_empty() {
+                    return true.into();
+                }
+            }
+            "Button" => match style & 0xF {
+                0 | 1 => return true.into(), // a plain button chooses nothing about the file
+                2 | 3 => (extra.kind, extra.text, extra.on) = (Kind::Check, words(h), ask(h, BM_GETCHECK, 0, 0) == 1),
+                4 | 9 => (extra.kind, extra.text, extra.on) = (Kind::Radio, words(h), ask(h, BM_GETCHECK, 0, 0) == 1),
+                7 => return true.into(), // a frame around others
+                _ => seen.read.known = false,
+            },
+            "ComboBox" if style & 3 == 3 => match combo(h) {
+                Some((items, chosen)) => (extra.kind, extra.items, extra.chosen) = (Kind::Combo, items, chosen),
+                None => seen.read.known = false,
+            },
+            "Edit" => (extra.kind, extra.text) = (Kind::Field, words(h)),
+            _ => seen.read.known = false,
+        }
+        seen.read.extras.push(extra);
+    }
+    true.into()
+}
+
+/// Everything the program added, in the order it stands there.
+pub fn read(dialog: HWND) -> Read {
+    let mut seen = Seen { dialog, read: Read { known: true, ..Default::default() }, types: None };
+    unsafe { _ = EnumChildWindows(Some(dialog), Some(look), LPARAM(&mut seen as *mut _ as isize)) }
+    let mut read = seen.read;
+    if let Some(types) = seen.types
+        && let Some((items, chosen)) = combo(types)
+        && items.len() > 1
+    {
+        // First in the row, with the words Windows uses for it.
+        read.extras.push(Extra { h: types.0 as isize, kind: Kind::Label, text: crate::words::tr("Save as type:").to_string(), on: false, enabled: true, items: Vec::new(), chosen: 0, at: (i32::MIN, 0) });
+        read.extras.push(Extra { h: types.0 as isize, kind: Kind::Combo, text: String::new(), on: false, enabled: true, items, chosen, at: (i32::MIN, 1) });
+    }
+    read.extras.sort_by_key(|e| e.at);
+    // A list with a single line leaves nothing to choose: it goes, with the label before it.
+    while let Some(i) = read.extras.iter().position(|e| e.kind == Kind::Combo && e.items.len() < 2) {
+        read.extras.remove(i);
+        if i > 0 && read.extras[i - 1].kind == Kind::Label {
+            read.extras.remove(i - 1);
+        }
+    }
+    // A lone label of the kinds of file whose list has a single kind says nothing.
+    let lists = read.extras.iter().filter(|e| e.kind != Kind::Label).count();
+    if lists == 0 {
+        read.extras.clear();
+    }
+    read
+}
+
+/// Whether the program's window can go through Kept: nothing in it that Kept cannot show.
+pub fn understood(dialog: HWND) -> bool {
+    read(dialog).known
+}
+
+/// Ticks a box or a choice, or takes the tick away, and tells the program's window that it was pressed. (The press
+/// message itself only works in a window that is in front, and theirs is not.)
+pub fn tick(h: isize, on: bool, tell: bool) {
+    let h = HWND(h as *mut _);
+    ask(h, BM_SETCHECK, on as usize, 0);
+    if tell && let Ok(parent) = unsafe { GetParent(h) } {
+        let id = unsafe { GetDlgCtrlID(h) } as usize & 0xFFFF;
+        ask(parent, WM_COMMAND, id, h.0 as isize); // BN_CLICKED
+    }
+}
+
+/// Another line of a list, and the program is told that it was chosen.
+pub fn choose(h: isize, index: usize) {
+    let h = HWND(h as *mut _);
+    ask(h, CB_SETCURSEL, index, 0);
+    if let Ok(parent) = unsafe { GetParent(h) } {
+        let id = unsafe { GetDlgCtrlID(h) } as usize & 0xFFFF;
+        ask(parent, WM_COMMAND, id | (1 << 16), h.0 as isize); // CBN_SELCHANGE
+    }
+}
+
+/// Other words in a field. An edit field tells its window by itself that it changed.
+pub fn write(h: isize, text: &str) {
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    ask(HWND(h as *mut _), WM_SETTEXT, 0, wide.as_ptr() as isize);
+}

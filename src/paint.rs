@@ -49,7 +49,7 @@ impl Grid {
         let above = if t.view.icons < 0 && details && t.query.is_empty() { (((right - left - 300.) / BESIDE).max(0.) as usize).min(3).min(t.path.trim_end_matches('\\').matches('\\').count() + 1) } else { 0 };
         let beside = above as f32 * BESIDE;
         let narrow = t.view.icons < 0 && details && t.query.is_empty();
-        let area = rect(left + beside, TOP + if details && !narrow { HEADER } else { 1. }, right.max(left + beside + 60.), (w.height - STATUS).max(TOP + 60.));
+        let area = rect(left + beside, TOP + if details && !narrow { HEADER } else { 1. }, right.max(left + beside + 60.), (w.height - STATUS - w.pick_tall()).max(TOP + 60.));
         let (space, count) = (area.w(), t.items.len());
         let mut g = Grid { area, columns: 1, details, beside, above, narrow, ..Default::default() };
         if details {
@@ -983,7 +983,7 @@ impl Window {
 
     fn paint_places(&self) {
         let (c, look) = (&self.canvas, &self.look);
-        let bottom = self.height - STATUS;
+        let bottom = self.height - STATUS - self.pick_tall();
         if look.mac {
             c.fill(rect(8., TOP, self.sidebar - 2., bottom), look.side, look.panel_radius);
             c.stroke(rect(8., TOP, self.sidebar - 2., bottom), look.panel_line, look.panel_radius, 1.);
@@ -1397,7 +1397,7 @@ impl Window {
     fn paint_pane(&self) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
         let aside = (1. - self.pane_shown()) * (self.pane + 12.);
-        let panel = rect(self.width - 8. - self.pane + aside, TOP, self.width - 8. + aside, self.height - STATUS);
+        let panel = rect(self.width - 8. - self.pane + aside, TOP, self.width - 8. + aside, self.height - STATUS - self.pick_tall());
         c.fill(panel, look.panel, look.panel_radius);
         c.stroke(panel, look.panel_line, look.panel_radius, 1.);
         if look.liquid {

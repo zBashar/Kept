@@ -347,7 +347,7 @@ impl Window {
                 match which {
                     Which::Rename => return self.end_rename(false) == (),
                     Which::Search => self.clear_search(),
-                    Which::Address | Which::Save => {}
+                    Which::Address | Which::Save | Which::Extra => {}
                 }
                 self.focus(None);
                 return true;
@@ -356,6 +356,7 @@ impl Window {
                 match which {
                     Which::Rename => self.end_rename(true),
                     Which::Save => self.answer_save(),
+                    Which::Extra => self.focus(None),
                     Which::Search => {
                         self.focus(None);
                         if self.tab().chosen() == 0 {
@@ -580,7 +581,7 @@ impl Window {
             Hot::Address => self.field == Some(Which::Address),
             Hot::Search | Hot::SearchClear => self.field == Some(Which::Search),
             Hot::Scope => true,
-            Hot::Pick => hot.index == 2 && self.field == Some(Which::Save),
+            Hot::Pick => (hot.index == 2 && self.field == Some(Which::Save)) || (hot.index >= 10 && self.field == Some(Which::Extra) && self.extra_at == hot.index - 10),
             _ => false,
         };
         if self.field.is_some() && !stays {
@@ -593,6 +594,16 @@ impl Window {
                 self.show(hot.index);
             }
             Hot::Address if self.field != Some(Which::Address) => self.edit_address(),
+            Hot::Pick if hot.index >= 10 && self.extra_is_field(hot.index - 10) => {
+                self.extra_edit(hot.index - 10);
+                let canvas = &self.canvas;
+                self.extra_text.press(canvas, at, down(VK_SHIFT));
+                if twice {
+                    self.extra_text.select_word();
+                } else {
+                    self.hold = Hold::Text;
+                }
+            }
             Hot::Pick if hot.index == 2 => {
                 if self.field != Some(Which::Save) {
                     self.focus(Some(Which::Save));
@@ -614,7 +625,7 @@ impl Window {
                     Some(Which::Address) => &mut self.address,
                     Some(Which::Search) => &mut self.search,
                     Some(Which::Rename) => &mut self.rename,
-                    Some(Which::Save) | None => return,
+                    Some(Which::Save) | Some(Which::Extra) | None => return,
                 };
                 field.press(canvas, at, down(VK_SHIFT));
                 if twice {
@@ -702,6 +713,7 @@ impl Window {
                     Some(Which::Search) => self.search.drag(canvas, at),
                     Some(Which::Rename) => self.rename.drag(canvas, at),
                     Some(Which::Save) => self.save_name.drag(canvas, at),
+                    Some(Which::Extra) => self.extra_text.drag(canvas, at),
                     None => {}
                 }
             }
@@ -861,6 +873,7 @@ impl Window {
             Hot::Info => self.toggle_details(),
             Hot::Play => self.play(),
             Hot::Pick if z.index == 2 => {}
+            Hot::Pick if z.index >= 10 => self.extra_click(z.index - 10),
             Hot::Pick if z.index == 0 && self.pick.as_ref().is_some_and(|p| p.save) => self.answer_save(),
             Hot::Pick if z.index == 0 => self.pick_open(),
             Hot::Pick => self.answer_pick(None),
