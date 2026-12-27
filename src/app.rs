@@ -133,7 +133,10 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                 }
                 if asked && still > 3 * 60 * 1000 && !busy {
                     _ = KillTimer(Some(window), T_QUIET);
-                    restart(app().windows.is_empty());
+                    // Asked first, in a line of its own: what is borrowed inside the brackets of a call stays
+                    // borrowed during the call, and remembering the windows needs it too.
+                    let none = app().windows.is_empty();
+                    restart(none);
                 }
                 LRESULT(0)
             }
@@ -214,7 +217,9 @@ pub fn restart(hidden: bool) {
     }
     if new.spawn().is_ok() {
         window::each(|w| w.remember());
-        note(&format!("starting again: {} windows, tabs remembered {:?}", app().windows.len(), app().settings.tabs));
+        let a = app();
+        note(&format!("starting again: {} windows, tabs remembered {:?}", a.windows.len(), a.settings.tabs));
+        drop(a);
         unsafe { PostQuitMessage(0) }
     }
 }

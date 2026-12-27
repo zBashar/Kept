@@ -313,13 +313,15 @@ function Options { @(Get-Content "$env:TEMP\kept-dialogs.txt" | Where-Object { $
 function Press($kind, $text, $which = 0) { $o = @(Options | Where-Object { $_.Kind -eq $kind -and ($text -eq "" -or $_.Text -eq $text) })[$which]; if ($o) { Click $o.X $o.Y 1500 } else { "no option $kind $text $which"; $script:fails++ } }
 Options | ForEach-Object { "OPTION $($_.Kind) $($_.X) $($_.Y) [$($_.Text)]" }
 Check (@(Options).Count -eq 9) "all the program's options show in Kept: kinds of file, tick box, two round choices, field and list, each with its words"
+# First the folder, then the options, as in the window of Notepad above.
+Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500
 Press "Check" "Use artboards"; Press "Radio" "Range"
 Press "Field" ""; Keys "^a" 300; Keys "second" 500
 # In the menu that opens, the first Down lands on the first line.
 Press "Combo" "" 1; Keys "{DOWN}{DOWN}{DOWN}{ENTER}" 1500
 Press "Combo" "" 0; Keys "{DOWN}{DOWN}{ENTER}" 1500; Shot "pick-asks-chosen"
 "in front after the choices: $(if (Small) { 'Kept' } else { 'not Kept' })"
-Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Shot "pick-asks-there"; Keys "^s" 5000
+Shot "pick-asks-there"; Keys "^s" 5000
 $said = "$(Get-Content $asked -ErrorAction SilentlyContinue)"; "ASKED $said"
 Check ($said -like "tick=True round=2 field=second list=3 *") "the program saves with every choice made in Kept: the tick, the round choice, the field and the list"
 Check ($said -like "*path=$work\drawing.jpg kind=2 *") "and with the kind of file chosen in Kept, the name following it"

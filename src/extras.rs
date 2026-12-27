@@ -202,7 +202,7 @@ pub fn tick(h: isize, on: bool, tell: bool) {
     let w = HWND(h as *mut _);
     let is = |w: HWND| ask(w, BM_GETCHECK, 0, 0) == 1;
     if tell && is(w) != on {
-        press(w, unsafe { GetForegroundWindow() }, &[VK_SPACE], &|| is(w) == on);
+        press(w, &[VK_SPACE], &|| is(w) == on);
     }
     if is(w) != on {
         ask(w, BM_SETCHECK, on as usize, 0);
@@ -215,18 +215,16 @@ pub fn tick(h: isize, on: bool, tell: bool) {
 
 /// Keys pressed in a part of the program's window as a person would press them. A program only believes a choice
 /// that was really made in its window: for a moment that part has the keyboard, then it goes back to where it was.
-/// `back` is Kept's window, which is in front when a person presses something in it: it is in front again after.
-fn press(h: HWND, back: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY], done: &dyn Fn() -> bool) {
+fn press(h: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY], done: &dyn Fn() -> bool) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, SetFocus, VIRTUAL_KEY};
     unsafe {
+        let before = GetForegroundWindow();
         let dialog = GetAncestor(h, GA_ROOT);
         let (ours, theirs) = (GetCurrentThreadId(), GetWindowThreadProcessId(h, None));
         _ = AttachThreadInput(ours, theirs, true);
         _ = SetForegroundWindow(dialog);
         _ = SetFocus(Some(h));
-        // A key pressed in the very moment the keyboard changes hands gets lost.
-        windows::Win32::System::Threading::Sleep(40);
         let key = |k: VIRTUAL_KEY, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };
         let all: Vec<INPUT> = keys.iter().flat_map(|k| [key(*k, false), key(*k, true)]).collect();
         SendInput(&all, size_of::<INPUT>() as i32);
@@ -238,26 +236,40 @@ fn press(h: HWND, back: HWND, keys: &[windows::Win32::UI::Input::KeyboardAndMous
             }
         }
         _ = AttachThreadInput(ours, theirs, false);
-        _ = SetForegroundWindow(back);
+        _ = SetForegroundWindow(before);
     }
 }
 
-/// Another line of a list: Down or Up as often as it is away, pressed in the list itself, and looked at again
-/// until the list stands on the line, since a key can get lost while the keyboard changes hands.
+/// Another line of a list. A program only believes a choice that was really made in its window, so it is made
+/// there: for a moment the list has the keyboard, the keys Home and Down are pressed as a person would press them,
+/// and the keyboard goes back to where it was. (Tried and proven in exactly this order; a gentler-looking order
+/// left the keyboard with the program's hidden window.)
 pub fn choose(h: isize, index: usize) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_HOME};
     let h = HWND(h as *mut _);
-    let back = unsafe { GetForegroundWindow() };
-    for _ in 0..4 {
-        let now = ask(h, CB_GETCURSEL, 0, 0);
-        if now == index as isize {
-            break;
+    unsafe {
+        let before = GetForegroundWindow();
+        let dialog = GetAncestor(h, GA_ROOT);
+        let (ours, theirs) = (GetCurrentThreadId(), GetWindowThreadProcessId(h, None));
+        _ = AttachThreadInput(ours, theirs, true);
+        _ = SetForegroundWindow(dialog);
+        _ = SetFocus(Some(h));
+        let key = |k: VIRTUAL_KEY, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };
+        let mut keys = vec![key(VK_HOME, false), key(VK_HOME, true)];
+        for _ in 0..index {
+            keys.extend([key(VK_DOWN, false), key(VK_DOWN, true)]);
         }
-        let keys = if now < 0 { vec![VK_DOWN] } else if (index as isize) > now { vec![VK_DOWN; index - now as usize] } else { vec![VK_UP; now as usize - index] };
-        let before = now;
-        press(h, back, &keys, &|| ask(h, CB_GETCURSEL, 0, 0) != before);
-        // Several keys take a moment more to arrive, one after the other.
-        unsafe { windows::Win32::System::Threading::Sleep(60 + 25 * keys.len() as u32) }
+        SendInput(&keys, size_of::<INPUT>() as i32);
+        // The program takes the keys in its own time: a short wait, until the list stands where it should.
+        for _ in 0..40 {
+            windows::Win32::System::Threading::Sleep(25);
+            if ask(h, CB_GETCURSEL, 0, 0) == index as isize {
+                break;
+            }
+        }
+        _ = AttachThreadInput(ours, theirs, false);
+        _ = SetForegroundWindow(before);
     }
     if ask(h, CB_GETCURSEL, 0, 0) != index as isize {
         // A list that did not follow the keys is set directly, and its window told.
