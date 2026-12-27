@@ -112,6 +112,16 @@ Keys "%p"; Keys "^+6"
 Keys "clients" 800; Keys "{ENTER}" 2000; Keys "^+7" 2000; Shot "columns"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Clients - Kept") "column view: $($p.MainWindowTitle)"
 Keys "{LEFT}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Work - Kept") "the left arrow goes up in column view: $($p.MainWindowTitle)"; Shot "columns-up"
 Keys "^+6" 800
+# Real files of the kinds designers keep (made by tools/samples.py): a report of four pages, tall and wide, with
+# Arabic in it, the same behind a password, one cut off, an Illustrator file and a Photoshop file.
+New-Item -ItemType Directory C:\Real -Force | Out-Null; Copy-Item "$PSScriptRoot\..\tests\samples\*" C:\Real
+Keys "^l"; Keys "c:\real{ENTER}" 2500; Shot "real-list"; Keys "^+2" 5000; Shot "real-icons"
+Keys "report" 1500; Keys " " 3500; Shot "real-look-pdf"; Keys "{DOWN}" 2500; Shot "real-look-pdf-wide"; Keys "{ESC}" 1500
+Keys "logo" 1500; Keys " " 3500; Shot "real-look-ai"; Keys "{ESC}" 1500
+Keys "cover" 1500; Keys " " 3500; Shot "real-look-psd"; Keys "{ESC}" 1500
+Keys "locked" 1500; Keys " " 3500; Shot "real-look-locked"; Keys "{ESC}" 1500
+Keys "torn" 1500; Keys " " 3500; Shot "real-look-torn"; Keys "{ESC}" 1500
+Keys "^+6" 1500; Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the real files: $($p.MainWindowTitle)"
 Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
 Keys "^t" 2000; Shot "pc"
 Keys "^l"; Keys "c:\windows{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Windows - Kept") "an address can be typed: $($p.MainWindowTitle)"
@@ -291,6 +301,15 @@ $bytes = if (Test-Path "$work\own options.txt") { [IO.File]::ReadAllBytes("$work
 Check ($bytes.Count -gt 0) "the program saves under the name and in the folder chosen in Kept"
 Check ($bytes.Count -gt 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) "and with the encoding chosen in Kept"
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+# A program whose Save window has a tick box, round buttons, a field and a list of its own, as design programs have.
+$asked = "$env:TEMP\kept-asked.txt"; Remove-Item $asked -ErrorAction SilentlyContinue
+$ask = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`"" -PassThru; Start-Sleep 9; Shot "pick-asks"
+"TREE of the asking program"; [St]::Tree([St]::FindWindow("#32770", "Save As")) -split "`n" | Where-Object { $_ -like "*in=#32770*" }
+"TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Select-Object -Last 12 | ForEach-Object { "TRACE $_" }
+Check (Small) "a window with a tick box, round buttons, a field and a list goes through Kept"
+Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Shot "pick-asks-there"; Keys "^s" 5000
+"ASKED " + (Get-Content $asked -ErrorAction SilentlyContinue)
+Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force
 # A browser has plain windows: Kept comes for saving a page and for choosing a file to send.
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 [IO.File]::WriteAllText("$work\page.html", "<html><head><meta charset='utf-8'><title>$([char]0x635)$([char]0x641)$([char]0x62D)$([char]0x629) Kept</title></head><body><input type='file' id='f' autofocus></body></html>", [Text.Encoding]::UTF8)

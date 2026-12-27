@@ -295,9 +295,11 @@ impl Window {
         let wide = WIDE.min(self.width - 40.);
         // It comes in from the edge it belongs to, quick at first, and is there in a fifth of a second.
         let shown = self.slide(SLIDE_SHEET, if self.sheet_out { 0. } else { 1. }, 0., if self.sheet_out { crate::rules::motion::PANEL_OUT } else { crate::rules::motion::PANEL });
-        let aside = if self.lively { (1. - shown) * 36. } else { 0. };
+        // It slides whole, in from its edge and out past it, so its words never lie see-through over the files.
+        // Only where Windows has movement turned off does it fade in its place.
+        let aside = if self.lively { (1. - shown) * (wide + 8.) } else { 0. };
         let all = rect(self.width - wide + aside, TITLE, self.width + aside, self.height);
-        if shown < 1. {
+        if shown < 1. && !self.lively {
             c.veil(rect(all.l - 8., all.t, self.width, all.b), shown);
         }
         // Nothing below the sheet is pressed through it.
@@ -444,7 +446,7 @@ impl Window {
             x = self.pill(Hot::Set, PAGE + i, tr(name), x, all.t + 56., sheet.page == i, "") + 6.;
         }
         c.line(dot(all.l, top - 0.5), dot(all.r, top - 0.5), look.line, 1.);
-        if shown < 1. {
+        if shown < 1. && !self.lively {
             c.unveil();
         }
     }

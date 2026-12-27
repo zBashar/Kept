@@ -1025,6 +1025,40 @@ fn packing_speed(root: &str) {
     _ = std::fs::remove_dir_all(&f);
 }
 
+/// A Save window with a tick box, two round buttons, a field and a list of its own. What comes back is what the
+/// program would save with.
+fn asks() -> String {
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let run = || -> Result<String> {
+            let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)?;
+            let own: IFileDialogCustomize = dialog.cast()?;
+            own.AddCheckButton(101, w!("Use artboards"), false)?;
+            own.AddRadioButtonList(102)?;
+            own.AddControlItem(102, 1, w!("All"))?;
+            own.AddControlItem(102, 2, w!("Range"))?;
+            own.SetSelectedControlItem(102, 1)?;
+            own.AddText(105, w!("Suffix:"))?;
+            own.AddEditBox(103, w!("first"))?;
+            own.AddText(106, w!("Quality:"))?;
+            own.AddComboBox(104)?;
+            own.AddControlItem(104, 1, w!("Low"))?;
+            own.AddControlItem(104, 2, w!("Medium"))?;
+            own.AddControlItem(104, 3, w!("High"))?;
+            own.SetSelectedControlItem(104, 1)?;
+            dialog.SetFileName(w!("drawing.png"))?;
+            dialog.SetOkButtonLabel(w!("Export"))?;
+            dialog.Show(None)?;
+            let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?.to_string()?;
+            let field = PWSTR(own.GetEditBoxText(103)?).to_string()?;
+            Ok(format!("tick={} round={} field={field} list={} path={path}", own.GetCheckButtonState(101)?.as_bool(), own.GetSelectedControlItem(102)?, own.GetSelectedControlItem(104)?))
+        };
+        run().unwrap_or_else(|e| format!("closed: {e}"))
+    }
+}
+
 fn main() {
     let given: Vec<String> = std::env::args().skip(1).collect();
     if given.first().is_some_and(|w| w == "update") {
@@ -1034,6 +1068,12 @@ fn main() {
     }
     if given.first().is_some_and(|w| w == "rar") {
         std::fs::write(&given[1], small_rar().0).unwrap();
+        return;
+    }
+    // A program with a Save window full of options of its own, as programs for design have them:
+    // `tests.exe asks <file>` shows it and writes into the file what it was answered.
+    if given.first().is_some_and(|w| w == "asks") {
+        std::fs::write(&given[1], asks()).unwrap();
         return;
     }
     // The small server alone, for the checks that look at the window: `tests.exe ftp 2121`.
