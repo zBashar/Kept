@@ -270,6 +270,7 @@ $b = Start-Process $edge "--no-first-run --no-default-browser-check --user-data-
 $bw = (Get-Process msedge | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; [W]::MoveWindow($bw, 20, 10, 985, 690, $true) | Out-Null; Front $bw; Start-Sleep 1
 # Choosing a file to send.
 Click 75 114 8000; Shot "pick"
+"TREE of the browser's Open"; [St]::Tree([St]::FindWindow("#32770", "Open")) -split "`n" | Where-Object { $_ -like "*in=#32770*" }
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
 Check (Small) "when a browser asks for a file, a small window of Kept comes forward in the middle"
 Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500; Keys "chosen" 1500; Keys "{ENTER}" 4000; Shot "picked"

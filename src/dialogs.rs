@@ -127,33 +127,25 @@ fn name_field(dialog: HWND) -> Option<HWND> {
 pub fn has_extras(dialog: HWND) -> bool {
     struct Seen {
         dialog: HWND,
-        new_kind: bool,
         parts: Vec<(String, i32)>,
     }
     extern "system" fn look(h: HWND, seen: LPARAM) -> BOOL {
         unsafe {
             let seen = &mut *(seen.0 as *mut Seen);
             let class = class_of(h);
-            if class == "DUIViewWndClassName" {
-                seen.new_kind = true;
-            }
             if GetParent(h).ok() == Some(seen.dialog) && IsWindowVisible(h).as_bool() {
                 seen.parts.push((class, GetDlgCtrlID(h)));
             }
         }
         true.into()
     }
-    let mut seen = Seen { dialog, new_kind: false, parts: Vec::new() };
+    let mut seen = Seen { dialog, parts: Vec::new() };
     unsafe { _ = EnumChildWindows(Some(dialog), Some(look), LPARAM(&mut seen as *mut _ as isize)) }
     seen.parts.iter().any(|(class, id)| {
         let frame = matches!(class.as_str(), "DUIViewWndClassName" | "WorkerW" | "ToolbarWindow32" | "ScrollBar" | "SHELLDLL_DefView");
-        let own = if seen.new_kind {
-            // Save or Open, and Cancel.
-            class == "Button" && matches!(id, 1 | 2)
-        } else {
-            // The old kind numbers its own parts from 0x400 on; Help is 9 or 0x40E.
-            matches!(id, 1 | 2 | 9) || (0x400..0x500).contains(id)
-        };
+        // Windows numbers its own parts: Save or Open is 1, Cancel 2, Help 9, the rest from 0x400 on. What a program
+        // adds has no such number.
+        let own = matches!(id, 1 | 2 | 9) || (0x400..0x500).contains(id);
         !frame && !own
     })
 }
