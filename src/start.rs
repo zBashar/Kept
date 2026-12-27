@@ -78,41 +78,56 @@ pub fn sync(settings: &Settings) -> bool {
 
 // ---------------------------------------------------------------- the Windows key
 
-static WIN_DOWN: AtomicBool = AtomicBool::new(false);
-static USED: AtomicBool = AtomicBool::new(false);
+/// The E is down, so that a held key does not open window after window.
+static E_DOWN: AtomicBool = AtomicBool::new(false);
 static HOME: AtomicIsize = AtomicIsize::new(0);
 /// What the settings ask of the Windows key.
 static WIN_E_ON: AtomicBool = AtomicBool::new(false);
+/// The hook itself, to set it anew.
+static HOOK: AtomicIsize = AtomicIsize::new(0);
 
 /// Windows shows this every key before any program gets it. It must be quick, and it only ever holds back one thing:
 /// the E of Windows + E. The Windows key alone stays with Windows.
+/// Nothing is remembered about the Windows key: whether it is held is asked of Windows at the moment of the E. A lock
+/// of the screen, sleep or a question for the administrator swallow the letting go of a key, and what was remembered
+/// would then be wrong for the first press afterwards.
 unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
-            if k.dwExtraInfo != OURS {
+            if k.dwExtraInfo != OURS && k.vkCode == 0x45 {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-                if k.vkCode == VK_LWIN.0 as u32 || k.vkCode == VK_RWIN.0 as u32 {
-                    if down {
-                        if !WIN_DOWN.swap(true, Ordering::Relaxed) {
-                            USED.store(false, Ordering::Relaxed);
-                        }
-                    } else {
-                        WIN_DOWN.store(false, Ordering::Relaxed);
-                    }
-                } else if down && WIN_DOWN.load(Ordering::Relaxed) {
-                    let first = !USED.swap(true, Ordering::Relaxed);
+                if !down {
+                    E_DOWN.store(false, Ordering::Relaxed);
+                } else if WIN_E_ON.load(Ordering::Relaxed)
+                    && (GetAsyncKeyState(VK_LWIN.0 as i32) < 0 || GetAsyncKeyState(VK_RWIN.0 as i32) < 0)
+                    && [VK_CONTROL, VK_SHIFT, VK_MENU].iter().all(|&key| GetAsyncKeyState(key.0 as i32) >= 0)
+                {
                     // Windows + E, and nothing else held: Kept opens, and File Explorer does not hear of it.
-                    if k.vkCode == 0x45 && WIN_E_ON.load(Ordering::Relaxed) && [VK_CONTROL, VK_SHIFT, VK_MENU].iter().all(|&key| GetAsyncKeyState(key.0 as i32) >= 0) {
-                        if first {
-                            _ = PostMessageW(Some(HWND(HOME.load(Ordering::Relaxed) as *mut _)), WM_HOTKEY, WPARAM(HOTKEY as usize), LPARAM(0));
-                        }
-                        return LRESULT(1);
+                    if !E_DOWN.swap(true, Ordering::Relaxed) {
+                        _ = PostMessageW(Some(HWND(HOME.load(Ordering::Relaxed) as *mut _)), WM_HOTKEY, WPARAM(HOTKEY as usize), LPARAM(0));
                     }
+                    return LRESULT(1);
                 }
             }
         }
         CallNextHookEx(None, code, w, l)
+    }
+}
+
+/// Sets the watching of the keys anew. Windows drops it without a word when the PC was busy for too long, as it can
+/// be right after waking or unlocking.
+fn watch_again() {
+    unsafe {
+        let old = HOOK.swap(0, Ordering::Relaxed);
+        if old != 0 {
+            _ = UnhookWindowsHookEx(HHOOK(old as *mut _));
+        }
+        E_DOWN.store(false, Ordering::Relaxed);
+        let instance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        if let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance), 0) {
+            HOOK.store(hook.0 as isize, Ordering::Relaxed);
+        }
     }
 }
 
@@ -138,6 +153,17 @@ unsafe extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> L
             WM_READ => read_settings(h),
             // The person's own keys, or Windows + E: a window of Kept.
             WM_HOTKEY => _ = crate::shell::open_with(None, None, own_path(), "--window", ""),
+            // Awake again (PBT_APMRESUMEAUTOMATIC 18, PBT_APMRESUMESUSPEND 7).
+            WM_POWERBROADCAST if matches!(w.0, 7 | 18) => watch_again(),
+            // A look every half minute costs nothing and covers what sends no word: unlocking, an administrator's question.
+            WM_TIMER => {
+                watch_again();
+                // While Kept stands in place of File Explorer it has to be there, waiting without a window: only a
+                // running Kept takes over what Windows opens in File Explorer directly, such as the Recycle Bin.
+                if crate::explorer::is_on() && FindWindowW(crate::app::HOME, None).is_err() {
+                    crate::shell::open_with(None, None, own_path(), "--wait", "");
+                }
+            }
             WM_CLOSE => _ = DestroyWindow(h),
             WM_DESTROY => PostQuitMessage(0),
             _ => return DefWindowProcW(h, message, w, l),
@@ -161,13 +187,15 @@ pub fn run() {
         _ = SetPropW(hwnd, w!("KeptVersion"), Some(HANDLE(version_mark() as *mut _)));
         HOME.store(hwnd.0 as isize, Ordering::Relaxed);
         read_settings(hwnd);
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance), 0);
+        watch_again();
+        SetTimer(Some(hwnd), 1, 30_000, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).0 > 0 {
             DispatchMessageW(&m);
         }
-        if let Ok(hook) = hook {
-            _ = UnhookWindowsHookEx(hook);
+        let hook = HOOK.swap(0, Ordering::Relaxed);
+        if hook != 0 {
+            _ = UnhookWindowsHookEx(HHOOK(hook as *mut _));
         }
     }
 }

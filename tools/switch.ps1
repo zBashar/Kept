@@ -111,6 +111,11 @@ $p = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 5; $env:KEPT_QUIET = 
 $w = [S]::Of("KeptWindow")[0].Key; [S]::MoveWindow($w, 10, 10, 1000, 690, $true) | Out-Null; [S]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1; Shot "first-start"
 Check ((& $verb) -eq "kept") "a brand new copy takes the place of File Explorer from its first start"
 Start-Process "$work\Six"; In-Kept "Six" "a folder, right after the first start,"
+# The Recycle Bin by name, as Dockt asks for it, with no Kept running.
+Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+Start-Process $Exe "--bin"; $t = Until 10 { (Titles "KeptWindow") -contains "Recycle Bin - Kept" }
+Check ($t -ge 0) "Kept.exe --bin opens the Recycle Bin ($t ms; $((Titles 'KeptWindow') -join ', '))"
+foreach ($w in [S]::Of("KeptWindow")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
 # The box in the installer: "Kept.exe --default on" or "off" does the switch without a window and is done within seconds,
 # whether Kept runs or not, and however often it is asked.
 function Default($word) { $d = Start-Process $Exe "--default $word" -PassThru; if (-not $d.WaitForExit(15000)) { $d.Kill(); return $false }; return $true }

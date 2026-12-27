@@ -228,6 +228,7 @@ fn hand_over(request: &Request) -> bool {
 /// Kept.exe                     the tabs from last time, or another window
 /// Kept.exe "C:\folder" ...     these folders. A file opens its folder and is selected there
 /// Kept.exe --window [folder]   in a window of its own
+/// Kept.exe --bin               the Recycle Bin
 /// Kept.exe --wait              only gets ready, for folders that will be opened later
 pub fn run() {
     let mut request = Request::default();
@@ -243,6 +244,8 @@ pub fn run() {
             "--window" => request.window = true,
             "--after" => after = words.next().and_then(|p| p.parse::<u32>().ok()),
             "::pc" => request.paths.push(String::new()),
+            // The Recycle Bin, by the names other programs know it by. Dockt opens it this way.
+            _ if word.eq_ignore_ascii_case("shell:RecycleBinFolder") || word.trim_start_matches("shell:").eq_ignore_ascii_case(crate::bin::BIN) || word == "--bin" => request.paths.push(crate::bin::BIN.to_string()),
             _ => request.paths.extend(crate::shell::resolve(&word, "")),
         }
     }
