@@ -43,6 +43,8 @@ pub struct Settings {
     /// How large the small window is in which a file is chosen for another program, and where the last one was chosen.
     pub pick_size: Option<[i32; 2]>,
     pub pick_folder: String,
+    /// Where a file was last saved through Kept's small window.
+    pub save_folder: String,
     pub hidden: bool,
     pub extensions: bool,
     /// Folders show how much is in them, counted in the background.
@@ -125,6 +127,7 @@ impl Settings {
             maximized: false,
             pick_size: None,
             pick_folder: String::new(),
+            save_folder: String::new(),
             hidden: windows_says(w!("Hidden"), 1),
             extensions: !windows_says(w!("HideFileExt"), 1),
             sizes: false,
@@ -170,6 +173,7 @@ impl Settings {
                 "window" => s.place = numbers().try_into().ok(),
                 "pick" => s.pick_size = numbers().try_into().ok(),
                 "pickfolder" => s.pick_folder = value.to_string(),
+                "savefolder" => s.save_folder = value.to_string(),
                 "maximized" => s.maximized = n != 0,
                 "hidden" => s.hidden = n != 0,
                 "extensions" => s.extensions = n != 0,
@@ -277,6 +281,7 @@ impl Settings {
             put("pick", &format!("{w} {h}"));
         }
         put("pickfolder", &self.pick_folder);
+        put("savefolder", &self.save_folder);
         put("hidden", on(self.hidden));
         put("extensions", on(self.extensions));
         put("sizes", on(self.sizes));

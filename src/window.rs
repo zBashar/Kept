@@ -1252,8 +1252,8 @@ impl Window {
                 }
             }
             let folder = self.tab().path.clone();
-            if is_folder(&folder) && !self.save_window {
-                a.settings.pick_folder = folder;
+            if is_folder(&folder) {
+                if self.save_window { a.settings.save_folder = folder } else { a.settings.pick_folder = folder }
             }
             return a.settings.save();
         }

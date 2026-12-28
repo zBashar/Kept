@@ -124,6 +124,52 @@ fn name_field(dialog: HWND) -> Option<HWND> {
     (found != 0).then_some(HWND(found as *mut _))
 }
 
+/// The folder the program's own window stands in: the one the program asked for (where the file being saved lies),
+/// or the one Windows remembers for that program. It is written in the bar of places at the top of that window.
+fn folder_shown(dialog: HWND) -> Option<String> {
+    extern "system" fn look(h: HWND, found: LPARAM) -> BOOL {
+        unsafe {
+            if class_of(h) == "ToolbarWindow32" && class_of(GetParent(h).unwrap_or_default()) == "Breadcrumb Parent" {
+                *(found.0 as *mut isize) = h.0 as isize;
+                return false.into();
+            }
+        }
+        true.into()
+    }
+    // The window is still being put together when it shows: the place is written a moment later.
+    for _ in 0..14 {
+        let mut found = 0isize;
+        unsafe { _ = EnumChildWindows(Some(dialog), Some(look), LPARAM(&mut found as *mut _ as isize)) }
+        if found != 0 {
+            let mut text = [0u16; 600];
+            let mut length = 0;
+            unsafe { _ = SendMessageTimeoutW(HWND(found as *mut _), WM_GETTEXT, WPARAM(text.len()), LPARAM(text.as_mut_ptr() as isize), SMTO_ABORTIFHUNG, 500, Some(&mut length)) };
+            let said = String::from_utf16_lossy(&text[..length.min(text.len())]);
+            // "Address: C:\Work" in the language of Windows: the place follows the first colon and space.
+            if let Some((_, place)) = said.split_once(": ") {
+                let place = place.trim();
+                if place.len() > 2 && is_folder(place) {
+                    return Some(place.to_string());
+                }
+                // A place of the person is written by its name alone.
+                for known in ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] {
+                    if let Some(path) = crate::shell::resolve(&format!("shell:{}", if known == "Documents" { "Personal" } else if known == "Pictures" { "My Pictures" } else if known == "Music" { "My Music" } else if known == "Videos" { "My Video" } else { known }), "")
+                        && leaf(&path).eq_ignore_ascii_case(place)
+                    {
+                        return Some(path);
+                    }
+                }
+                if !place.is_empty() {
+                    trace(&format!("the program's place is not a folder: [{place}]"));
+                    return None;
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    None
+}
+
 pub fn is_file_window(h: HWND) -> bool {
     unsafe { IsWindowVisible(h).as_bool() && class_of(h) == "#32770" && GetDlgItem(Some(h), 1).is_ok() && name_field(h).is_some() }
 }
@@ -234,10 +280,13 @@ pub fn offer(dialog: HWND) {
             name = String::from_utf16_lossy(&text[..length.min(text.len())]);
         }
     }
-    // A small window of its own. The windows that are open stay as they are. Saving begins in Downloads; a file to
-    // open is looked for where the last one was chosen.
+    // A small window of its own. The windows that are open stay as they are. It begins where the program's own
+    // window stands: beside the file being saved, or where that program saved or opened last (Windows remembers
+    // that for every program). Only when that cannot be read: where Kept last saved or opened, then Downloads.
     let downloads = crate::shell::resolve("shell:Downloads", "");
-    let folder = if save { downloads } else { Some(app().settings.pick_folder.clone()).filter(|f| is_folder(f)).or(downloads) }.unwrap_or_default();
+    let last = if save { app().settings.save_folder.clone() } else { app().settings.pick_folder.clone() };
+    let folder = folder_shown(dialog).or(Some(last).filter(|f| is_folder(f))).or(downloads).unwrap_or_default();
+    trace(&format!("begins in [{folder}]"));
     crate::window::SMALL.set(true);
     let made = Window::create(vec![(folder, None)]);
     crate::window::SMALL.set(false);

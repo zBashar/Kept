@@ -355,6 +355,21 @@ $said = "$(Get-Content $asked -ErrorAction SilentlyContinue)"; "ASKED $said"
 Check ($said -like "tick=True round=2 field=second list=3 *") "the program saves with every choice made in Kept: the tick, the round choice, the field and the list"
 Check ($said -like "*path=$work\drawing.jpg kind=2 *") "and with the kind of file chosen in Kept, the name following it"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force
+# A program that saves a file lying in a folder: Kept's window begins in that folder, not in Downloads.
+function Begins { "$(Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "begins in \[" } | Select-Object -Last 1)" }
+New-Item -ItemType Directory -Force "C:\Beside the file" | Out-Null; Remove-Item $asked -ErrorAction SilentlyContinue
+Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`" `"C:\Beside the file`"" | Out-Null; Start-Sleep 4; foreach ($n in 1..25) { if (Small) { break }; Start-Sleep 1 }; Start-Sleep 2; Shot "pick-beside"
+"BEGINS $(Begins)"
+Check ((Begins) -like "*begins in ?C:\Beside the file?*") "a Save window begins in the folder the program gives it: where the file being saved lies"
+Keys "^s" 5000; $said = "$(Get-Content $asked -ErrorAction SilentlyContinue)"; "ASKED $said"
+Check ($said -like "*path=C:\Beside the file\drawing.png*") "and the file is saved there"
+Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force
+# The same program again, this time without a folder: Windows remembers where it saved last, and Kept begins there.
+Remove-Item $asked -ErrorAction SilentlyContinue
+Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`"" | Out-Null; Start-Sleep 4; foreach ($n in 1..25) { if (Small) { break }; Start-Sleep 1 }; Start-Sleep 2
+"BEGINS AGAIN $(Begins)"
+Check ((Begins) -like "*begins in ?C:\Beside the file?*") "the next time, the same program begins where it saved last"
+Keys "{ESC}" 2000; Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force
 # A browser has plain windows: Kept comes for saving a page and for choosing a file to send.
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 [IO.File]::WriteAllText("$work\page.html", "<html><head><meta charset='utf-8'><title>$([char]0x635)$([char]0x641)$([char]0x62D)$([char]0x629) Kept</title></head><body><input type='file' id='f' autofocus></body></html>", [Text.Encoding]::UTF8)

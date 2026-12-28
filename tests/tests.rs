@@ -1027,7 +1027,8 @@ fn packing_speed(root: &str) {
 
 /// A Save window with a tick box, two round buttons, a field and a list of its own. What comes back is what the
 /// program would save with: read at the moment Save is pressed, as programs do, and once more afterwards.
-fn asks() -> String {
+/// `beside`: the folder of the file being saved, as a program gives it to its Save window.
+fn asks(beside: Option<&str>) -> String {
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Shell::*;
     static AT_SAVE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -1087,6 +1088,10 @@ fn asks() -> String {
             dialog.SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: w!("PNG picture"), pszSpec: w!("*.png") }, windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: w!("JPEG picture"), pszSpec: w!("*.jpg") }])?;
             dialog.SetDefaultExtension(w!("png"))?;
             dialog.SetFileName(w!("drawing.png"))?;
+            if let Some(folder) = beside {
+                let place: IShellItem = SHCreateItemFromParsingName(&windows::core::HSTRING::from(folder), None)?;
+                dialog.SetFolder(&place)?;
+            }
             dialog.SetOkButtonLabel(w!("Export"))?;
             let hears: IFileDialogEvents = Hears.into();
             dialog.Advise(&hears)?;
@@ -1112,7 +1117,7 @@ fn main() {
     // A program with a Save window full of options of its own, as programs for design have them:
     // `tests.exe asks <file>` shows it and writes into the file what it was answered.
     if given.first().is_some_and(|w| w == "asks") {
-        std::fs::write(&given[1], asks()).unwrap();
+        std::fs::write(&given[1], asks(given.get(2).map(|f| f.as_str()))).unwrap();
         return;
     }
     // The small server alone, for the checks that look at the window: `tests.exe ftp 2121`.
