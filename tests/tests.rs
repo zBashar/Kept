@@ -1024,6 +1024,38 @@ fn packing_speed(root: &str) {
     _ = std::fs::remove_dir_all(&f);
 }
 
+fn heard(file: &str, class: &str) {
+    use windows::Win32::Foundation::*;
+    use windows::Win32::UI::Accessibility::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    static TO: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    TO.set((file.to_string(), class.to_string())).unwrap();
+    extern "system" fn hear(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, _: i32, _: u32, when: u32) {
+        let (file, class) = TO.get().unwrap();
+        unsafe {
+            let mut name = [0u16; 64];
+            let n = GetClassNameW(h, &mut name) as usize;
+            // What happens to a window that is gone again has no kind any more.
+            if object != 0 || &String::from_utf16_lossy(&name[..n]) != class {
+                return;
+            }
+            let mut process = 0;
+            GetWindowThreadProcessId(h, Some(&mut process));
+            use std::io::Write;
+            if let Ok(mut to) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+                _ = writeln!(to, "{when} heard {} event {event:#x} {:?} of {process} shown {} parent {:?}", base::ticks(), h.0, IsWindowVisible(h).as_bool(), GetAncestor(h, GA_PARENT).0);
+            }
+        }
+    }
+    unsafe {
+        SetWinEventHook(1, 0x80FF, None, Some(hear), 0, 0, WINEVENT_OUTOFCONTEXT);
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+            DispatchMessageW(&m);
+        }
+    }
+}
+
 fn seen(file: &str, class: &str) {
     use windows::Win32::Foundation::*;
     use windows::Win32::Graphics::Dwm::*;
@@ -1171,6 +1203,10 @@ fn main() {
     // window of that kind, with how long it stood on the screen. It looks until it is ended.
     if given.first().is_some_and(|w| w == "seen") {
         return seen(&given[1], &given[2]);
+    }
+    // Everything Windows says about windows of a kind, for finding out how one comes to be: `tests.exe heard <file> <class>`.
+    if given.first().is_some_and(|w| w == "heard") {
+        return heard(&given[1], &given[2]);
     }
     // The small server alone, for the checks that look at the window: `tests.exe ftp 2121`.
     if given.first().is_some_and(|w| w == "ftp") {

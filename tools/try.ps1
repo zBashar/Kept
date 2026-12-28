@@ -410,7 +410,10 @@ $bw = 0; foreach ($try in 1..15) { $bw = (Get-Process msedge -ErrorAction Silent
 foreach ($try in 1..5) { Front $bw; Start-Sleep 1; if ([St]::GetForegroundWindow() -eq $bw) { break } }
 "BROWSER window $bw, in front: $([St]::GetForegroundWindow() -eq $bw)"
 # Choosing a file to send.
-Click 75 114 8000; Shot "pick"
+Click 75 114 8000
+# The first click may only wake the browser.
+if (-not (Small) -and [St]::FindWindow("#32770", "Open") -eq [IntPtr]::Zero) { Click 75 114 8000 }
+Shot "pick"
 "TREE of the browser's Open"; [St]::Tree([St]::FindWindow("#32770", "Open")) -split "`n" | Where-Object { $_ -like "*in=#32770*" }
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
 Check (Small) "when a browser asks for a file, a small window of Kept comes forward in the middle"

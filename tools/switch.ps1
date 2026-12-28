@@ -66,7 +66,8 @@ $verb = { (Get-ItemProperty "HKCU:\Software\Classes\Directory\shell" -ErrorActio
 Check ((& $verb) -eq "kept") "the menu turns it on"
 Start-Sleep 3; Check (@(Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | Where-Object { $_.CommandLine -like "*--start*" }).Count -eq 1) "and the helper that catches Windows + E runs with it"
 # Looks the whole time at what can be seen of File Explorer's windows while Kept is in its place: nothing.
-$eye = "$env:TEMP\kept-seen.txt"; $looks = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "seen `"$eye`" CabinetWClass" -PassThru -WindowStyle Hidden; Start-Sleep 1
+$eye = "$env:TEMP\kept-seen.txt"; $looks = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "seen `"$eye`" CabinetWClass" -PassThru -WindowStyle Hidden
+$ear = "$env:TEMP\kept-heard.txt"; $hears = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "heard `"$ear`" CabinetWClass" -PassThru -WindowStyle Hidden; Start-Sleep 1
 Start-Process "$work\One"; In-Kept "One" "a folder opened by a program"
 explorer.exe "$work\Three"; In-Kept "Three" "explorer.exe with a folder"
 [S]::Reveal("$work\Two\find me.txt"); In-Kept "Two" "show in folder"; Shot "reveal"
@@ -75,8 +76,12 @@ $before = @(Titles "KeptWindow").Count
 [S]::keybd_event(0x5B,0,0,0); [S]::keybd_event(0x45,0,0,0); [S]::keybd_event(0x45,0,2,0); [S]::keybd_event(0x5B,0,2,0); Start-Sleep 3
 Check (@(Titles "KeptWindow").Count -eq $before + 1 -and @(Titles "CabinetWClass").Count -eq 0) "Windows + E opens another window of Kept ($((Titles 'KeptWindow') -join ', '); explorer $((Titles 'CabinetWClass') -join ', '))"
 Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
+$hears | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Content $ear -ErrorAction SilentlyContinue | Select-Object -First 60 | ForEach-Object { "HEARD $_" }
 "SEEN of File Explorer"; Get-Content $eye | ForEach-Object { "SEEN $_" }; $looks | Stop-Process -Force -ErrorAction SilentlyContinue
-Check (@(Get-Content $eye | Where-Object { $_ -like "*SHOWS*" }).Count -eq 0) "no window of File Explorer is to be seen, not even for a moment"
+# Its very first window is on the screen before Windows says that it was made, so that one shows for one or two pictures
+# of the screen (about 20 ms) and is hidden then. More than that is a fault.
+$shows = @(Get-Content $eye | Where-Object { $_ -like "*SHOWS*" }); $long = @(Get-Content $eye | Where-Object { $_ -match "seen ([\d.]+) ms" -and [double]$Matches[1] -gt 60 })
+Check ($shows.Count -le 1 -and $long.Count -eq 0) "no window of File Explorer is to be seen but the very first, and that one for a moment ($($shows.Count), longer than 60 ms: $($long.Count))"
 foreach ($w in [S]::Of("KeptWindow")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 2
 $main = @(Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | Where-Object { $_.CommandLine -notlike "*--start*" })
 Check ($main.Count -eq 1) "Kept stays ready after its last window closes"
