@@ -225,7 +225,7 @@ impl Window {
             }
             return !matches!(key, VK_SHIFT | VK_CONTROL | VK_MENU);
         }
-        if self.looking {
+        if self.looking && self.field != Some(Which::Key) {
             // In a PDF the keys for up and down turn its pages; left and right go to the next file, as ever.
             let focus_pdf = self.tab().focus.and_then(|f| self.tab().items.get(f)).is_some_and(|i| !i.folder() && crate::peek::is_pdf(&i.name));
             let turn = match key {
@@ -380,6 +380,7 @@ impl Window {
                     Which::Rename => return self.end_rename(false) == (),
                     Which::Search => self.clear_search(),
                     Which::Address | Which::Save | Which::Extra => {}
+                    Which::Key => self.pdf_key.set("", false),
                 }
                 self.focus(None);
                 return true;
@@ -389,6 +390,7 @@ impl Window {
                     Which::Rename => self.end_rename(true),
                     Which::Save => self.answer_save(),
                     Which::Extra => self.focus(None),
+                    Which::Key => self.unlock(),
                     Which::Search => {
                         self.focus(None);
                         if self.tab().chosen() == 0 {
@@ -630,7 +632,7 @@ impl Window {
         self.pressed = at;
         (self.hold, self.single) = (Hold::None, false);
         let stays = match hot.hot {
-            Hot::RenameField => true,
+            Hot::RenameField | Hot::KeyField => true,
             Hot::Address => self.field == Some(Which::Address),
             Hot::Search | Hot::SearchClear => self.field == Some(Which::Search),
             Hot::Scope => true,
@@ -670,6 +672,13 @@ impl Window {
                     self.hold = Hold::Text;
                 }
             }
+            Hot::KeyField => {
+                if self.field != Some(Which::Key) {
+                    self.focus(Some(Which::Key));
+                }
+                self.pdf_key.press(&self.canvas, at, down(VK_SHIFT));
+                self.hold = Hold::Text;
+            }
             Hot::Address | Hot::RenameField | Hot::Search => {
                 if hot.hot == Hot::Search && self.field != Some(Which::Search) {
                     self.edit_search();
@@ -679,7 +688,7 @@ impl Window {
                     Some(Which::Address) => &mut self.address,
                     Some(Which::Search) => &mut self.search,
                     Some(Which::Rename) => &mut self.rename,
-                    Some(Which::Save) | Some(Which::Extra) | None => return,
+                    Some(Which::Save) | Some(Which::Extra) | Some(Which::Key) | None => return,
                 };
                 field.press(canvas, at, down(VK_SHIFT));
                 if twice {
@@ -772,6 +781,7 @@ impl Window {
                     Some(Which::Rename) => self.rename.drag(canvas, at),
                     Some(Which::Save) => self.save_name.drag(canvas, at),
                     Some(Which::Extra) => self.extra_text.drag(canvas, at),
+                    Some(Which::Key) => self.pdf_key.drag(canvas, at),
                     None => {}
                 }
             }
@@ -954,6 +964,7 @@ impl Window {
                     self.open(focus, false);
                 }
             }
+            Hot::Unlock => self.unlock(),
             Hot::Share => self.end_share(),
             Hot::Restart => self.restart(),
             Hot::StopWork => crate::copy::stop(),

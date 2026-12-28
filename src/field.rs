@@ -21,6 +21,8 @@ pub struct Field {
     undone: Vec<(Vec<u16>, usize, usize)>,
     /// Letters typed one after the other are taken back together.
     typing: bool,
+    /// A password: dots are shown in place of the letters, and it is not copied out.
+    pub secret: bool,
 }
 
 pub fn down(k: VIRTUAL_KEY) -> bool {
@@ -36,6 +38,13 @@ fn letter(c: u16) -> bool {
 }
 
 impl Field {
+    pub fn password() -> Field {
+        Field { secret: true, ..Default::default() }
+    }
+    /// What is drawn: as long as the text itself, so that every place in one is the same place in the other.
+    fn seen(&self) -> String {
+        if self.secret { "\u{2022}".repeat(self.len()) } else { self.text() }
+    }
     pub fn text(&self) -> String {
         String::from_utf16_lossy(&self.units)
     }
@@ -82,7 +91,7 @@ impl Field {
     }
     pub fn copy(&mut self, cut: bool) {
         let (from, to) = self.range();
-        if from != to && shell::put_text(&String::from_utf16_lossy(&self.units[from..to])) && cut {
+        if from != to && !self.secret && shell::put_text(&String::from_utf16_lossy(&self.units[from..to])) && cut {
             self.note(false);
             self.erase();
         }
@@ -232,7 +241,7 @@ impl Field {
 
     fn hit(&self, canvas: &Canvas, x: f32) -> usize {
         let shown = self.shown.get();
-        let Some(layout) = canvas.layout(&self.text(), self.font.unwrap_or(Font::Body), 100000., shown.h()) else { return 0 };
+        let Some(layout) = canvas.layout(&self.seen(), self.font.unwrap_or(Font::Body), 100000., shown.h()) else { return 0 };
         let (mut after, mut inside, mut m) = (false.into(), false.into(), DWRITE_HIT_TEST_METRICS::default());
         unsafe { _ = layout.HitTestPoint(canvas.flip_x(x) - shown.l + self.scroll.get(), shown.h() / 2., &mut after, &mut inside, &mut m) }
         (m.textPosition as usize + if after.as_bool() { m.length as usize } else { 0 }).min(self.len())
@@ -273,7 +282,7 @@ impl Field {
         self.shown.set(r);
         canvas.push(r);
         // Laid out from the left also in Arabic, so the letters stay where they are while typing.
-        if let Some(layout) = canvas.layout(&self.text(), font, 100000., r.h()) {
+        if let Some(layout) = canvas.layout(&self.seen(), font, 100000., r.h()) {
             let (mut x, mut y, mut m) = (0., 0., DWRITE_HIT_TEST_METRICS::default());
             unsafe { _ = layout.HitTestTextPosition(self.caret as u32, false, &mut x, &mut y, &mut m) }
             let mut scroll = self.scroll.get();

@@ -909,9 +909,7 @@ impl Menu {
         if !c.end() {
             unsafe { _ = InvalidateRect(Some(l.pane.h), None, false) }
         }
-        if describe::asked() {
-            self.tell(index);
-        }
+        self.tell(index);
     }
 
     /// What stands in front of the words: a picture, a colour, or a tick.

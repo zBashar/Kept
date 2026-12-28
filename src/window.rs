@@ -137,6 +137,8 @@ pub enum Hot {
     Crumb,
     Search,
     SearchClear,
+    KeyField,
+    Unlock,
     Scope,
     New,
     Cut,
@@ -238,6 +240,8 @@ pub enum Which {
     Save,
     /// A field the program added to its Open or Save window, shown in Kept's bar.
     Extra,
+    /// The password of the PDF that is previewed.
+    Key,
 }
 
 pub struct Cached {
@@ -320,6 +324,9 @@ pub struct Window {
     pub save_name: Field,
     /// The field of the program that is being typed in, and which one of its additions that is.
     pub extra_text: Field,
+    pub pdf_key: Field,
+    /// The locked PDF that is shown.
+    pub pdf_path: RefCell<String>,
     pub extra_at: usize,
     pub front_tries: u32,
     /// A small window that is only there to choose a file for another program. It closes when that is done.
@@ -726,6 +733,8 @@ impl Window {
                 rename: Field::default(),
                 save_name: Field::default(),
                 extra_text: Field::default(),
+                pdf_key: Field::password(),
+                pdf_path: Default::default(),
                 extra_at: 0,
                 front_tries: 0,
                 small,
@@ -1080,7 +1089,7 @@ impl Window {
                     }
                     let shape = match self.hot.hot {
                         Hot::PlaceEdge | Hot::PaneEdge | Hot::ColumnEdge => IDC_SIZEWE,
-                        Hot::Search | Hot::RenameField => IDC_IBEAM,
+                        Hot::Search | Hot::RenameField | Hot::KeyField => IDC_IBEAM,
                         Hot::Pick if self.hot.index == 2 => IDC_IBEAM,
                         Hot::Address if self.field == Some(Which::Address) => IDC_IBEAM,
                         _ => IDC_ARROW,
@@ -2257,6 +2266,7 @@ impl Window {
             Which::Rename => Some(&mut self.rename),
             Which::Save => Some(&mut self.save_name),
             Which::Extra => Some(&mut self.extra_text),
+            Which::Key => Some(&mut self.pdf_key),
         }
     }
 

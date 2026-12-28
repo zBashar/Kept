@@ -49,7 +49,7 @@ pub fn words_of(path: &str) -> String {
 }
 
 pub fn is_words(name: &str) -> bool {
-    WORDS.contains(&extension(name).as_str())
+    crate::office::is(name) || WORDS.contains(&extension(name).as_str())
 }
 
 /// Cuts a text into lines of at most `fit` letters, at a space where there is one.
@@ -84,7 +84,7 @@ impl Window {
         let key = format!("{path}|{}|{}", item.modified, item.size);
         let mut w = self.peek_words.borrow_mut();
         if w.key != key {
-            *w = Words { key: key.clone(), cut: item.size > 8 << 20, ..Default::default() };
+            *w = Words { key: key.clone(), cut: item.size > 8 << 20 && !crate::office::is(&item.name), ..Default::default() };
         }
         c.fill(r, look.field, look.radius);
         c.stroke(r, look.field_line, look.radius, 1.);
@@ -102,7 +102,7 @@ impl Window {
             w.asked = fit;
             let (path, key, window) = (path.to_string(), key.clone(), self.win());
             std::thread::spawn(move || {
-                let all = words_of(&path);
+                let all = if crate::office::is(&path) { crate::office::text(&path).unwrap_or_default() } else { words_of(&path) };
                 let lines = if all.trim().is_empty() { Vec::new() } else { lines_of(&all, fit) };
                 if let Ok(mut read) = READ.lock() {
                     read.push((key, fit, lines));
@@ -112,7 +112,7 @@ impl Window {
         }
         if w.lines.is_empty() {
             if w.fit > 0 {
-                c.text_in(tr("This file is empty"), inner, Font::Small, look.faint, Align::Center, false);
+                c.text_in(if crate::office::is(&item.name) && item.size > 0 { tr("No words found in this file") } else { tr("This file is empty") }, inner, Font::Small, look.faint, Align::Center, false);
             } else if item.size > 1 << 20 || far(path) {
                 c.text_in(tr("Loading\u{2026}"), inner, Font::Small, look.faint, Align::Center, false);
             }
@@ -752,6 +752,9 @@ pub enum Drawn {
     Page(u32, crate::convert::Pixels),
 }
 
+/// The passwords that were typed for locked PDFs. In memory only, until Kept ends.
+static KEYS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
 /// What the threads that draw pages have ready, each with the file it is for.
 static DRAWN: Mutex<Vec<(String, Drawn)>> = Mutex::new(Vec::new());
 
@@ -760,7 +763,11 @@ fn serve_pdf(path: &str, wide: u32, key: &str, wanted: std::sync::mpsc::Receiver
     use windows::Storage::StorageFile;
     use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
     let file = StorageFile::GetFileFromPathAsync(&windows::core::HSTRING::from(path))?.join()?;
-    let document = PdfDocument::LoadFromFileAsync(&file)?.join()?;
+    let key_to_it = KEYS.lock().unwrap().iter().find(|k| k.0 == path).map(|k| k.1.clone());
+    let document = match key_to_it {
+        Some(word) => PdfDocument::LoadFromFileWithPasswordAsync(&file, &windows::core::HSTRING::from(word))?.join()?,
+        None => PdfDocument::LoadFromFileAsync(&file)?.join()?,
+    };
     let count = document.PageCount()?;
     let mut shapes = Vec::with_capacity(count as usize);
     for i in 0..count {
@@ -800,6 +807,23 @@ pub fn is_pdf(name: &str) -> bool {
 }
 
 impl Window {
+    /// Tries the password that was typed on the PDF that is shown.
+    pub fn unlock(&mut self) {
+        let (word, path) = (self.pdf_key.text(), self.pdf_path.borrow().clone());
+        self.focus(None);
+        if word.is_empty() {
+            return;
+        }
+        self.pdf_key.set("", false);
+        {
+            let mut keys = KEYS.lock().unwrap();
+            keys.retain(|k| k.0 != path);
+            keys.push((path, word));
+        }
+        *self.pdf.borrow_mut() = Pdf::default(); // it is opened anew
+        self.redraw();
+    }
+
     pub(crate) fn paint_pdf(&self, path: &str, item: &Item, r: Rect, size: f32) {
         let (c, look) = (&self.canvas, &self.look);
         // Drawn for the width it is shown at, so that it is sharp in the large look as in the narrow pane: a
@@ -858,7 +882,28 @@ impl Window {
             self.paint_large(path, item, rect(r.l, (middle - 96.).max(r.t), r.r, (middle + 16.).min(r.b)), 256.);
             let why = if locked { tr("This PDF is locked with a password") } else { tr("This PDF cannot be read") };
             c.text_in(why, rect(r.l + 12., middle + 28., r.r - 12., middle + 50.), Font::Body, look.text, Align::Center, false);
-            let then = if locked { tr("Open it to type the password") } else { tr("The file may be damaged or incomplete") };
+            if locked {
+                *self.pdf_path.borrow_mut() = path.to_string();
+                let wide = (r.w() - 24.).min(300.);
+                let row = rect((r.l + r.r - wide) / 2., middle + 58., (r.l + r.r + wide) / 2., middle + 88.);
+                let label = tr("Open");
+                let go = rect(row.r - c.measure(label, Font::Body) - 28., row.t, row.r, row.b);
+                let field = rect(row.l, row.t, go.l - 6., row.b);
+                let typing = self.field == Some(Which::Key);
+                self.text_box(field, typing, self.hot.hot == Hot::KeyField);
+                self.add(Hot::KeyField, field, 0, "");
+                self.pdf_key.draw(c, look, rect(field.l + 12., field.t + 1., field.r - 8., field.b - 1.), typing && self.active, tr("Password"));
+                let warm = self.warm(Hot::Unlock, 0);
+                c.fill(go, look.accent, look.radius);
+                c.fill(go, alpha(look.on_accent, 0.12 * warm), look.radius);
+                c.text_in(label, go, Font::Body, look.on_accent, Align::Center, false);
+                self.add(Hot::Unlock, go, 0, "");
+                if KEYS.lock().unwrap().iter().any(|k| k.0 == path) {
+                    c.text_in(tr("That is not the password"), rect(r.l + 12., row.b + 6., r.r - 12., row.b + 26.), Font::Small, look.warn, Align::Center, false);
+                }
+                return;
+            }
+            let then = tr("The file may be damaged or incomplete");
             c.text_in(then, rect(r.l + 12., middle + 50., r.r - 12., middle + 70.), Font::Small, look.dim, Align::Center, false);
             return;
         }

@@ -2,7 +2,7 @@
 # Its three parts can run on machines of their own at the same time: "use", "looks" and "programs". Without a word: all.
 param([string]$Exe = ".\Kept.exe", [string]$Part = "all")
 $ErrorActionPreference = "Continue"
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.IO.Compression.FileSystem
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class W {
@@ -151,7 +151,12 @@ Keys "report" 1500; Keys " " 3500; Shot "real-look-pdf"; Keys "{DOWN}" 2500; Sho
 Keys "logo" 1500; Keys " " 3500; Shot "real-look-ai"; Keys "{ESC}" 1500
 Keys "cover" 1500; Keys " " 3500; Shot "real-look-psd"; Keys "{ESC}" 1500
 Keys "poster" 1500; Keys " " 3500; Shot "real-look-psd-tall"; Keys "{ESC}" 1500
-Keys "locked" 1500; Keys " " 3500; Shot "real-look-locked"; Keys "{ESC}" 1500
+Keys "locked" 1500; Keys " " 3500; Shot "real-look-locked"; Click 470 465 500; Keys "wrong{ENTER}" 3000; Shot "real-look-wrong"; Click 470 465 500; Keys "kept" 300; Shot "real-look-typing"; Keys "{ENTER}" 3500; Shot "real-look-unlocked"; Keys "{ESC}" 1500
+# A Word file, made here from the one page that matters.
+$doc = "C:\Real\made\word"; New-Item -ItemType Directory -Force $doc | Out-Null
+[IO.File]::WriteAllText("$doc\document.xml", '<w:document><w:body><w:p><w:r><w:t>An offer for the new shop</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>Three signs, two windows and a menu, ready in four weeks.</w:t></w:r></w:p></w:body></w:document>')
+[IO.Compression.ZipFile]::CreateFromDirectory("C:\Real\made", "C:\Real\offer.docx"); Start-Sleep 2
+Keys "offer" 1500; Keys " " 3000; Shot "real-look-word"; Keys "{ESC}" 1500
 Keys "torn" 1500; Keys " " 3500; Shot "real-look-torn"; Keys "{ESC}" 1500
 Keys "^+6" 1500; Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the real files: $($p.MainWindowTitle)"
 Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
@@ -264,7 +269,7 @@ function Look($name, $lines) {
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
   if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-settings"; Click 330 121 1200; Shot "arabic-settings-files"; Keys "{ESC}" 800 }
   # The colour wheel: its rim, the colour is worn at once and kept.
-  if ($name -eq "wheel") { Click 934 122 1500; [W]::SetCursorPos(780, 500) | Out-Null; foreach ($n in 1..3) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }; Start-Sleep 1; Shot "wheel-before"; DragTo 660 420 690 440; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; $left = @(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=?*' }) -join ' '; Check ($left -match '=#?[0-9A-Fa-f]{6}$') "the colour wheel gives a colour, and it is kept: $left"; Keys "{ESC}" 800 }
+  if ($name -eq "wheel") { Click 934 122 1500; [W]::SetCursorPos(780, 500) | Out-Null; foreach ($n in 1..3) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }; Start-Sleep 1; Shot "wheel-before"; DragTo 670 590 700 560; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; $left = @(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=?*' }) -join ' '; Check ($left -match '=#?[0-9A-Fa-f]{6}$') "the colour wheel gives a colour, and it is kept: $left"; Keys "{ESC}" 800 }
   if ($name -like "liquid-*") { Click 934 122 1500; Shot "$name-settings"; [W]::SetCursorPos(745, 121) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 300; Shot "$name-held"; [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds 800; Shot "$name-windows"; Keys "{ESC}" 800 }
   if ($name -like "kit-*-dark") { RightClick 600 549 4000; Shot "$name-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 934 122 1500; Shot "$name-settings"; Keys "{ESC}" 800 }
   if ($name -like "logos-*") { RightClick 600 549 4000; Shot "$name-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 934 122 1500; Click 815 121 1200; Shot "$name-settings"; Keys "{ESC}" 800 }
@@ -313,10 +318,10 @@ $now = Get-Content "$env:LOCALAPPDATA\Kept\settings.txt"
 Check ($now -contains "kit_style=Linux") "Kept takes the style another Kashkool program made universal, while it is open: $(@($now | Where-Object { $_ -like 'kit_style*' }) -join ' ')"
 $q.CloseMainWindow() | Out-Null; Start-Sleep 2; Remove-Item "$shared\style.txt" -ErrorAction SilentlyContinue
 Look "arabic-dark" "style=0", "dark=1", "language=ar"
+Look "wheel" "kit_style=Windows", "kit_style_dark=1", "preview=1", "seen=1"
 Look "groups-icons" "style=0", "dark=0", "view=96`t0`t0`t1"
 Look "groups-dark" "style=0", "dark=1", "view=0`t1`t1`t2"
 Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
-Look "wheel" "kit_style=Windows", "kit_style_dark=1", "preview=1", "seen=1"
 # Tabs under the mouse: along the row, out into a window of their own, and into the row of another window.
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 foreach ($n in "One", "Two", "Three") { New-Item -ItemType Directory -Force "C:\Tabs\$n" | Out-Null }

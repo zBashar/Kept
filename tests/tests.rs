@@ -192,7 +192,7 @@ fn servers(root: &str) {
     check!(!d.stopped && d.made == [join(root, "taken\\read me.txt")]);
     // And in: a file whose name is taken there gets a number, a whole folder goes with all that is in it.
     let mine = join(root, "to the server");
-    make(&join(&mine, "صور\\deep"));
+    std::fs::create_dir_all(join(&mine, "صور\\deep")).unwrap();
     write(&join(&mine, "read me.txt"), "mine");
     write(&join(&mine, "صور\\deep\\one.txt"), "one");
     let job = |kind, paths: Vec<String>, folder: &str, name: &str| jobs::run(Job { kind, paths, folder: folder.into(), names: vec![name.into()], ..Default::default() });
@@ -216,6 +216,31 @@ fn servers(root: &str) {
     check!(found[0].modified == 134_109_216_000_000_000 && found[1].modified > 0); // 23 December 2025
     let found = ftp::list(&join(&old, "تصاميم")).unwrap();
     check!(found.len() == 2 && found[0].name == "شعار.txt" && found[0].size == 19 && found[1].name == "deeper" && found[1].folder);
+}
+
+fn office(root: &str) {
+    use kept::office;
+    check!(office::is("Offer.DOCX") && office::is("a.xlsx") && !office::is("a.doc"));
+    let page = r#"<?xml version="1.0"?><w:document><w:body><w:p><w:r><w:t xml:space="preserve">Fish &amp; </w:t></w:r><w:r><w:t>chips</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>أول</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>&#1579;&#x627;ن</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/></w:body></w:document>"#;
+    let words = office::paragraphs(page);
+    check!(words.starts_with("Fish & chips\n") && words.contains("أول") && words.contains("ثان"));
+    let sheet = r#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>1</v></c><c r="C1"><v>12.5</v></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>here</t></is></c></row></sheetData></worksheet>"#;
+    let strings = "<sst><si><t>zero</t></si><si><r><t>o</t></r><r><t>ne</t></r></si></sst>";
+    check!(office::rows(sheet, strings) == "one  |    |  12.5\nhere\n");
+    // Whole files, as Office packs them.
+    let f = join(root, "office");
+    for (folder, file, text) in [("word", "document.xml", page), ("xl", "sharedStrings.xml", strings), ("xl\\worksheets", "sheet1.xml", sheet), ("ppt\\slides", "slide10.xml", "<a:p><a:t>ten</a:t></a:p>"), ("ppt\\slides", "slide2.xml", "<a:p><a:t>two</a:t></a:p>")] {
+        std::fs::create_dir_all(join(&f, folder)).unwrap();
+        write(&join(&join(&f, folder), file), text);
+    }
+    for (inside, name) in [("word", "a.docx"), ("xl", "a.xlsx"), ("ppt", "a.pptx")] {
+        kept::archive::zip(&[join(&f, inside)], &join(&f, name), || true).unwrap();
+    }
+    check!(office::text(&join(&f, "a.docx")).is_some_and(|t| t == words));
+    check!(office::text(&join(&f, "a.xlsx")).is_some_and(|t| t.starts_with("one")));
+    check!(office::text(&join(&f, "a.pptx")).is_some_and(|t| t == "2\ntwo\n\n10\nten\n"));
+    write(&join(&f, "broken.docx"), "xxxx");
+    check!(office::text(&join(&f, "broken.docx")).is_none());
 }
 
 fn phone(root: &str) {
@@ -1293,6 +1318,7 @@ fn main() {
     own_keys();
     phone(&root);
     servers(&root);
+    office(&root);
     println!("packing");
     packing_speed(&root);
     println!("listing");

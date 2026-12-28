@@ -30,6 +30,7 @@ pub mod lens;
 pub mod look;
 pub mod menu;
 pub mod menus;
+pub mod office;
 pub mod paint;
 pub mod peek;
 pub mod pictures;

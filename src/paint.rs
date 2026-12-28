@@ -1743,7 +1743,7 @@ impl Window {
         c.push(panel);
         let Some(item) = one else {
             let size: u64 = t.items.iter().filter(|i| i.selected).map(|i| i.size).sum();
-            let text = if count > 1 { format!("{}{}", trf("{} selected", &[&count_text(count)]), if size > 0 { format!(", {}", size_text(size)) } else { String::new() }) } else { tr("Select a file to see it here").into() };
+            let text = if count > 1 { format!("{}{}", trf("{} selected", &[&count_text(count)]), if size > 0 { format!(", {}", size_text(size)) } else { String::new() }) } else if self.pane_wide() < 200. { tr("Preview").into() } else { tr("Select a file to see it here").into() };
             c.text_in(&text, rect(r.l, r.t + 20., r.r, r.t + 50.), Font::Body, look.dim, Align::Center, false);
             c.pop();
             return;

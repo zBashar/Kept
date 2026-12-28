@@ -16,7 +16,7 @@ Kept is a file explorer for Windows, built to be fast. It can stand in place of 
 
 **What File Explorer lacks.** Press Space to see a picture, a whole PDF, a text file, sound or video without opening it. PDF, Illustrator and Photoshop files show their first page as the icon. Give files a colour tag and find them with one click. Put two windows side by side with one shortcut. ZIP, 7z and RAR files open like folders. Group and sort, undo and redo, rename many files at once, and send a file to your phone by scanning a code.
 
-**Make it yours.** Choose from ten whole looks, from Windows and Mac to Glass and Kashkool, light or dark, then add your own colours, fonts and folder designs. Kept works in English and Arabic, laid out from right to left where it should be. It can also be the Open and Save window of your other programs.
+**Make it yours.** Choose one of eight whole styles, from Windows and Mac to Liquid Glass and Kashkool, light or dark, then pick your colour on a wheel and add your own fonts and folder designs. Kept works in English and Arabic, laid out from right to left where it should be. It can also be the Open and Save window of your other programs.
 
 ## Get it
 
@@ -45,12 +45,12 @@ Prefer no installer? **Kept.exe** from the same release runs from any folder.
 ## Everything it does
 
 **Find your way**
-- Tabs, two windows side by side, and details, icons and column view
+- Tabs that you can drag along the row, out into a window of their own and into another window, two windows side by side, and details, icons and column view
 - Group by type, date or size
 - Search of the whole PC while you type, from a list of names Kept keeps on your PC
 - Tags in colours, folder sizes, finding duplicates and comparing two folders
-- An FTP server opens like a folder
-- Phones and cameras on a cable open in Kept, to look in and copy from
+- An FTP server opens like a folder: copy both ways, new folders, rename and delete
+- Phones and cameras on a cable open in Kept, to copy from them and onto them
 
 **Work with files**
 - Its own fast copying. Ctrl+Z takes every step back, and Ctrl+Y does it again
@@ -66,7 +66,7 @@ Prefer no installer? **Kept.exe** from the same release runs from any folder.
 - Only what you are looking at is shown. The small **i** adds the details
 
 **Make it yours**
-- Ten whole looks: Windows, Mac, Liquid, Aero, Vista, Sand, Midnight, Glass, Clear glass and Kashkool
+- Eight whole styles: Windows, Mac, Liquid Glass, Aero, Clear, Linux, Kashkool and Frosted, shared with our other programs, and a colour wheel that keeps every word readable
 - Light or dark, your own colours and fonts, Mica and glass. Menus are dark when Kept is dark
 - Places you do not use can leave the sidebar, and come back
 - Folder designs, and a colour for any single folder
@@ -111,9 +111,9 @@ The Recycle Bin, This PC, the network with its shared computers, and libraries o
 Every change is built and checked on a real Windows machine at GitHub (Windows Server 2025). Some parts were only tried there and not yet in daily use:
 
 - The Open and Save windows of programs were tried with Notepad only. If a program does not take a file from Kept, More (`···`) > **Choose in the window of Windows instead** is always there.
-- FTP is plain FTP (no FTPS or SFTP), for looking in and copying out, and was tried against a small test server only.
+- FTP is plain FTP (no FTPS or SFTP), and was tried against a small test server only.
 - Sending to a phone was tried with a pretend phone, not a real one.
-- A phone on a cable can be looked in and copied from, not yet copied onto.
+- Copying to and from a phone on a cable is done by Windows, and was not yet tried with a real phone.
 - Video in the preview could not be tried on the test machine, which has no screen or sound card of its own.
 - Not tried: Windows 10, screens zoomed above 100%, a second monitor.
 - RAR files locked with a password, or made in the newest RAR 7 way, are left to Windows.
@@ -139,7 +139,7 @@ If you run **Kept.exe** without installing it, turn **Kept in place of File Expl
 | `src/describe.rs` | Tells Windows what a window is made of, for screen readers and for tools that capture one panel, such as Snipt |
 | `src/paint.rs` | What the window looks like |
 | `src/look.rs` | Every colour, font, size and icon, and the themes |
-| `src/glass.rs`, `src/lens.rs` | The style Liquid: how the glass bends, and its numbers, shared by all our programs |
+| `src/glass.rs`, `src/lens.rs` | The style Liquid Glass: how the glass bends, and its numbers, shared by all our programs |
 | `src/field.rs` | Editing one line of text |
 | `src/files.rs` | Reading, sorting, searching and watching folders |
 | `src/index.rs` | The list of all names on the PC |
