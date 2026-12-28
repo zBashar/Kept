@@ -173,8 +173,13 @@ impl Pen<'_> {
             let (on, over) = (now == Some(i), self.w.is(Hot::Set, first + i));
             let lift = if over && !on { 2. } else { 0. };
             let r = rect(r.l, r.t - lift, r.r, r.b - lift);
+            let round = if look.lens { 10. } else { look.radius + 2. };
+            let cut = c.within(r, round);
             draw(i, r);
-            c.stroke(r, if on { look.accent } else if over { look.dim } else { look.field_line }, look.radius + 2., if on { 2. } else { 1. });
+            if cut {
+                c.whole();
+            }
+            c.stroke(r, if on { look.accent } else if over { look.dim } else { look.field_line }, round, if on { 2. } else { 1. });
             c.text_in(name, rect(x - 4., self.y + 56., x + wide + 4., self.y + 74.), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
             self.w.add(Hot::Set, rect(x, self.y, x + wide, self.y + 74.), first + i, "");
         }
@@ -300,6 +305,12 @@ impl Window {
     /// On liquid glass the sheet is a piece of its own with room around it, not a wall at the window's edge.
     fn sheet_gap(&self) -> f32 {
         if self.look.lens { 8. } else { 0. }
+    }
+
+    /// Where the settings lie once they are open.
+    pub(crate) fn sheet_place(&self) -> Rect {
+        let (wide, gap) = (WIDE.min(self.width - 40.), self.sheet_gap());
+        rect(self.width - wide - gap, TITLE, self.width - gap, self.height - gap)
     }
 
     pub(crate) fn paint_sheet(&self) {

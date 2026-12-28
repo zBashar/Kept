@@ -281,6 +281,8 @@ pub struct Window {
     pub above: RefCell<Vec<Above>>,
     pub wanted: RefCell<Vec<Wanted>>,
     pub moving: Cell<bool>,
+    /// Liquid glass is to be drawn once unseen, while nothing else goes on.
+    pub warming: bool,
     /// How far each thing under the mouse has lit up, from 0 to 1, for the small animations.
     pub glow: RefCell<HashMap<(Hot, usize), f32>>,
     /// Things on their way from one place or state to another, by a number of their own: how far each is.
@@ -737,6 +739,7 @@ impl Window {
                 seek_line: Default::default(),
                 pdf: Default::default(),
                 pick: None,
+                warming: false,
                 glow: Default::default(),
                 slides: Default::default(),
                 lively: true,
@@ -1183,6 +1186,10 @@ impl Window {
                 self.redraw();
             }
             T_STYLE => {
+                if self.canvas.cold() && self.sheet.is_none() {
+                    self.warming = true;
+                    self.redraw();
+                }
                 thread_local! { static AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
                 let now = crate::kit::written();
                 if AT.replace(now) != now && now != 0 {

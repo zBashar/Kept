@@ -139,6 +139,7 @@ If you run **Kept.exe** without installing it, turn **Kept in place of File Expl
 | `src/describe.rs` | Tells Windows what a window is made of, for screen readers and for tools that capture one panel, such as Snipt |
 | `src/paint.rs` | What the window looks like |
 | `src/look.rs` | Every colour, font, size and icon, and the themes |
+| `src/glass.rs`, `src/lens.rs` | The style Liquid: how the glass bends, and its numbers, shared by all our programs |
 | `src/field.rs` | Editing one line of text |
 | `src/files.rs` | Reading, sorting, searching and watching folders |
 | `src/index.rs` | The list of all names on the PC |

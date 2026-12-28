@@ -235,7 +235,7 @@ function Look($name, $lines) {
   if ($name -eq "groups-icons") { New-Item -ItemType Directory -Force "C:\Hollow" | Out-Null; Keys "^l" 800; Keys "C:\Hollow{ENTER}" 3000; Shot "empty-folder"; $q.Refresh(); Check ($q.MainWindowTitle -eq "Hollow - Kept") "an empty folder opens: $($q.MainWindowTitle)"; Keys "%{LEFT}" 2000 }
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
   if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-settings"; Click 330 121 1200; Shot "arabic-settings-files"; Keys "{ESC}" 800 }
-  if ($name -like "liquid-*") { Click 934 122 1500; Shot "$name-settings"; [W]::SetCursorPos(700, 121) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 300; Shot "$name-held"; [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds 800; Shot "$name-files"; Keys "{ESC}" 800 }
+  if ($name -like "liquid-*") { Click 934 122 1500; Shot "$name-settings"; [W]::SetCursorPos(745, 121) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 300; Shot "$name-held"; [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds 800; Shot "$name-windows"; Keys "{ESC}" 800 }
   if ($name -like "logos-*") { RightClick 600 549 4000; Shot "$name-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 934 122 1500; Click 815 121 1200; Shot "$name-settings"; Keys "{ESC}" 800 }
   $q.CloseMainWindow() | Out-Null; Start-Sleep 2
 }
@@ -283,11 +283,6 @@ foreach ($kind in "white", "black", "busy") {
   if ($kind -eq "busy") { Look "liquid-light" "kit_style=Liquid", "kit_style_dark=0", "preview=1", "seen=1" }
   Stop-Process $ground.Id -Force
 }
-# BEFORE-START
-$new = $Exe; $Exe = "$env:TEMP\before.exe"; Invoke-WebRequest "https://github.com/zBashar/Kept/releases/download/test/Kept.exe" -OutFile $Exe
-foreach ($kind in "white", "black", "busy") { $ground = Ground $kind; Start-Sleep 5; Look "liquid-before-$kind" "kit_style=Liquid", "preview=1", "seen=1"; Stop-Process $ground.Id -Force }
-$Exe = $new
-# BEFORE-END
 # Another Kashkool program makes its style universal while Kept is open: Kept takes it by itself.
 $shared = "$env:LOCALAPPDATA\Kashkool Kit"; New-Item -ItemType Directory -Force $shared | Out-Null
 $q = Start-Process $Exe -PassThru; Start-Sleep 5

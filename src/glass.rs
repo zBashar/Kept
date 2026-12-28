@@ -27,12 +27,15 @@ pub struct Glass {
     tints: Option<Tints>,
     shapes: HashMap<(i32, i32, i32), ID2D1PathGeometry>,
     panes: Vec<Pane>,
+    /// Whether a sheet has been drawn once: the graphics card gets ready for it the first time, which can be seen.
+    warm: bool,
 }
 
 impl Glass {
     /// What belongs to a surface that goes.
     pub fn forget(&mut self) {
         self.panes.clear();
+        self.warm = false;
     }
 }
 
@@ -153,6 +156,41 @@ impl Canvas {
         }
     }
 
+    /// Whether the first sheet of glass is still to be drawn.
+    pub fn cold(&self) -> bool {
+        let glass = self.liquid.borrow();
+        !glass.warm && glass.tints.is_some_and(|t| t.glass)
+    }
+    /// Draws a sheet that nobody sees, so that the first real one comes without a wait. Before anything else is drawn.
+    pub fn warm_up(&self, r: Rect, radius: f32, back: Color) {
+        self.pane(r, radius);
+        self.liquid.borrow_mut().warm = true;
+        unsafe { self.t().Clear(Some(&back)) }
+    }
+
+    /// What is drawn until `whole` stays within the shape with soft corners. False: nothing is cut.
+    pub fn within(&self, r: Rect, radius: f32) -> bool {
+        if !self.soft() {
+            return false;
+        }
+        let r = self.flip(r);
+        let Some(shape) = self.shape(r.w(), r.h(), radius).and_then(|s| s.cast::<ID2D1Geometry>().ok()) else { return false };
+        let cut = D2D1_LAYER_PARAMETERS {
+            contentBounds: r.d2d(),
+            geometricMask: std::mem::ManuallyDrop::new(Some(shape)),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::translation(r.l, r.t),
+            opacity: 1.,
+            ..Default::default()
+        };
+        unsafe { self.t().PushLayer(&cut, None) }
+        _ = std::mem::ManuallyDrop::into_inner(cut.geometricMask);
+        true
+    }
+    pub fn whole(&self) {
+        unsafe { self.t().PopLayer() }
+    }
+
     /// A sheet of glass over what Kept has drawn so far. False: it cannot be drawn here, and a solid one has to do.
     pub fn pane(&self, r: Rect, radius: f32) -> bool {
         let Some(tints) = self.liquid.borrow().tints.filter(|t| t.glass) else { return false };
@@ -259,10 +297,6 @@ impl Canvas {
                 over[i + 3] = byte(1. - (1. - more) * (1. - light) * (1. - ring));
             }
         }
-        // How dark each brightness becomes, for our words to read on it. Each colour goes through it by itself: none
-        // of them ends brighter than on white, which is what the words were measured on.
-        let veils = lens::veils(tints);
-        let table = |smoke: f32| bytes(&(0..256).map(|v| v as f32 / 255. + (smoke - v as f32 / 255.) * veils[v]).collect::<Vec<_>>());
         unsafe {
             let target: ID2D1RenderTarget = c.cast()?;
             let about = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96., dpiY: 96. };
@@ -308,11 +342,25 @@ impl Canvas {
             matrix[15] = 1.;
             set(&vivid, D2D1_COLORMATRIX_PROP_COLOR_MATRIX.0 as u32, D2D1_PROPERTY_TYPE_MATRIX_5X4, &bytes(&matrix))?;
             set(&vivid, D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT.0 as u32, D2D1_PROPERTY_TYPE_BOOL, &1u32.to_ne_bytes())?;
-            let smoked = c.CreateEffect(&CLSID_D2D1TableTransfer)?;
-            smoked.SetInput(0, &vivid.GetOutput()?, true);
-            for (which, k) in [(D2D1_TABLETRANSFER_PROP_BLUE_TABLE, 0), (D2D1_TABLETRANSFER_PROP_GREEN_TABLE, 1), (D2D1_TABLETRANSFER_PROP_RED_TABLE, 2)] {
-                set(&smoked, which.0 as u32, D2D1_PROPERTY_TYPE_BLOB, &table(smoke[k]))?;
-            }
+            // How bright it is behind, as how see-through the smoke is: the brighter, the thicker, for our words to read.
+            let mut bright = [0f32; 20];
+            (bright[3], bright[7], bright[11]) = (0.2126, 0.7152, 0.0722);
+            let mut colour = [0f32; 20];
+            colour[15] = 1.;
+            (colour[16], colour[17], colour[18]) = (smoke[2], smoke[1], smoke[0]);
+            let recolour = |from: &ID2D1Image, by: &[f32; 20]| -> Result<ID2D1Effect> {
+                let e = c.CreateEffect(&CLSID_D2D1ColorMatrix)?;
+                e.SetInput(0, from, true);
+                set(&e, D2D1_COLORMATRIX_PROP_COLOR_MATRIX.0 as u32, D2D1_PROPERTY_TYPE_MATRIX_5X4, &bytes(by))?;
+                set(&e, D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT.0 as u32, D2D1_PROPERTY_TYPE_BOOL, &1u32.to_ne_bytes())?;
+                Ok(e)
+            };
+            let bright = recolour(&blur.GetOutput()?, &bright)?;
+            let thick = c.CreateEffect(&CLSID_D2D1TableTransfer)?;
+            thick.SetInput(0, &bright.GetOutput()?, true);
+            set(&thick, D2D1_TABLETRANSFER_PROP_ALPHA_TABLE.0 as u32, D2D1_PROPERTY_TYPE_BLOB, &bytes(&lens::veils(tints)[..256]))?;
+            let veil = recolour(&thick.GetOutput()?, &colour)?;
+            let smoked = join(&vivid.GetOutput()?, &veil.GetOutput()?, D2D1_COMPOSITE_MODE_SOURCE_OVER)?;
             let shape = self.factory.CreatePathGeometry()?;
             let sink = shape.Open()?;
             let points: Vec<Dot> = self::round(fw, fh, round).into_iter().map(|p| dot(p.0 + fw / 2., p.1 + fh / 2.)).collect();
@@ -320,7 +368,7 @@ impl Canvas {
             sink.AddLines(&points[1..]);
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
-            Ok(Pane { key, behind, seen: smoked.GetOutput()?, over, shape: shape.cast()?, _keep: vec![blur, sharp, calm, edge, whole, vivid, smoked] })
+            Ok(Pane { key, behind, seen: smoked.GetOutput()?, over, shape: shape.cast()?, _keep: vec![blur, sharp, calm, edge, whole, vivid, bright, thick, veil, smoked] })
         }
     }
 }

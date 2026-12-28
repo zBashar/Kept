@@ -716,6 +716,10 @@ impl Window {
         if !self.canvas.begin(self.look.clear) {
             return;
         }
+        if self.warming {
+            self.warming = false;
+            self.canvas.warm_up(self.sheet_place(), self.look.panel_radius, self.look.clear);
+        }
         if self.look.aurora > 0. {
             self.canvas.aurora(self.width, self.height, self.look.accent, self.look.dark, self.look.aurora);
         }
