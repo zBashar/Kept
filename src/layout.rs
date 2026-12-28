@@ -75,7 +75,15 @@ impl Layout {
             let (place, window) = (HWND(place as *mut _), HWND(window as *mut _));
             _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             // Whoever runs through a folder with the arrow keys does not start the part for every file on the way.
-            if let Err(RecvTimeoutError::Timeout) = inbox.recv_timeout(std::time::Duration::from_millis(220)) {
+            let (until, mut size) = (std::time::Instant::now() + std::time::Duration::from_millis(220), size);
+            let rested = loop {
+                match inbox.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+                    Ok(newer) => size = newer,
+                    Err(RecvTimeoutError::Timeout) => break true,
+                    Err(RecvTimeoutError::Disconnected) => break false,
+                }
+            };
+            if rested {
                 tells.thread.store(GetCurrentThreadId(), Relaxed);
                 if let Err(e) = live(&id, &file, place, window, size, &tells, &inbox) {
                     note(&format!("layout: {} could not be shown: {e}", leaf(&file)));

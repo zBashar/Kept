@@ -2487,7 +2487,11 @@ impl Window {
         }
         t.view.icons = icons;
         let (path, view, focus) = (t.path.clone(), t.view, t.focus);
-        app().settings.remember(&path, view);
+        {
+            let mut a = app();
+            a.settings.remember(&path, view);
+            a.settings.save();
+        }
         if let Some(f) = focus {
             self.reveal(f);
         }

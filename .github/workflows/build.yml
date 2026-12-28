@@ -55,6 +55,7 @@ jobs:
             tools/*.ps1
             tools/*.py
             tests/samples/*
+            tests/locked/*
   test:
     needs: build
     strategy:
