@@ -142,8 +142,13 @@ extern "system" fn shown(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, _: 
 
 /// A window of File Explorer was only just made: not to be seen from here on, until it is clear whose it is. It may be
 /// shown much later, or never: `shown` gives the look back when it is shown and not Kept's.
-extern "system" fn made(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
+extern "system" fn made(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
     if object != OBJID_WINDOW.0 || h.is_invalid() || !is_explorer(h) {
+        return;
+    }
+    // Of its first window File Explorer tells only after it was shown that it was made. But it takes the keyboard for it
+    // a third of a second before it shows. A window in sight that comes forward is an open one and not meant.
+    if event == EVENT_SYSTEM_FOREGROUND && unsafe { IsWindowVisible(h) }.as_bool() {
         return;
     }
     if !ACTIVE.load(Ordering::Relaxed) || LET_THROUGH.load(Ordering::Relaxed) > ticks() {
@@ -288,6 +293,7 @@ fn watch() {
         // answer of File Explorer just then, and it is a matter of a few thousandths of a second.
         std::thread::spawn(|| unsafe {
             _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+            SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(made), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, None, Some(made), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             let mut m = MSG::default();
             while GetMessageW(&mut m, None, 0, 0).0 > 0 {

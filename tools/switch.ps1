@@ -78,10 +78,7 @@ Check (@(Titles "KeptWindow").Count -eq $before + 1 -and @(Titles "CabinetWClass
 Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
 $hears | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Content $ear -ErrorAction SilentlyContinue | Select-Object -First 60 | ForEach-Object { "HEARD $_" }
 "SEEN of File Explorer"; Get-Content $eye | ForEach-Object { "SEEN $_" }; $looks | Stop-Process -Force -ErrorAction SilentlyContinue
-# Its very first window is on the screen before Windows says that it was made, so that one shows for one or two pictures
-# of the screen (about 20 ms) and is hidden then. More than that is a fault.
-$shows = @(Get-Content $eye | Where-Object { $_ -like "*SHOWS*" }); $long = @(Get-Content $eye | Where-Object { $_ -match "seen ([\d.]+) ms" -and [double]$Matches[1] -gt 60 })
-Check ($shows.Count -le 1 -and $long.Count -eq 0) "no window of File Explorer is to be seen but the very first, and that one for a moment ($($shows.Count), longer than 60 ms: $($long.Count))"
+Check (@(Get-Content $eye | Where-Object { $_ -like "*SHOWS*" }).Count -eq 0) "no window of File Explorer is to be seen, not even for a moment"
 foreach ($w in [S]::Of("KeptWindow")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 2
 $main = @(Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | Where-Object { $_.CommandLine -notlike "*--start*" })
 Check ($main.Count -eq 1) "Kept stays ready after its last window closes"

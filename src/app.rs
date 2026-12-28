@@ -199,6 +199,24 @@ pub fn nobody_left() {
     unsafe { PostQuitMessage(0) }
 }
 
+/// Another copy is there or was a moment ago. True: it is gone, and this copy is the one now. While the other lives it
+/// answers at once; one that neither answers nor goes within five seconds counts as living.
+fn taken_over(one: HANDLE) -> bool {
+    let begun = ticks();
+    while ticks() - begun < 5000 {
+        unsafe {
+            let there = FindWindowW(HOME, None).is_ok_and(|home| SendMessageTimeoutW(home, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, None).0 != 0);
+            if there {
+                return false;
+            }
+            if matches!(WaitForSingleObject(one, 50), WAIT_OBJECT_0 | WAIT_ABANDONED) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Starts the program again, which is how an update comes into use.
 /// For the checks: a line about starting and starting again, in the temporary folder.
 fn note(what: &str) {
@@ -288,8 +306,9 @@ pub fn run() {
             WaitForSingleObject(process, 10000);
             _ = CloseHandle(process);
         }
-        let _one = CreateMutexW(None, true, w!("Kept.One"));
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+        let one = CreateMutexW(None, true, w!("Kept.One"));
+        // A copy that was just ended from outside can take a moment to be gone: then this one takes its place.
+        if GetLastError() == ERROR_ALREADY_EXISTS && !one.is_ok_and(taken_over) {
             if wait {
                 return;
             }

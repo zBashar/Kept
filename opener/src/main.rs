@@ -62,10 +62,15 @@ fn main() {
             if let Ok(mut kept) = Command::new(&program).arg("--wait").spawn() {
                 for _ in 0..200 {
                     if let Some(home) = running() {
+                        let asked = std::time::Instant::now();
                         if hand_over(home, window, &path) {
                             return;
                         }
-                        break;
+                        // Refused at once: that was a Kept on its way out, and the new one follows. A long silence
+                        // is one that is stuck, and it may still take the folder later: it is not asked again.
+                        if asked.elapsed().as_millis() > 500 {
+                            break;
+                        }
                     }
                     if kept.try_wait().is_ok_and(|s| s.is_some()) && running().is_none() {
                         break;
