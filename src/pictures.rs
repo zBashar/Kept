@@ -384,6 +384,70 @@ fn lock(page: &mut crate::convert::Pixels, cx: f32, cy: f32, size: f32) {
     lay(page, (l, t, r, b), [255, 255, 255], |px, py| size * 0.07 + 0.5 - far(px, py, (cx, t + body * 0.42), (cx, t + body * 0.6)));
 }
 
+/// Kinds that are simply pictures (and things that carry their own sign): they get no program icon in the corner.
+const PLAIN: [&str; 18] = [".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".ico", ".svg", ".jfif", ".exe", ".lnk", ".url"];
+
+/// The icon of the program that opens files of a kind, as Windows has it on this PC, at a size. Asked once for
+/// each kind and size. Nothing where Windows knows no program for the kind.
+fn program_icon(kind: &str, size: i32) -> Option<std::sync::Arc<(i32, i32, Vec<u8>)>> {
+    type Kept = std::collections::HashMap<(String, i32), Option<std::sync::Arc<(i32, i32, Vec<u8>)>>>;
+    static KNOWN: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    if kind.len() < 2 {
+        return None;
+    }
+    let key = (kind.to_string(), size);
+    if let Some(found) = KNOWN.lock().unwrap().get_or_insert_default().get(&key) {
+        return found.clone();
+    }
+    let found = unsafe {
+        let mut name = [0u16; 520];
+        let mut length = name.len() as u32;
+        // 0x400: a kind nobody opens gives nothing, not the "Open with" window of Windows.
+        let asked = AssocQueryStringW(ASSOCF(0x400), ASSOCSTR_EXECUTABLE, &h(kind), PCWSTR::null(), Some(PWSTR(name.as_mut_ptr())), &mut length);
+        let program = String::from_utf16_lossy(&name[..name.iter().position(|c| *c == 0).unwrap_or(0)]);
+        let lower = program.to_lowercase();
+        if asked.is_err() || program.is_empty() || lower.ends_with("openwith.exe") || lower.ends_with("rundll32.exe") {
+            None
+        } else {
+            SHCreateItemFromParsingName::<_, _, IShellItem>(&h(&program), None).ok().and_then(|item| item.cast::<IShellItemImageFactory>().ok()).and_then(|factory| factory.GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY).ok()).and_then(|bitmap| {
+                let mut icon = Picture::default();
+                let ok = pixels(bitmap, &mut icon);
+                _ = DeleteObject(bitmap.into());
+                // A program without an icon of its own gets the blank one of Windows: fully covered, no shape.
+                (ok && icon.pixels.iter().skip(3).step_by(4).any(|a| *a < 128)).then(|| std::sync::Arc::new((icon.width, icon.height, icon.pixels)))
+            })
+        }
+    };
+    KNOWN.lock().unwrap().get_or_insert_default().insert(key, found.clone());
+    found
+}
+
+/// Sets the icon of the program that opens this kind of file into the lower corner of its picture: small, on
+/// nothing, where the name begins.
+fn badge(p: &mut Picture, kind: &str) {
+    let (w, t) = (p.width, p.height);
+    if w.min(t) < 40 || p.pixels.len() < (w * t * 4) as usize {
+        return;
+    }
+    let size = ((w.min(t) as f32 * 0.24) as i32).clamp(16, 64);
+    let Some(icon) = program_icon(kind, size) else { return };
+    let (iw, it, data) = (icon.0, icon.1, &icon.2);
+    let gap = (size / 6).max(3);
+    let (left, top) = (gap, t - gap - it);
+    if iw > w || top < 0 {
+        return;
+    }
+    for y in 0..it {
+        for x in 0..iw {
+            let (from, to) = (((y * iw + x) * 4) as usize, (((top + y) * w + left + x) * 4) as usize);
+            let a = data[from + 3] as u32;
+            for c in 0..4 {
+                p.pixels[to + c] = (data[from + c] as u32 + p.pixels[to + c] as u32 * (255 - a) / 255).min(255) as u8;
+            }
+        }
+    }
+}
+
 fn fetch(want: &Wanted, p: &mut Picture) {
     // What Windows shows as the icon of the program that opens it, Kept shows as what is in it.
     if want.thumbnail && !want.in_cloud && !want.folder && !want.by_type && want.size > 32 {
@@ -392,10 +456,14 @@ fn fetch(want: &Wanted, p: &mut Picture) {
             match first_page(&want.path, (want.size as u32).clamp(64, 1024)) {
                 Ok(mut page) => {
                     // Names show without their ending, so the page says what it is: a small mark in its lower corner.
-                    let (tall, red) = (page.height, kind == ".pdf");
-                    let high = (tall * 15 / 100).max(13);
-                    mark(&mut page, 0, tall.saturating_sub(high + tall * 7 / 100), high, if red { [0x35, 0x3B, 0xD9] } else { [0x00, 0x8A, 0xF0] }, if red { "PDF" } else { "AI" });
-                    paper(page, p)
+                    // The icon of the program that opens it stands there; where Windows knows none, a mark drawn here.
+                    if program_icon(&kind, 32).is_none() {
+                        let (tall, red) = (page.height, kind == ".pdf");
+                        let high = (tall * 15 / 100).max(13);
+                        mark(&mut page, 0, tall.saturating_sub(high + tall * 7 / 100), high, if red { [0x35, 0x3B, 0xD9] } else { [0x00, 0x8A, 0xF0] }, if red { "PDF" } else { "AI" });
+                    }
+                    paper(page, p);
+                    badge(p, &kind)
                 }
                 // Locked or broken: a plain sheet with a red band, not the sign of whatever program opens PDFs.
                 Err(_) if kind == ".pdf" => {
@@ -416,6 +484,7 @@ fn fetch(want: &Wanted, p: &mut Picture) {
             let whole = if want.size > 256 { whole_psd(&want.path, want.size as u32) } else { None };
             if let Some(picture) = whole.or_else(|| inside_psd(&want.path)) {
                 paper(picture, p);
+                badge(p, &kind);
             }
         }
         if !p.pixels.is_empty() {
@@ -435,14 +504,23 @@ fn fetch(want: &Wanted, p: &mut Picture) {
         if let Some(factory) = item.as_ref().and_then(|i| i.cast::<IShellItemImageFactory>().ok()) {
             let size = SIZE { cx: want.size, cy: want.size };
             let mut got = Err(Error::empty());
+            let mut inside = false; // what is in the file, not a sign for its kind
             if want.thumbnail && want.in_cloud {
                 got = factory.GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY); // never start a download for a picture
             } else if want.thumbnail {
-                got = factory.GetImage(size, SIIGBF_THUMBNAILONLY).or_else(|_| factory.GetImage(size, SIIGBF_RESIZETOFIT));
+                got = factory.GetImage(size, SIIGBF_THUMBNAILONLY);
+                inside = got.is_ok();
+                got = got.or_else(|_| factory.GetImage(size, SIIGBF_RESIZETOFIT));
             }
             if let Ok(bitmap) = got.or_else(|_| factory.GetImage(size, SIIGBF_ICONONLY)) {
                 pixels(bitmap, p);
                 _ = DeleteObject(bitmap.into());
+                // A film, a document or a design that shows what is in it also says which program it belongs to.
+                // A plain picture needs no such sign, and neither do folders or programs.
+                let kind = extension(&want.path);
+                if inside && !want.folder && !want.by_type && !PLAIN.contains(&kind.as_str()) {
+                    badge(p, &kind);
+                }
             }
             if want.dimensions
                 && !want.in_cloud
