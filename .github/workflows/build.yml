@@ -87,6 +87,24 @@ jobs:
         env:
           KEPT_QUIET: 1 # the settings do not open by themselves on the first start
         run: ${{ matrix.run }}
+  # Pictures of every style for films and front pages, only when a commit asks for them. Publishes nothing.
+  pictures:
+    if: contains(github.event.head_commit.message, '[pictures]')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - uses: actions/checkout@v7
+        with:
+          ref: pictures
+          path: portfolio
+      - shell: pwsh
+        env:
+          KEPT_QUIET: 1
+        run: ./tools/pictures.ps1 build\Kept.exe
   publish:
     needs: [build, test, setup-test]
     if: needs.build.outputs.publish == 'true'
