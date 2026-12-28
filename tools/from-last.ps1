@@ -79,7 +79,7 @@ Start-Sleep 8; $title = (Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Sel
 Check ($second.HasExited -and $title -eq "Projects - Kept") "the new version, updated again with its window open, carries on by itself with the same folder open (after $took seconds; '$title')"
 "now running: file version $((Get-Item "$home_\Kept.exe").VersionInfo.FileVersion)"
 $kept = Get-Content "$own\settings.txt"
-Check (($kept -contains "style=1") -and ($kept -contains "dark=1") -and ($kept -contains "pin=C:\Mine\Projects")) "and the look and the pinned folder are as they were"
+Check (($kept -contains "kit_style=Mac") -and ($kept -contains "kit_style_dark=1") -and ($kept -contains "pin=C:\Mine\Projects")) "and the look and the pinned folder are as they were"
 Shot "update-after"
 $server.Kill(); Mine | Stop-Process -Force; Unshut
 "$fails failed"

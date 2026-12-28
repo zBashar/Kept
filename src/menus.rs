@@ -245,7 +245,7 @@ impl Window {
     fn look_lines(&self) -> Vec<Line> {
         let t = app().settings.theme.clone();
         let group = |text: &str, below: Vec<Line>| Line { text: text.into(), below, ..Default::default() };
-        let palettes = PALETTES.iter().enumerate().map(|(i, p)| check(PALETTE + i as u32, if i == 0 { tr("As Windows") } else { p.0 }, t.palette == i)).collect();
+        let palettes = crate::kit::TONES.iter().enumerate().map(|(i, tone)| check(PALETTE + i as u32, if *tone == 0 { tr("As the style") } else { PALETTES[*tone].0 }, t.kit.tone == *tone)).collect();
         let sizes = SIZES.iter().enumerate().map(|(i, s)| check(SIZE + i as u32, tr(s.1), (t.text - s.0).abs() < 0.02)).collect();
         let mut fonts = vec![check(FONT, tr("As Windows"), t.font.is_empty())];
         if !t.font.is_empty() {
@@ -253,12 +253,9 @@ impl Window {
         }
         fonts.push(line(OTHER_FONT, tr("Another font\u{2026}")));
         vec![
-            check(STYLE, tr("Windows style"), t.style == Style::Windows),
-            check(STYLE + 1, tr("Mac style"), t.style == Style::Mac),
-            gap(),
-            check(LIGHT, tr("Light or dark as Windows"), t.dark.is_none()),
-            check(LIGHT + 1, tr("Always light"), t.dark == Some(false)),
-            check(LIGHT + 2, tr("Always dark"), t.dark == Some(true)),
+            check(LIGHT, tr("Light or dark as Windows"), t.kit.dark.is_none()),
+            check(LIGHT + 1, tr("Always light"), t.kit.dark == Some(false)),
+            check(LIGHT + 2, tr("Always dark"), t.kit.dark == Some(true)),
             gap(),
             group(tr("Colours"), palettes),
             group(tr("Accent colour"), colors(ACCENT, tr("As the colours say"), t.accent)),
@@ -453,9 +450,9 @@ impl Window {
             }),
             _ => self.later(move |_| {
                 restyle(|t| match id {
-                    STYLE..LIGHT => t.style = if id == STYLE { Style::Windows } else { Style::Mac },
-                    LIGHT..PALETTE => t.dark = [None, Some(false), Some(true)][(id - LIGHT) as usize],
-                    PALETTE..ACCENT => t.palette = (id - PALETTE) as usize,
+                    STYLE..LIGHT => {}
+                    LIGHT..PALETTE => t.choose(None, None, Some([None, Some(false), Some(true)][(id - LIGHT) as usize])),
+                    PALETTE..ACCENT => t.choose(None, crate::kit::TONES.get((id - PALETTE) as usize).copied(), None),
                     ACCENT => t.accent = None,
                     ACCENT..FONT => t.accent = Some(FOLDER_COLORS[(id - ACCENT - 1) as usize].1),
                     FONT => t.font.clear(),

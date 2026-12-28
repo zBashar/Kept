@@ -1,7 +1,7 @@
 //! Settings: one small text file. Unknown lines are ignored, so an older version can read a newer file.
 use crate::base::*;
 use crate::files::Sort;
-use crate::look::{Style, Theme};
+use crate::look::Theme;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use windows::Win32::Foundation::ERROR_SUCCESS;
@@ -201,10 +201,20 @@ impl Settings {
                     }
                 }
                 "view" => s.view = read_view(value),
-                "style" => s.theme.style = [Style::Windows, Style::Mac, Style::Kashkool, Style::Aero, Style::Glass][n.clamp(0, 4) as usize],
-                "back" => s.theme.back = n.clamp(0, 4) as usize,
-                "dark" => s.theme.dark = Some(n != 0),
-                "palette" => s.theme.palette = n.clamp(0, crate::look::PALETTES.len() as i32 - 1) as usize,
+                k if s.theme.kit.line(k, value) => {}
+                // Lines of before the shared styles: the closest of today's styles takes their place. Glass and
+                // Clear glass are Frosted now.
+                "style" => s.theme.kit.look = ["Windows", "Mac", "Kashkool", "Aero", "Frosted"][n.clamp(0, 4) as usize].into(),
+                "back" if n == 3 && s.theme.kit.look == "Mac" => s.theme.kit.look = "Liquid".into(),
+                "back" => {}
+                "dark" => s.theme.kit.dark = Some(n != 0),
+                "palette" if n == 7 && s.theme.kit.look == "Mac" => s.theme.kit.look = "Midnight".into(),
+                "palette" => {
+                    let n = n.clamp(0, 11) as usize;
+                    if n != s.theme.kit.style().palette && !matches!(s.theme.kit.look.as_str(), "Frosted" | "Liquid") {
+                        s.theme.kit.tone = n;
+                    }
+                }
                 "accent" => s.theme.accent = u32::from_str_radix(value, 16).ok(),
                 "font" => s.theme.font = value.into(),
                 "text" => s.theme.text = n.clamp(85, 150) as f32 / 100.,
@@ -308,12 +318,11 @@ impl Settings {
         put("columns", &self.columns.map(|c| (c as i32).to_string()).join(" "));
         put("view", &view_text(&self.view));
         let t = &self.theme;
-        put("style", &(t.style as i32).to_string());
-        put("back", &t.back.to_string());
-        if let Some(d) = t.dark {
-            put("dark", on(d));
+        for line in t.kit.lines().lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                put(key, value);
+            }
         }
-        put("palette", &t.palette.to_string());
         if let Some(a) = t.accent {
             put("accent", &format!("{a:06X}"));
         }

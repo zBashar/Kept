@@ -437,4 +437,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("More options", "خيارات إضافية"),
     ("Kept cannot play this file here.", "لا يستطيع Kept تشغيل هذا الملف هنا."),
     ("Open in its program", "فتح في برنامجه"),
+    ("As the style", "كما في النمط"),
+    ("Make it universal", "اجعله موحّدًا"),
+    ("Gives this style, its colour and light or dark to all Kashkool programs on this PC.", "يعطي هذا النمط ولونه والوضع الفاتح أو الداكن لكل برامج Kashkool على هذا الحاسوب."),
+    ("The same styles as in Dockt, Typt and Snipt. Kept goes with the others until you choose one here.", "الأنماط نفسها الموجودة في Dockt و Typt و Snipt. يتبع Kept البقية إلى أن تختار نمطًا هنا."),
 ];

@@ -2,6 +2,7 @@
 //! Each setting says in one line what it does.
 use crate::app::*;
 use crate::look::*;
+use crate::kit::Shape;
 use crate::menus;
 use crate::paint::{FOLDER_COLORS, FOLDER_LOOKS, FOLDER_YELLOW};
 use crate::window::*;
@@ -29,10 +30,10 @@ const HEAD: f32 = 96.;
 const CLOSE: usize = 1;
 const PAGE: usize = 10;
 const PRESET: usize = 20;
-const LIGHT: usize = 30;
+const LIGHT: usize = 34;
 const PALETTE: usize = 40;
 const ACCENT: usize = 60; // none, the nine, another
-const BACK: usize = 80;
+const UNIVERSAL: usize = 80;
 const FOLDER: usize = 90;
 const FONT: usize = 100; // as Windows, another
 const SIZE: usize = 110;
@@ -55,19 +56,6 @@ const UPDATE: usize = 500;
 const TESTS: usize = 501;
 const DONATE: usize = 502;
 
-/// Name, style, colours, always dark, what is behind the window.
-const PRESETS: [(&str, Style, usize, bool, usize); 10] = [
-    ("Windows", Style::Windows, 0, false, 0),
-    ("Mac", Style::Mac, 0, false, 0),
-    ("Liquid", Style::Mac, 5, false, 3),
-    ("Aero", Style::Aero, 10, false, 3),
-    ("Vista", Style::Aero, 11, true, 3),
-    ("Sand", Style::Windows, 2, false, 1),
-    ("Midnight", Style::Mac, 7, true, 2),
-    ("Glass", Style::Glass, 0, false, 3),
-    ("Clear glass", Style::Glass, 7, true, 4),
-    ("Kashkool", Style::Kashkool, 9, false, 1),
-];
 const READY_KEYS: [&str; 2] = ["Ctrl+Alt+E", "Ctrl+Alt+K"];
 const TEXT_SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.25, "Larger"), (1.5, "Largest")];
 
@@ -320,26 +308,20 @@ impl Window {
         c.push(rect(all.l + 1., top, all.r, all.b));
         match sheet.page {
             0 => {
-                let preset = PRESETS.iter().position(|p| p.1 == t.style && p.2 == t.palette && (p.3 == (t.dark == Some(true)) || !p.3));
-                let names: Vec<&str> = PRESETS.iter().map(|p| p.0).collect();
-                p.tiles(PRESET, tr("Whole look"), tr("One press changes shapes, colours and background together. Everything below fine-tunes it."), &names, preset, |i, r| self.little_window(i, r));
-                p.choice(LIGHT, tr("Light or dark"), "", &[tr("As Windows"), tr("Light"), tr("Dark")], Some(match t.dark {
+                let preset = crate::kit::find(&t.kit.look).map(|f| f.0);
+                let names: Vec<&str> = crate::kit::STYLES.iter().map(|p| p.name).collect();
+                p.tiles(PRESET, tr("Whole look"), tr("The same styles as in Dockt, Typt and Snipt. Kept goes with the others until you choose one here."), &names, preset, |i, r| self.little_window(i, r));
+                p.action(UNIVERSAL, tr("Make it universal"), tr("Gives this style, its colour and light or dark to all Kashkool programs on this PC."), tr("Make it universal"));
+                p.choice(LIGHT, tr("Light or dark"), "", &[tr("As Windows"), tr("Light"), tr("Dark")], Some(match t.kit.dark {
                     None => 0,
                     Some(false) => 1,
                     Some(true) => 2,
                 }));
-                let palettes: Vec<(u32, u32)> = PALETTES.iter().enumerate().map(|(i, p)| if i == 0 { (windows_accent_now(look.dark), if look.dark { 0x2B2B2B } else { 0xE5E5E5 }) } else { (p.1[if look.dark { 5 } else { 4 }], p.1[if look.dark { 3 } else { 0 }]) }).collect();
-                p.spots(PALETTE, tr("Colours"), &trf("The colours of the whole window. Now: {}", &[if t.palette == 0 { tr("As Windows") } else { PALETTES[t.palette].0 }]), &palettes, Some(t.palette));
+                let palettes: Vec<(u32, u32)> = crate::kit::TONES.iter().map(|i| (*i, PALETTES[*i])).map(|(i, p)| if i == 0 { (windows_accent_now(look.dark), if look.dark { 0x2B2B2B } else { 0xE5E5E5 }) } else { (p.1[if look.dark { 5 } else { 4 }], p.1[if look.dark { 3 } else { 0 }]) }).collect();
+                p.spots(PALETTE, tr("Colours"), &trf("The colours of the whole window. Now: {}", &[if t.kit.tone == 0 { tr("As the style") } else { PALETTES[t.kit.tone].0 }]), &palettes, crate::kit::TONES.iter().position(|i| *i == t.kit.tone));
                 let mut accents: Vec<(u32, u32)> = vec![(if look.dark { 0x8A8A8A } else { 0x9A9A9A }, if look.dark { 0x3A3A3A } else { 0xDADADA })];
                 accents.extend(FOLDER_COLORS.iter().map(|c| (c.1, c.1)));
                 p.spots(ACCENT, tr("Accent colour"), tr("The colour of what is selected and switched on. The grey one follows the colours above."), &accents, Some(t.accent.map_or(0, |a| FOLDER_COLORS.iter().position(|c| c.1 == a).map_or(usize::MAX, |i| i + 1))));
-                p.choice(
-                    BACK,
-                    tr("Window background"),
-                    tr("Mica lets the wallpaper shine through softly. Glass blurs whatever is behind the window, and clear glass tints it less. All need transparency to be on in Windows."),
-                    &[tr("Automatic"), tr("Solid"), tr("Mica"), tr("Glass"), tr("Clear glass")],
-                    Some(t.back),
-                );
                 let folders: Vec<&str> = FOLDER_LOOKS.iter().map(|n| tr(n)).collect();
                 p.tiles(FOLDER, tr("Folders"), tr("How folders are drawn. Their colours stay yours to give with a right-click."), &folders, Some(t.folder), |i, r| {
                     let box_ = rect((r.l + r.r) / 2. - 20., r.t + 6., (r.l + r.r) / 2. + 20., r.t + 46.);
@@ -462,21 +444,22 @@ impl Window {
     /// A whole look as a tiny window: its background, a bar, a panel and a spot of its accent colour.
     fn little_window(&self, which: usize, r: Rect) {
         let c = &self.canvas;
-        let (_, style, palette, always_dark, _) = PRESETS[which];
-        let dark = always_dark || self.look.dark;
+        let style = &crate::kit::STYLES[which];
+        let (palette, shape, glassy) = (style.palette, style.shape, style.back >= 4);
+        let dark = style.dark.unwrap_or(self.look.dark);
         let p = PALETTES[palette].1;
         let (base, panel, accent) = if palette == 0 {
             (if dark { 0x202020 } else { 0xF3F3F3 }, if dark { 0x2B2B2B } else { 0xFFFFFF }, windows_accent_now(dark))
         } else {
             (p[if dark { 2 } else { 0 }], p[if dark { 3 } else { 1 }], p[if dark { 5 } else { 4 }])
         };
-        let round = match style {
-            Style::Kashkool => 0.,
-            Style::Mac => 6.,
+        let round = match shape {
+            Shape::Kashkool => 0.,
+            Shape::Mac => 6.,
             _ => 4.,
         };
         c.fill(r, rgb(base, 1.), round + 2.);
-        if style == Style::Glass {
+        if glassy {
             // Colours that show through, as behind real glass.
             c.push(r);
             let a = rgb(accent, 1.);
@@ -486,24 +469,24 @@ impl Window {
             c.pop();
         }
         let ink = rgb(if dark { 0xFFFFFF } else { 0x000000 }, 1.);
-        if style == Style::Mac {
+        if style.name == "Mac" {
             for (i, spot) in [0xFF5F57, 0xFEBC2E, 0x28C840].iter().enumerate() {
                 c.circle(dot(r.l + 9. + i as f32 * 7., r.t + 9.), 2.4, rgb(*spot, 1.));
             }
         } else {
             c.fill(rect(r.r - 12., r.t + 7., r.r - 7., r.t + 8.5), alpha(ink, 0.6), 0.);
         }
-        if style == Style::Aero {
+        if shape == Shape::Aero {
             c.fill(rect(r.l + 1., r.t + 1., r.r - 1., r.t + 9.), rgb(0xFFFFFF, if dark { 0.12 } else { 0.6 }), round);
         }
-        let inner = if style == Style::Glass { rect(r.l + r.w() * 0.3, r.t + 14., r.r - 5., r.b - 5.) } else { rect(r.l + 6., r.t + 16., r.r - 6., r.b - 6.) };
-        c.fill(inner, rgb(panel, if style == Style::Glass { 0.9 } else { 1. }), round);
-        if style == Style::Glass {
+        let inner = if glassy { rect(r.l + r.w() * 0.3, r.t + 14., r.r - 5., r.b - 5.) } else { rect(r.l + 6., r.t + 16., r.r - 6., r.b - 6.) };
+        c.fill(inner, rgb(panel, if glassy { 0.9 } else { 1. }), round);
+        if glassy {
             c.stroke(inner, rgb(0xFFFFFF, if dark { 0.2 } else { 0.9 }), round, 1.);
             c.fill(rect(r.l + 5., r.t + 16., inner.l - 4., r.t + 21.), rgb(0xFFFFFF, 0.92), 2.5);
             c.fill(rect(r.l + 5., r.t + 25., inner.l - 8., r.t + 28.), alpha(ink, 0.3), 1.5);
         }
-        if style == Style::Kashkool {
+        if shape == Shape::Kashkool {
             c.stroke(inner, ink, 0., 1.);
         }
         c.fill(rect(inner.l + 5., inner.t + 6., inner.r - 5., inner.t + 13.), alpha(rgb(accent, 1.), 0.9), round.min(3.));
@@ -534,20 +517,22 @@ impl Window {
                     (s.page, s.scroll) = (id - PAGE, 0.);
                 }
             }
-            _ if (PRESET..PRESET + PRESETS.len()).contains(&id) => {
-                let (_, style, palette, dark, back) = PRESETS[id - PRESET];
+            _ if (PRESET..PRESET + crate::kit::STYLES.len()).contains(&id) => {
+                // A new style comes with its own colours; light or dark stays as chosen.
                 self.later(move |_| {
                     menus::restyle(|t| {
-                        (t.style, t.palette, t.accent, t.back) = (style, palette, None, back);
-                        t.dark = dark.then_some(true);
+                        t.accent = None;
+                        t.choose(Some(crate::kit::STYLES[id - PRESET].name), Some(0), None);
                     })
                 });
             }
-            LIGHT..PALETTE if id < LIGHT + 3 => self.later(move |_| menus::restyle(|t| t.dark = [None, Some(false), Some(true)][id - LIGHT])),
-            PALETTE..ACCENT if id < PALETTE + PALETTES.len() => self.later(move |_| menus::restyle(|t| t.palette = id - PALETTE)),
+            UNIVERSAL => self.later(|_| {
+                menus::restyle(|t| t.kit.universal("Kept", t.accent));
+            }),
+            LIGHT..PALETTE if id < LIGHT + 3 => self.later(move |_| menus::restyle(|t| t.choose(None, None, Some([None, Some(false), Some(true)][id - LIGHT])))),
+            PALETTE..ACCENT if id < PALETTE + crate::kit::TONES.len() => self.later(move |_| menus::restyle(|t| t.choose(None, Some(crate::kit::TONES[id - PALETTE]), None))),
             ACCENT => self.later(|_| menus::restyle(|t| t.accent = None)),
-            ACCENT..BACK if id <= ACCENT + FOLDER_COLORS.len() => self.later(move |_| menus::restyle(|t| t.accent = Some(FOLDER_COLORS[id - ACCENT - 1].1))),
-            BACK..FOLDER if id < BACK + 5 => self.later(move |_| menus::restyle(|t| t.back = id - BACK)),
+            ACCENT..UNIVERSAL if id <= ACCENT + FOLDER_COLORS.len() => self.later(move |_| menus::restyle(|t| t.accent = Some(FOLDER_COLORS[id - ACCENT - 1].1))),
             FOLDER..FONT if id < FOLDER + FOLDER_LOOKS.len() => self.later(move |_| menus::restyle(|t| t.folder = id - FOLDER)),
             FONT => self.later(|_| menus::restyle(|t| t.font.clear())),
             _ if id == FONT + 1 => self.command(menus::OTHER_FONT),
@@ -653,7 +638,7 @@ fn windows_accent_now(dark: bool) -> u32 {
     if at != 0 && crate::base::ticks().wrapping_sub(at) < 1000 {
         return was;
     }
-    let c = Look::read(&Theme { dark: Some(dark), ..Default::default() }).accent;
+    let c = Look::read(&Theme { kit: crate::kit::Own { look: "Windows".into(), dark: Some(dark), ..Default::default() }, ..Default::default() }).accent;
     let now = ((c.r * 255.) as u32) << 16 | ((c.g * 255.) as u32) << 8 | (c.b * 255.) as u32;
     seen[dark as usize] = (crate::base::ticks().max(1), now);
     SEEN.set(seen);

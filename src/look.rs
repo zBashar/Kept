@@ -88,35 +88,13 @@ pub fn turned(c: Color, degrees: f32) -> Color {
     };
     Color { r: part(5.), g: part(3.), b: part(1.), a: c.a }
 }
-fn mix(a: Color, b: Color, much: f32) -> Color {
-    let m = |x: f32, y: f32| x + (y - x) * much;
-    Color { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }
-}
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub enum Style {
-    #[default]
-    Windows,
-    Mac,
-    /// The house style of Kashkool: square corners and plain lines.
-    Kashkool,
-    /// Glass and a shine on the bars, as Windows 7 and Vista had, with today's shapes.
-    Aero,
-    /// Glass for the bars and the side, a calm solid sheet for the files, and one thin light line between them.
-    Glass,
-}
-
-/// What someone chose. The default is Windows as it is.
+/// What someone chose. The style itself is the one all Kashkool programs share: the same names, the same looks.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Theme {
-    pub style: Style,
-    /// None: as Windows is set.
-    pub dark: Option<bool>,
-    /// 0: the colours of Windows, else a place in PALETTES.
-    pub palette: usize,
+    /// The style, its colour, and dark or light.
+    pub kit: crate::kit::Own,
     pub accent: Option<u32>,
-    /// What is behind the window: 0 as the colours say, 1 plain, 2 Mica (the wallpaper, blurred far), 3 glass (what is behind, blurred), 4 clear glass (the same with less tint).
-    pub back: usize,
     /// Which folder Kept draws: 0 soft, 1 flat, 2 line, 3 glass, 4 the one of Windows.
     pub folder: usize,
     /// Empty: the font of Windows.
@@ -128,25 +106,20 @@ pub struct Theme {
 }
 impl Default for Theme {
     fn default() -> Self {
-        Theme { style: Style::Windows, dark: None, palette: 0, accent: None, back: 0, folder: 0, font: String::new(), text: 1., room: 1 }
+        Theme { kit: Default::default(), accent: None, folder: 0, font: String::new(), text: 1., room: 1 }
     }
 }
 
-/// Name, then the window and the panel in light, then in dark, then the accent in light and dark.
-pub const PALETTES: [(&str, [u32; 6]); 12] = [
-    ("Windows", [0xF3F3F3, 0xFBFBFB, 0x202020, 0x272727, 0, 0]),
-    ("Graphite", [0xE9EAEC, 0xF6F7F8, 0x1A1B1E, 0x222327, 0x4B5563, 0xA9B1BD]),
-    ("Sand", [0xF1EADF, 0xFAF6EF, 0x25201A, 0x2E2820, 0xA8672A, 0xE0A66A]),
-    ("Rose", [0xF7E9EC, 0xFDF6F7, 0x27191D, 0x312025, 0xBE3A5F, 0xF58CA8]),
-    ("Forest", [0xE6EEE7, 0xF5F9F5, 0x16201A, 0x1D2A22, 0x2E7D4F, 0x7CCB98]),
-    ("Ocean", [0xE3EDF3, 0xF4F9FC, 0x121E27, 0x182833, 0x0E6E96, 0x6CC4E8]),
-    ("Lavender", [0xECE9F6, 0xF8F6FD, 0x1E1A2B, 0x272238, 0x6B4FC8, 0xB5A0F5]),
-    ("Midnight", [0xDFE4F0, 0xF2F5FB, 0x0B0F1C, 0x121829, 0x3457D5, 0x86A3FF]),
-    ("Black", [0xFFFFFF, 0xFFFFFF, 0x000000, 0x0B0B0B, 0x1F1F1F, 0xE6E6E6]),
-    ("Kashkool", [0xD8D8D3, 0xE6E6E1, 0x070707, 0x141414, 0xD97757, 0x6EE81C]),
-    ("Aero", [0xD6E6F5, 0xF4F9FE, 0x13212F, 0x1B2C3D, 0x1F74D1, 0x7FBDF7]),
-    ("Vista", [0xD3DEE2, 0xF2F6F7, 0x0C1316, 0x152024, 0x12898A, 0x5FD8CC]),
-];
+impl Theme {
+    /// A style, a colour, or dark and light chosen here in Kept: it keeps them, whatever the other programs do,
+    /// until one of them is made universal.
+    pub fn choose(&mut self, look: Option<&str>, tone: Option<usize>, dark: Option<Option<bool>>) {
+        let (look, tone, dark) = (look.map_or(self.kit.look.clone(), |l| l.to_string()), tone.unwrap_or(self.kit.tone), dark.unwrap_or(self.kit.dark));
+        self.kit.chose(&look, tone, dark, false);
+    }
+}
+
+pub use crate::kit::PALETTES;
 
 #[derive(Clone, Copy, Default)]
 pub struct Look {
@@ -170,6 +143,8 @@ pub struct Look {
     pub gloss: f32,
     pub mac: bool,
     pub base: Color,
+    /// The solid colour of the sheet the files lie on, for where glass cannot be.
+    pub sheet: Color,
     pub bar: Color,
     pub side: Color,
     pub panel: Color,
@@ -239,130 +214,86 @@ impl Look {
         let asked = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, high.cbSize, Some(&mut high as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.is_ok();
         let contrast = asked && high.dwFlags.contains(HCF_HIGHCONTRASTON);
         let windows_dark = registry(themes, w!("AppsUseLightTheme"), 1) == 0;
-        let dark = theme.dark.unwrap_or(windows_dark);
         let transparent = registry(themes, w!("EnableTransparency"), 1) != 0;
-        // Mica takes its colour from the wallpaper, so a palette of one's own is painted instead.
-        let glass = transparent && !contrast && match theme.back { 0 => theme.palette == 0, 1 => false, _ => true };
-        let frost = theme.style == Style::Glass && !contrast;
-        // The glass style is glass by itself, whatever colours are chosen.
-        let glass = glass || (frost && transparent && theme.back != 1);
-        let near = glass && (theme.back >= 3 || frost);
-        let clearer = theme.back == 4;
-        let (kashkool, aero) = (theme.style == Style::Kashkool, theme.style == Style::Aero);
-        let mac = theme.style == Style::Mac;
-        let (_, p) = PALETTES[theme.palette.min(PALETTES.len() - 1)];
-
-        let accent = match (theme.accent, theme.palette) {
-            (Some(c), _) => rgb(c, 1.),
-            (None, 0) => windows_accent(dark),
-            _ => rgb(p[if dark { 5 } else { 4 }], 1.),
-        };
+        let hex = |c: Color| ((c.r * 255.).round() as u32) << 16 | ((c.g * 255.).round() as u32) << 8 | (c.b * 255.).round() as u32;
+        // Every colour of the style comes from the shared list, so that it is the same one in every program.
+        let t = crate::kit::tints(&theme.kit, windows_dark, (hex(windows_accent(false)), hex(windows_accent(true))), transparent && !contrast, None);
+        let c = |x: crate::kit::Tint| rgb(x.rgb, x.a);
+        let (dark, glass) = (t.dark, t.glass);
+        let near = glass && t.back == 3;
+        // Frosted, dark and liquid glass: the whole window is one sheet of glass.
+        let frost = t.back >= 4 && !contrast;
+        let kashkool = t.shape == crate::kit::Shape::Kashkool;
+        let liquid = near && !kashkool;
+        let accent = theme.accent.map_or(rgb(t.accent, 1.), |c| rgb(c, 1.));
         let bright = accent.r * 0.299 + accent.g * 0.587 + accent.b * 0.114;
         let ink = if dark { 0xFFFFFF } else { 0x000000 };
         let i = |a: f32| rgb(ink, a);
-        let (base, panel) = if dark { (rgb(p[2], 1.), rgb(p[3], 1.)) } else { (rgb(p[0], 1.), rgb(p[1], 1.)) };
+        let (base, sheet) = (rgb(t.base, 1.), rgb(t.sheet, 1.));
         let mut look = Look {
             dark,
             contrast,
             glass,
             near,
-            liquid: near && !kashkool,
+            liquid,
             // The colours of Windows leave the material as it is. Colours of one's own tint it.
-            clear: if !glass { base } else if theme.palette == 0 { rgb(0, 0.) } else { alpha(base, if clearer { 0.04 } else if near { 0.1 } else { 0.3 }) },
+            clear: if !glass { base } else if t.back >= 4 { c(t.pane) } else if t.back == 0 { rgb(0, 0.) } else { alpha(base, if near { 0.1 } else { 0.3 }) },
             frost,
-            aurora: 0.,
+            // Colours of Kept's own only where Windows shows nothing through.
+            aurora: if frost && !glass { 1. } else { 0. },
             pill: rgb(0, 0.),
-            gloss: if !aero { 0. } else if dark { 0.07 } else { 0.5 },
-            mac,
+            gloss: t.gloss,
+            // Only the Mac style moves the buttons of the window; the others borrow its round shapes alone.
+            mac: theme.kit.style().name == "Mac",
             base,
-            bar: if dark { rgb(0xFFFFFF, 0.055) } else { rgb(0xFFFFFF, if mac { 0.45 } else { 0.7 }) },
-            side: if dark { rgb(0xFFFFFF, 0.04) } else { rgb(0xFFFFFF, 0.5) },
-            panel: match (glass, dark) {
-                (true, _) if theme.palette != 0 => alpha(panel, if clearer { 0.12 } else if near { 0.22 } else { 0.42 }),
-                (true, true) if near => rgb(0xFFFFFF, if clearer { 0.035 } else { 0.06 }),
-                (true, false) if near => rgb(0xFFFFFF, if clearer { 0.16 } else { 0.28 }),
-                (true, true) => rgb(0x3A3A3A, 0.3),
-                (true, false) => rgb(0xFFFFFF, 0.5),
-                _ => panel,
+            sheet,
+            bar: if frost {
+                rgb(0xFFFFFF, if dark { 0.015 } else { 0.1 })
+            } else if liquid {
+                rgb(0xFFFFFF, if dark { 0.04 } else { 0.22 })
+            } else if dark {
+                rgb(0xFFFFFF, 0.055)
+            } else {
+                rgb(0xFFFFFF, if t.shape == crate::kit::Shape::Mac { 0.45 } else { 0.7 })
             },
-            panel_line: rgb(0, if dark { 0.1 } else { 0.058 }),
-            text: i(if dark { 1. } else { 0.894 }),
-            dim: i(if dark { 0.786 } else { 0.606 }),
-            faint: i(if dark { 0.5 } else { 0.446 }),
-            hover: i(if dark { 0.06 } else { 0.04 }),
-            press: i(if dark { 0.035 } else { 0.025 }),
-            line: i(if dark { 0.084 } else { 0.08 }),
-            field: rgb(0xFFFFFF, if dark { 0.06 } else { 0.7 }),
-            field_line: i(if dark { 0.09 } else { 0.08 }),
-            scrim: rgb(0, if dark { 0.55 } else { 0.35 }),
-            card: if dark { mix(panel, rgb(0xFFFFFF, 1.), 0.03) } else { rgb(0xFFFFFF, 1.) },
-            danger: rgb(if dark { 0xFF99A4 } else { 0xC42B1C }, 1.),
-            warn: rgb(if dark { 0xFCE100 } else { 0x9D5D00 }, 1.),
+            side: if frost {
+                rgb(0xFFFFFF, 0.)
+            } else if liquid {
+                rgb(0xFFFFFF, if dark { 0.05 } else { 0.24 })
+            } else {
+                rgb(0xFFFFFF, if dark { 0.04 } else { 0.5 })
+            },
+            // The files lie on the same glass, only a shade calmer so that names stay easy to read.
+            panel: match (glass, frost) {
+                (true, true) => if dark { rgb(0x000000, 0.18) } else { rgb(0xFFFFFF, 0.35) },
+                (true, false) => c(t.pane),
+                (false, true) => alpha(sheet, 0.93),
+                (false, false) => sheet,
+            },
+            panel_line: c(t.panel_line),
+            text: c(t.text),
+            dim: c(t.dim),
+            faint: c(t.faint),
+            // Under the mouse it is grey in every style, also on liquid glass.
+            hover: if t.back == 7 { i(if dark { 0.09 } else { 0.06 }) } else { c(t.hover) },
+            press: c(t.press),
+            line: c(t.line),
+            field: c(t.field),
+            field_line: c(t.field_line),
+            scrim: c(t.scrim),
+            // What lies above the files (a preview, a sheet of settings) is solid, so that it reads.
+            card: if t.card.a < 0.9 { rgb(t.ground, 1.) } else { rgb(t.card.rgb, 1.) },
+            danger: rgb(t.danger, 1.),
+            warn: rgb(t.warn, 1.),
             accent,
             on_accent: rgb(if bright > 0.55 { 0 } else { 0xFFFFFF }, 1.),
-            selected: alpha(accent, if dark { 0.2 } else { 0.14 }),
-            selected_hover: alpha(accent, if dark { 0.28 } else { 0.2 }),
+            selected: c(t.selected),
+            selected_hover: c(t.selected_hover),
             row: [26., 32., 38.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
             place: [28., 32., 37.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
-            radius: if kashkool { 0. } else if frost || mac { crate::rules::corner::CARD } else { crate::rules::corner::CONTROL },
-            panel_radius: if kashkool { 0. } else if frost || mac { crate::rules::corner::SHEET } else { crate::rules::corner::CARD },
+            radius: t.radius,
+            panel_radius: t.panel_radius,
         };
-        if frost {
-            // The whole window is one sheet of glass under a calm tint without a colour of its own: every colour in it
-            // is one that really lies behind the window.
-            let tint = if !glass {
-                if dark { mix(rgb(0x101114, 1.), base, 0.35) } else { mix(rgb(0xF6F7FA, 1.), base, 0.35) }
-            } else if dark {
-                rgb(0x121212, 1.)
-            } else {
-                rgb(0xF4F4F4, 1.)
-            };
-            look.base = tint;
-            look.clear = if glass { alpha(tint, if clearer { 0.3 } else { 0.55 }) } else { tint };
-            // Colours of Kept's own only where Windows shows nothing through.
-            look.aurora = if glass { 0. } else { 1. };
-            look.bar = rgb(0xFFFFFF, if dark { 0.015 } else { 0.1 });
-            look.side = rgb(0xFFFFFF, 0.);
-            // The files lie on the same glass, only a shade calmer so that names stay easy to read.
-            look.panel = if glass {
-                if dark { rgb(0x000000, if clearer { 0.1 } else { 0.18 }) } else { rgb(0xFFFFFF, if clearer { 0.2 } else { 0.35 }) }
-            } else if dark {
-                alpha(mix(rgb(0x111214, 1.), panel, 0.3), 0.93)
-            } else {
-                alpha(mix(rgb(0xFFFFFF, 1.), panel, 0.3), 0.9)
-            };
-            look.panel_line = if dark { rgb(0xFFFFFF, 0.13) } else { rgb(0xFFFFFF, 0.85) };
-            look.line = if dark { rgb(0xFFFFFF, 0.1) } else { rgb(0, 0.07) };
-            look.field = rgb(0xFFFFFF, if dark { 0.08 } else { 0.5 });
-            look.field_line = if dark { rgb(0xFFFFFF, 0.12) } else { rgb(0, 0.07) };
-            look.hover = if dark { rgb(0xFFFFFF, 0.08) } else { rgb(0, 0.05) };
-            look.press = if dark { rgb(0xFFFFFF, 0.05) } else { rgb(0, 0.03) };
-            look.liquid = false;
-        }
-        if kashkool {
-            // One strong line around everything, and the accent where the mouse is.
-            look.line = i(0.55);
-            look.panel_line = i(0.85);
-            look.field_line = i(0.85);
-            look.hover = alpha(accent, 0.22);
-            look.press = alpha(accent, 0.34);
-            look.selected = alpha(accent, if dark { 0.3 } else { 0.4 });
-            look.selected_hover = alpha(accent, if dark { 0.4 } else { 0.5 });
-        }
-        if look.liquid {
-            look.bar = rgb(0xFFFFFF, if dark { 0.04 } else { 0.22 });
-            look.side = rgb(0xFFFFFF, if dark { 0.05 } else { 0.24 });
-            look.field = rgb(0xFFFFFF, if dark { 0.07 } else { 0.4 });
-            look.panel_line = rgb(0xFFFFFF, if dark { 0.2 } else { 0.75 });
-            look.radius = look.radius.max(9.);
-            look.panel_radius = look.panel_radius.max(18.);
-            look.gloss = look.gloss.max(if dark { 0.05 } else { 0.3 });
-        }
-        if aero {
-            look.panel_line = alpha(accent, 0.35);
-            look.selected = alpha(accent, if dark { 0.3 } else { 0.22 });
-            look.selected_hover = alpha(accent, if dark { 0.38 } else { 0.3 });
-        }
         if contrast {
             let (back, front) = (system(COLOR_WINDOW), system(COLOR_WINDOWTEXT));
             for c in [&mut look.base, &mut look.bar, &mut look.side, &mut look.panel, &mut look.field, &mut look.card] {
@@ -401,9 +332,9 @@ impl Look {
             self.clear = self.base;
             if self.frost {
                 self.aurora = 1.;
-                self.panel = if self.dark { rgb(0x15161A, 0.93) } else { rgb(0xFFFFFF, 0.9) };
+                self.panel = alpha(self.sheet, 0.93);
             } else {
-                self.panel = rgb(PALETTES[0].1[if self.dark { 3 } else { 1 }], 1.);
+                self.panel = self.sheet;
             }
         }
     }

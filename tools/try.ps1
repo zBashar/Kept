@@ -216,7 +216,7 @@ $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 function Look($name, $lines) {
   Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
   $f = "$env:LOCALAPPDATA\Kept\settings.txt"
-  $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|back|folders|font|text|room|color|tag|preview|view|folder|language|sizes)=' }
+  $keep = Get-Content $f | Where-Object { $_ -notmatch '^(style|dark|palette|accent|back|folders|font|text|room|color|tag|preview|view|folder|language|sizes|kit_style[a-z_]*)=' }
   [IO.File]::WriteAllLines($f, @($keep) + $lines)
   $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh()
   [W]::SetForegroundWindow($q.MainWindowHandle) | Out-Null; Keys "poster 2" 2500; Shot $name
@@ -241,6 +241,18 @@ Look "glass" "style=4", "dark=0", "back=3", "preview=1"
 Look "glass-dark" "style=4", "dark=1", "back=3", "preview=1", "view=128`t0`t0"
 Look "glass-clear" "style=4", "dark=1", "palette=7", "back=4", "color=E96AA8 c:\work\clients"
 Look "sizes" "style=0", "dark=0", "sizes=1"
+# The twelve styles all Kashkool programs share, each in dark and in light where it has both.
+foreach ($k in @("Island", "Windows", "Mac", "Liquid", "Frosted", "Aero", "Midnight", "Pure black", "Pure white", "Wallpaper", "Terminal", "Kashkool")) {
+    $n = $k.ToLower().Replace(" ", "-")
+    Look "kit-$n-dark" "kit_style=$k", "kit_style_dark=1", "preview=1", "seen=1"
+    if ($k -in @("Windows", "Frosted", "Aero", "Wallpaper", "Kashkool")) { Look "kit-$n-light" "kit_style=$k", "kit_style_dark=0", "preview=1", "seen=1" }
+}
+# Another Kashkool program makes its style universal while Kept is open: Kept takes it by itself.
+$shared = "$env:LOCALAPPDATA\Kashkool"; New-Item -ItemType Directory -Force $shared | Out-Null
+[IO.File]::WriteAllLines("$shared\style.txt", @("look=Terminal", "tone=0", "dark=", "accent=", "stamp=1999999999", "by=Dockt")); Start-Sleep 6; Shot "kit-taken"
+$now = Get-Content "$env:LOCALAPPDATA\Kept\settings.txt"
+Check ($now -contains "kit_style=Terminal") "Kept takes the style another Kashkool program made universal, while it is open: $(@($now | Where-Object { $_ -like 'kit_style*' }) -join ' ')"
+Remove-Item "$shared\style.txt" -ErrorAction SilentlyContinue
 Look "arabic-dark" "style=0", "dark=1", "language=ar"
 Look "groups-icons" "style=0", "dark=0", "view=96`t0`t0`t1"
 Look "groups-dark" "style=0", "dark=1", "view=0`t1`t1`t2"

@@ -254,6 +254,8 @@ pub const T_PLAY: usize = 8;
 pub const T_UPDATING: usize = 9;
 /// The small window for a program's file makes sure, for a few seconds, that it is the one in front.
 pub const T_FRONT: usize = 10;
+/// Looks now and then whether another Kashkool program gave all of them a new style.
+pub const T_STYLE: usize = 11;
 
 type Later = Box<dyn FnOnce(HWND)>;
 
@@ -793,7 +795,15 @@ impl Window {
 
     /// Colours, frame and Mica.
     pub fn dress(&mut self) {
-        let theme = app().settings.theme.clone();
+        // The style the Kashkool programs share is taken where Kept goes with it.
+        let theme = {
+            let mut a = app();
+            if a.settings.theme.kit.take() {
+                a.settings.save();
+            }
+            a.settings.theme.clone()
+        };
+        self.timer(T_STYLE, 2000);
         self.look = Look::read(&theme);
         crate::shell::menus_dark(self.look.dark);
         unsafe {
@@ -814,7 +824,7 @@ impl Window {
             {
                 let allow: extern "system" fn(i32) -> i32 = std::mem::transmute(allow);
                 let flush: extern "system" fn() = std::mem::transmute(flush);
-                allow(match theme.dark {
+                allow(match theme.kit.dark.or(theme.kit.style().dark) {
                     None => 1,
                     Some(true) => 2,
                     Some(false) => 3,
@@ -1165,6 +1175,13 @@ impl Window {
                     self.stop_timer(T_UPDATING);
                 }
                 self.redraw();
+            }
+            T_STYLE => {
+                thread_local! { static AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+                let now = crate::kit::written();
+                if AT.replace(now) != now && now != 0 {
+                    self.later(|_| crate::menus::restyle(|_| {}));
+                }
             }
             T_PLAY => {
                 // Windows starts a file in the background. When nothing came of it after a while, say so.
