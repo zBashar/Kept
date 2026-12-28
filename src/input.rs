@@ -904,6 +904,7 @@ impl Window {
             Hot::Look => self.look_away(),
             Hot::LookOpen => {
                 self.looking = false;
+                self.unplayable.borrow_mut().clear();
                 if let Some(focus) = self.tab().focus {
                     self.open(focus, false);
                 }

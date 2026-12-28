@@ -435,4 +435,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("Group by size", "تجميع حسب الحجم"),
     ("Properties", "خصائص"),
     ("More options", "خيارات إضافية"),
+    ("Kept cannot play this file here.", "لا يستطيع Kept تشغيل هذا الملف هنا."),
+    ("Open in its program", "فتح في برنامجه"),
 ];

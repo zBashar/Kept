@@ -362,6 +362,8 @@ pub struct Window {
     pub peek_words: RefCell<crate::peek::Words>,
     pub waves: RefCell<(String, std::sync::Arc<std::sync::Mutex<Vec<f32>>>)>,
     pub player: RefCell<Option<crate::peek::Player>>,
+    /// The file that nothing here could play: the preview says so instead of showing a player.
+    pub unplayable: RefCell<String>,
     pub seek_line: Cell<(f32, f32)>,
     pub pdf: RefCell<crate::peek::Pdf>,
     /// A program is waiting for a file to be chosen here.
@@ -729,6 +731,7 @@ impl Window {
                 peek_words: Default::default(),
                 waves: Default::default(),
                 player: Default::default(),
+                unplayable: Default::default(),
                 seek_line: Default::default(),
                 pdf: Default::default(),
                 pick: None,
@@ -1167,9 +1170,21 @@ impl Window {
                 // Windows starts a file in the background. When nothing came of it after a while, say so.
                 let dead = self.player.borrow().as_ref().is_some_and(|p| p.dead());
                 if dead {
-                    crate::peek::note("nothing came of it");
-                    *self.player.borrow_mut() = None;
-                    self.say(tr("Windows cannot play this file."), false);
+                    let mut player = self.player.borrow_mut();
+                    let (path, fresh, seen) = player.as_ref().map(|p| (p.path.clone(), p.fresh, p.seen.get())).unwrap_or_default();
+                    *player = None;
+                    // One way refused: the other one is tried before anything is said.
+                    if fresh {
+                        crate::peek::note("the new way refused, the older one is tried");
+                        *player = crate::peek::Player::begin(self.hwnd, &path, false, true);
+                        if let Some(p) = player.as_ref() {
+                            p.seen.set(seen.max(self.frame));
+                        }
+                    }
+                    if player.is_none() {
+                        crate::peek::note("nothing came of it");
+                        *self.unplayable.borrow_mut() = path;
+                    }
                 }
                 if self.player.borrow().is_none() {
                     self.stop_timer(T_PLAY);

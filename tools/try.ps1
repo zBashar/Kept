@@ -199,6 +199,11 @@ Keys "{ESC}"; Keys "zx f" 2000; Shot "peek-video"; Click 845 300 2500; Shot "pee
 # The test machine has no graphics card and no sound card, so playing is only reported here, not demanded.
 Keys "{ESC}"; Keys "zz t" 1500; Shot "peek-sound"; Click 845 300 2500; Shot "peek-playing"; Start-Sleep 5; Shot "peek-played"; "the player said: " + ((Get-Content "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue) -join " | "); "sound devices on this machine: " + @(Get-CimInstance Win32_SoundDevice).Count
 $p.Refresh(); Check (-not $p.HasExited) "a sound plays in the preview without harm"
+# A voice message as chat programs save it (Opus in Ogg): the older player part of Windows does not know the kind.
+python "$PSScriptRoot\opus.py" "$work\zw voice.ogg" 2>&1 | Out-String; Start-Sleep 2; Remove-Item "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue
+Keys "{ESC}"; Keys "zz t" 1500; Keys " " 4000; Shot "look-sound"; Keys "{ESC}" 1500
+Keys "zw v" 1500; Keys " " 9000; Shot "look-voice"; "the voice message said: " + ((Get-Content "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue) -join " | "); Keys "{ESC}" 1500
+$p.Refresh(); Check (-not $p.HasExited) "a voice message (Opus) in the big preview does no harm"
 Keys "{ESC}"; Keys "poster 3" 800
 # The settings behind the gear: the sheet opens beside the files, its pages turn, Esc closes it.
 Click 934 122 0; Burst "sheet-in" 14; Start-Sleep 1; Shot "settings"; Click 690 121 1200; Shot "settings-files"; Click 750 121 1200; Shot "settings-windows"; Click 815 121 1200; Shot "settings-tools"; Click 870 121 1200; Shot "settings-about"

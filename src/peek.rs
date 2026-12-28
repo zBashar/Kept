@@ -159,6 +159,22 @@ use windows::core::{Interface, PCWSTR, w};
 const PLAYED: [&str; 16] = [".mp4", ".mov", ".m4v", ".mkv", ".avi", ".wmv", ".webm", ".3gp", ".wav", ".wma", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus"];
 const SOUND: [&str; 8] = [".wav", ".wma", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus"];
 
+/// Two ways to play a file. The newer one is the one the Media Player app of Windows uses: it also knows the kinds
+/// that come from the Store (Ogg, Opus and others). The older one shows a video in a window of its own.
+enum Engine {
+    Old(IMFPMediaPlayer),
+    New(windows::Media::Playback::MediaPlayer),
+}
+
+/// A path as an address, with every unusual letter written in the way addresses want it.
+fn address_of(path: &str) -> String {
+    let mut out = String::from("file:///");
+    for b in path.replace('\\', "/").bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/:".contains(&b) { out.push(b as char) } else { out.push_str(&format!("%{b:02X}")) }
+    }
+    out
+}
+
 pub fn is_played(name: &str) -> bool {
     PLAYED.contains(&extension(name).as_str())
 }
@@ -166,7 +182,10 @@ pub fn is_played(name: &str) -> bool {
 /// A file that plays in the preview. Windows' own player does the work, and is only loaded when something is played.
 pub struct Player {
     pub path: String,
-    player: IMFPMediaPlayer,
+    player: Engine,
+    /// Whether another way of playing is still left to try.
+    pub fresh: bool,
+    refused: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Where the picture of a video goes: a small window of its own that lies on the preview.
     screen: Option<HWND>,
     placed: std::cell::Cell<[i32; 4]>,
@@ -192,6 +211,39 @@ impl IMFPMediaPlayerCallback_Impl for Heard_Impl {
 }
 
 impl Player {
+    /// The way of the Media Player app, for sounds.
+    fn start_new(path: &str) -> Option<Player> {
+        use windows::Media::{Core::MediaSource, Playback::*};
+        let refused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let made = (|| -> windows::core::Result<MediaPlayer> {
+            let player = MediaPlayer::new()?;
+            // A preview is not a song of the PC: it stays out of the media keys and the "now playing" of Windows.
+            _ = player.CommandManager().and_then(|m| m.SetIsEnabled(false));
+            let heard = refused.clone();
+            player.MediaFailed(&windows::Foundation::TypedEventHandler::new(move |_, told: windows::core::Ref<MediaPlayerFailedEventArgs>| {
+                if let Some(t) = told.as_ref() {
+                    note(&format!("new way refused: {:?} {:#x}", t.Error().map(|e| e.0), t.ExtendedErrorCode().map_or(0, |c| c.0)));
+                }
+                heard.store(true, std::sync::atomic::Ordering::Relaxed);
+                Ok(())
+            }))?;
+            player.SetAutoPlay(true)?;
+            let address = windows::Foundation::Uri::CreateUri(&windows::core::HSTRING::from(address_of(path)))?;
+            player.SetSource(&MediaSource::CreateFromUri(&address)?)?;
+            Ok(player)
+        })();
+        note(&format!("{path}: new way {:?}", made.as_ref().map(|_| ()).map_err(|e| e.code().0)));
+        Some(Player { path: path.into(), player: Engine::New(made.ok()?), fresh: true, refused, screen: None, placed: Default::default(), started: ticks(), seen: Default::default() })
+    }
+
+    /// A sound goes the way of the Media Player app first; a video, and a sound that way refused, the older way.
+    pub(crate) fn begin(owner: HWND, path: &str, video: bool, older: bool) -> Option<Player> {
+        if !video && !older && let Some(p) = Player::start_new(path) {
+            return Some(p);
+        }
+        Player::start(owner, path, video)
+    }
+
     fn start(owner: HWND, path: &str, video: bool) -> Option<Player> {
         type Create = unsafe extern "system" fn(PCWSTR, i32, u32, *mut std::ffi::c_void, HWND, *mut *mut std::ffi::c_void) -> windows::core::HRESULT;
         unsafe {
@@ -209,45 +261,59 @@ impl Player {
                 }
                 return None;
             }
-            Some(Player { path: path.into(), player: IMFPMediaPlayer::from_raw(out), screen, placed: Default::default(), started: ticks(), seen: Default::default() })
+            Some(Player { path: path.into(), player: Engine::Old(IMFPMediaPlayer::from_raw(out)), fresh: false, refused: Default::default(), screen, placed: Default::default(), started: ticks(), seen: Default::default() })
         }
     }
 
     /// Nothing plays and nothing is known about the file, long after it was started.
     pub fn dead(&self) -> bool {
-        REFUSED.load(std::sync::atomic::Ordering::Relaxed) || (ticks() - self.started > 5000 && !self.playing() && self.length() <= 0.)
+        let refused = match &self.player {
+            Engine::Old(_) => REFUSED.load(std::sync::atomic::Ordering::Relaxed),
+            Engine::New(_) => self.refused.load(std::sync::atomic::Ordering::Relaxed),
+        };
+        refused || (ticks() - self.started > 5000 && !self.playing() && self.length() <= 0.)
     }
 
     pub fn playing(&self) -> bool {
-        unsafe { self.player.GetState() }.is_ok_and(|s| s == MFP_MEDIAPLAYER_STATE_PLAYING)
+        match &self.player {
+            Engine::Old(p) => unsafe { p.GetState() }.is_ok_and(|s| s == MFP_MEDIAPLAYER_STATE_PLAYING),
+            Engine::New(p) => p.PlaybackSession().and_then(|s| s.PlaybackState()).is_ok_and(|s| s == windows::Media::Playback::MediaPlaybackState::Playing),
+        }
     }
 
     pub fn toggle(&self) {
-        unsafe {
-            if self.playing() {
-                _ = self.player.Pause();
-            } else {
-                // At the end, play again from the start.
-                if self.length() > 0. && self.at() >= self.length() - 0.2 {
-                    self.seek(0.);
-                }
-                _ = self.player.Play();
-            }
+        let playing = self.playing();
+        // At the end, play again from the start.
+        if !playing && self.length() > 0. && self.at() >= self.length() - 0.2 {
+            self.seek(0.);
+        }
+        match &self.player {
+            Engine::Old(p) => unsafe { _ = if playing { p.Pause() } else { p.Play() } },
+            Engine::New(p) => _ = if playing { p.Pause() } else { p.Play() },
         }
     }
 
     /// Seconds from the start.
     pub fn at(&self) -> f64 {
-        unsafe { self.player.GetPosition(&MFP_POSITIONTYPE_100NS) }.map_or(0, |v| long(&v)) as f64 / 1e7
+        match &self.player {
+            Engine::Old(p) => unsafe { p.GetPosition(&MFP_POSITIONTYPE_100NS) }.map_or(0, |v| long(&v)) as f64 / 1e7,
+            Engine::New(p) => p.PlaybackSession().and_then(|s| s.Position()).map_or(0, |t| t.duration) as f64 / 1e7,
+        }
     }
 
     pub fn length(&self) -> f64 {
-        unsafe { self.player.GetDuration(&MFP_POSITIONTYPE_100NS) }.map_or(0, |v| long(&v)) as f64 / 1e7
+        match &self.player {
+            Engine::Old(p) => unsafe { p.GetDuration(&MFP_POSITIONTYPE_100NS) }.map_or(0, |v| long(&v)) as f64 / 1e7,
+            Engine::New(p) => p.PlaybackSession().and_then(|s| s.NaturalDuration()).map_or(0, |t| t.duration) as f64 / 1e7,
+        }
     }
 
     pub fn seek(&self, seconds: f64) {
         let to = Long { kind: 20, unused: [0; 3], value: (seconds.max(0.) * 1e7) as i64, more: 0 };
-        unsafe { _ = self.player.SetPosition(&MFP_POSITIONTYPE_100NS, &to as *const _ as *const _) }
+        match &self.player {
+            Engine::Old(p) => unsafe { _ = p.SetPosition(&MFP_POSITIONTYPE_100NS, &to as *const _ as *const _) },
+            Engine::New(p) => _ = p.PlaybackSession().and_then(|s| s.SetPosition(windows::Foundation::TimeSpan { duration: to.value })),
+        }
     }
 
     /// Puts the picture where the preview is, in dots of the screen.
@@ -256,7 +322,9 @@ impl Player {
         if self.placed.replace(r) != r {
             unsafe {
                 _ = SetWindowPos(screen, None, r[0], r[1], r[2].max(1), r[3].max(1), SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
-                _ = self.player.UpdateVideo();
+                if let Engine::Old(p) = &self.player {
+                    _ = p.UpdateVideo();
+                }
             }
         }
     }
@@ -282,7 +350,10 @@ fn long<T>(value: &T) -> i64 {
 impl Drop for Player {
     fn drop(&mut self) {
         unsafe {
-            _ = self.player.Shutdown();
+            match &self.player {
+                Engine::Old(p) => _ = p.Shutdown(),
+                Engine::New(p) => _ = p.Close(),
+            }
             if let Some(s) = self.screen {
                 _ = DestroyWindow(s);
             }
@@ -310,8 +381,29 @@ impl Window {
     pub(crate) fn paint_played(&self, path: &str, item: &Item, r: Rect, size: f32) {
         let (c, look) = (&self.canvas, &self.look);
         let sound = SOUND.contains(&extension(&item.name).as_str());
-        let bar = rect(r.l, r.b - 36., r.r, r.b);
-        let stage = rect(r.l, r.t, r.r, bar.t - 8.);
+        if *self.unplayable.borrow() == path {
+            // Nothing here can play it: say so where one looks, and offer the program that can.
+            let middle = r.t + r.h() / 2.;
+            c.icon(0xE7BA, rect(r.l, middle - 62., r.r, middle - 30.), 24., look.dim);
+            c.text_in(&item.name, rect(r.l + 8., middle - 26., r.r - 8., middle - 6.), Font::Strong, look.text, Align::Center, false);
+            c.text_in(tr("Kept cannot play this file here."), rect(r.l + 8., middle - 4., r.r - 8., middle + 16.), Font::Small, look.dim, Align::Center, false);
+            let label = tr("Open in its program");
+            let wide = c.measure(label, Font::Body) + 28.;
+            let button = rect(r.l + (r.w() - wide) / 2., middle + 26., r.l + (r.w() + wide) / 2., middle + 56.);
+            let warm = self.warm(Hot::LookOpen, 1);
+            c.fill(button, look.accent, look.radius);
+            c.fill(button, alpha(look.on_accent, 0.12 * warm), look.radius);
+            c.text_in(label, button, Font::Body, look.on_accent, Align::Center, false);
+            self.add(Hot::LookOpen, button, 1, "");
+            return;
+        }
+        // The round "i" stands in the corner: the bar ends before it.
+        let bar = rect(r.l, r.b - 36., r.r - 30., r.b);
+        let name = if sound { 24. } else { 0. };
+        if sound {
+            c.text_in(&item.name, rect(r.l, r.t, r.r, r.t + 20.), Font::Body, look.text, Align::Center, false);
+        }
+        let stage = rect(r.l, r.t + name, r.r, bar.t - 8.);
         let player = self.player.borrow();
         let ours = player.as_ref().filter(|p| p.path == path);
         if let Some(p) = ours {
@@ -369,7 +461,19 @@ impl Window {
             let path = path.to_string();
             std::thread::spawn(move || {
                 unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }
-                _ = crate::sound::loudness(&path, |v| levels.lock().unwrap().push(v), || std::sync::Arc::strong_count(&levels) > 1);
+                let going = || std::sync::Arc::strong_count(&levels) > 1;
+                let done = crate::sound::loudness(&path, |v| levels.lock().unwrap().push(v), going);
+                // A kind the older parts of Windows cannot read: the newer ones turn it into a plain sound first.
+                if (done.is_err() || levels.lock().unwrap().is_empty()) && going() {
+                    match plain_sound(&path) {
+                        Ok(plain) => {
+                            let read = crate::sound::loudness(&plain, |v| levels.lock().unwrap().push(v), going);
+                            note(&format!("waves by the new way: {:?}, {} levels", read.is_ok(), levels.lock().unwrap().len()));
+                            _ = std::fs::remove_file(&plain);
+                        }
+                        Err(e) => note(&format!("no waves: {:#x}", e.code().0)),
+                    }
+                }
             });
         }
         let levels = waves.1.lock().unwrap();
@@ -405,7 +509,7 @@ impl Window {
             Some(p) => p.toggle(),
             None => {
                 *player = None;
-                *player = Player::start(self.hwnd, &path, !sound);
+                *player = Player::begin(self.hwnd, &path, !sound, false);
                 if let Some(p) = player.as_ref() {
                     p.seen.set(self.frame + 1);
                 }
@@ -414,7 +518,7 @@ impl Window {
         let failed = player.is_none();
         drop(player);
         if failed {
-            self.say(tr("Windows cannot play this file."), false);
+            *self.unplayable.borrow_mut() = path;
         }
         self.timer(T_PLAY, 200);
         self.redraw();
@@ -425,7 +529,7 @@ impl Window {
         let t = self.tab();
         let Some(item) = t.focus.and_then(|f| t.items.get(f)) else { return };
         let path = t.path_of(item);
-        if self.looking && !item.folder() && is_played(&item.name) && self.player.borrow().as_ref().is_none_or(|p| p.path != path || !p.playing()) {
+        if self.looking && !item.folder() && is_played(&item.name) && *self.unplayable.borrow() != path && self.player.borrow().as_ref().is_none_or(|p| p.path != path || !p.playing()) {
             self.play();
         }
     }
@@ -487,6 +591,27 @@ impl Window {
             *player = None;
         }
     }
+}
+
+/// Writes a sound as a plain WAV file among the passing files, with the parts of Windows the Media Player app uses.
+fn plain_sound(path: &str) -> windows::core::Result<String> {
+    use windows::Media::{MediaProperties::*, Transcoding::MediaTranscoder};
+    use windows::Storage::StorageFile;
+    use windows::core::HSTRING;
+    let folder = std::env::temp_dir().join("Kept");
+    _ = std::fs::create_dir_all(&folder);
+    let name = format!("waves-{}-{}.wav", std::process::id(), ticks());
+    let whole = folder.join(&name).to_string_lossy().into_owned();
+    _ = std::fs::write(&whole, []);
+    let from = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
+    let to = StorageFile::GetFileFromPathAsync(&HSTRING::from(whole.as_str()))?.join()?;
+    let ready = MediaTranscoder::new()?.PrepareFileTranscodeAsync(&from, &to, &MediaEncodingProfile::CreateWav(AudioEncodingQuality::Low)?)?.join()?;
+    if !ready.CanTranscode()? {
+        _ = std::fs::remove_file(&whole);
+        return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32)));
+    }
+    ready.TranscodeAsync()?.join()?;
+    Ok(whole)
 }
 
 // ---------------------------------------------------------------- PDF
