@@ -7,6 +7,7 @@ Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class W {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -99,6 +100,12 @@ Keys "products" 4000; Keys " " 3500; Aside; Shot "page-look"; Keys "{ESC}" 1500
 Keys "brand g" 2500; Keys " " 5000; Aside; Shot "page-pdf"; Keys "{ESC}" 1500
 Keys "^+8" 2500; Keys "products" 4000; Aside; Shot "page-gallery"
 Open ($look + "view=176`t0`t0`t0" + "preview=1" + "language=ar"); [Windows.Forms.Application]::DoEvents(); Keys "products" 4000; Aside; Shot "page-arabic"
+# Kept as the Save window of Notepad, with Notepad's own choices in it.
+Open ($look + "view=0`t0`t0`t0" + "dialogs=1"); [Windows.Forms.Application]::DoEvents()
+$np = Start-Process notepad -PassThru; Start-Sleep 4; $np.Refresh(); (New-Object -ComObject WScript.Shell).AppActivate($np.Id) | Out-Null; Start-Sleep 1
+Keys "Opening on Thursday" 500; Keys "^s" 9000; $h = [W]::GetForegroundWindow(); $np.Refresh(); if ($np.MainWindowHandle -ne $h) { $np.Refresh() }
+[W]::MoveWindow($h, $left, $top, $wide, $tall, $true) | Out-Null; Start-Sleep 2; Keys "^a" 300; Keys "Opening invitation.txt" 1500; Aside; Shot "page-save"
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 $other = "D:\Studio"; Remove-Item $other -Recurse -Force -ErrorAction SilentlyContinue; Copy-Item $work $other -Recurse; Get-ChildItem D:\ -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "Studio" } | ForEach-Object { $_.Attributes = $_.Attributes -bor [IO.FileAttributes]::Hidden }
 $work = $other
 Open ($look + "view=-1`t0`t0`t0"); [Windows.Forms.Application]::DoEvents(); Keys "clients" 1500; Keys "{RIGHT}" 1500; Keys "{RIGHT}" 1500; Keys "cups" 2500; Aside; Shot "page-columns"
