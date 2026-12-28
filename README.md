@@ -1,6 +1,6 @@
 # Kept
 
-<img src="docs/banner.png" alt="Kept: a light and a dark window with tabs, a file list and a large preview">
+<img src="docs/banner.jpg" alt="Kept: a light and a dark window with tabs, a file list and a large preview">
 
 **Kept is File Explorer, rebuilt for speed.** The window is there in a tenth of a second, a folder with thousands of files is ready in about
 half a second, and the whole PC is searched while you type. It keeps the layout and the shortcuts you already know, then adds what was
@@ -31,13 +31,16 @@ Prefer no installer? **Kept.exe** from the same release runs from any folder.
 
 | | |
 | --- | --- |
-| <img src="docs/preview.png" alt="A PDF opened large over the window, with its pages in a strip at the side"><br>**See it before you open it.** Press Space for pictures, whole PDFs, text files, sound and video. It grows out of the file and goes back into it. | <img src="docs/search.png" alt="Search results for poster, with buttons for this folder and the whole PC"><br>**Search that answers while you type.** This folder or the whole PC, without waiting for Windows to index anything. |
-| <img src="docs/icons.png" alt="Files shown as large icons: a PDF with its first page, a locked PDF, an Illustrator and a Photoshop file with their pictures"><br>**Files show what is in them.** PDF, Illustrator and Photoshop files wear their first page as the icon. | <img src="docs/tags.png" alt="Files with coloured tag dots, and the tags listed at the side"><br>**Tags.** Give files and folders a colour, then find them all with one click, wherever they are. |
-| <img src="docs/side-by-side.png" alt="Two Kept windows side by side, one light and one dark"><br>**Two windows side by side** with one shortcut, plus tabs, details, icons and column view. | <img src="docs/zip.png" alt="The inside of a ZIP file, shown like any other folder"><br>**A ZIP, 7z or RAR opens like a folder.** Pack into ZIP and 7z, and unpack ZIP, 7z, RAR and tar. |
-| <img src="docs/groups.png" alt="A folder grouped by type, with a heading and a count over each group"><br>**Group by** type, date or size, and sort inside each group. | <img src="docs/save.png" alt="Kept as the Save window of Notepad, with Notepad's own choice of encoding"><br>**Open and Save in other programs.** When a program asks for a file, Kept can be the window that comes, with the program's own options in it. |
-| <img src="docs/settings.png" alt="The settings panel with ten looks, colours and accent colours"><br>**Settings you can see.** Every change shows at once, and every line says in plain words what it does. | <img src="docs/arabic.png" alt="Kept in Arabic, laid out from right to left"><br>**English and Arabic,** laid out from right to left where it should be. |
+| <img src="docs/preview.jpg" alt="A PDF opened large over the window, with its pages in a strip at the side"><br>**See it before you open it.** Press Space for pictures, whole PDFs, text files, sound and video. It grows out of the file and goes back into it. | <img src="docs/search.jpg" alt="Search results for poster, with buttons for this folder and the whole PC"><br>**Search that answers while you type.** This folder or the whole PC, without waiting for Windows to index anything. |
+| <img src="docs/icons.jpg" alt="Files shown as large icons with their own pictures, and the preview pane at the side"><br>**Files show what is in them.** PDF, Illustrator and Photoshop files wear their first page as the icon. | <img src="docs/tags.jpg" alt="Files with coloured tag dots, and the tags listed at the side"><br>**Tags.** Give files and folders a colour, then find them all with one click, wherever they are. |
+| <img src="docs/columns.jpg" alt="Column view: each folder opens in the next column"><br>**Tabs, details, icons and column view,** and two windows side by side with one shortcut. | <img src="docs/zip.jpg" alt="The inside of a ZIP file, shown like any other folder"><br>**A ZIP, 7z or RAR opens like a folder.** Pack into ZIP and 7z, and unpack ZIP, 7z, RAR and tar. |
+| <img src="docs/groups.jpg" alt="A folder grouped by type, with a heading and a count over each group"><br>**Group by** type, date or size, and sort inside each group. | <img src="docs/save.png" alt="Kept as the Save window of Notepad, with Notepad's own choice of encoding"><br>**Open and Save in other programs.** When a program asks for a file, Kept can be the window that comes, with the program's own options in it. |
+| <img src="docs/settings.jpg" alt="The settings panel with the looks, colours and accent colours"><br>**Settings you can see.** Every change shows at once, and every line says in plain words what it does. | <img src="docs/arabic.jpg" alt="Kept in Arabic, laid out from right to left"><br>**English and Arabic,** laid out from right to left where it should be. |
 
-<img src="docs/looks.png" alt="Six of Kept's looks: Windows, Mac, Glass, Aero, Sand and Kashkool">
+| | |
+|---|---|
+| <img src="docs/clear.jpg" alt="Kept as clear glass, the desktop showing through the whole window"><br>**Clear glass.** | <img src="docs/light.jpg" alt="Kept as light glass"><br>**Light glass.** |
+| <img src="docs/dark.jpg" alt="Kept in solid dark"><br>**Solid dark.** | <img src="docs/mac.jpg" alt="Kept in the Mac look, dark"><br>**Mac.** |
 
 ## Everything it does
 
