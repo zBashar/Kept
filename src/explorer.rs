@@ -6,7 +6,7 @@ use crate::settings::folder;
 pub use crate::switch;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
@@ -77,6 +77,7 @@ pub fn decided(settings: &mut crate::settings::Settings, on: bool) {
 }
 
 pub fn turn_off() -> bool {
+    ACTIVE.store(false, Ordering::Relaxed);
     let done = switch::off();
     crate::veil::off_everywhere();
     done
@@ -89,6 +90,8 @@ pub fn start() {
     }
 }
 
+/// Kept is in the place of File Explorer, as far as this running Kept knows: quicker to ask than `is_on`.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
 static LET_THROUGH: AtomicU64 = AtomicU64::new(0);
 
 /// Someone asked for File Explorer itself.
@@ -131,8 +134,9 @@ extern "system" fn shown(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, _: 
         crate::veil::off(h);
         return;
     }
-    crate::dialogs::trace(&format!("a window of File Explorer shows: {:?}, veiled: {}", h.0, crate::veil::is_on(h)));
+    let veiled = crate::veil::is_on(h);
     unsafe { _ = ShowWindowAsync(h, SW_HIDE) }
+    crate::dialogs::trace(&format!("a window of File Explorer shows: {:?}, veiled: {veiled}", h.0));
     SEEN.with_borrow_mut(|s| s.insert(id, Some(Taken { since: ticks(), passed: 0, places: Vec::new() })));
 }
 
@@ -142,14 +146,19 @@ extern "system" fn made(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32, 
     if object != OBJID_WINDOW.0 || h.is_invalid() || !is_explorer(h) {
         return;
     }
-    crate::dialogs::trace(&format!("a window of File Explorer is made: {:?}", h.0));
-    if is_on() && LET_THROUGH.load(Ordering::Relaxed) <= ticks() {
-        let id = h.0 as isize;
-        std::thread::spawn(move || {
-            crate::veil::on(HWND(id as *mut _));
-            crate::dialogs::trace(&format!("veiled {id:#x}"));
-        });
+    if !ACTIVE.load(Ordering::Relaxed) || LET_THROUGH.load(Ordering::Relaxed) > ticks() {
+        return;
     }
+    // First the veil, then the questions: asking the registry or writing a line can take longer than the window does.
+    let (id, begun) = (h.0 as isize, ticks());
+    std::thread::spawn(move || {
+        crate::veil::on(HWND(id as *mut _));
+        let done = ticks();
+        if !is_on() {
+            crate::veil::off(HWND(id as *mut _));
+        }
+        crate::dialogs::trace(&format!("a window of File Explorer was made at {begun} and veiled at {done}: {id:#x}"));
+    });
 }
 
 /// The folder a tab of File Explorer shows, and what is selected there.
@@ -273,6 +282,7 @@ fn step(all: &IShellWindows, home: Win) {
 fn watch() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     let home = app().home;
+    ACTIVE.store(true, Ordering::Relaxed);
     ONCE.call_once(|| {
         // New windows are looked out for on a thread that does nothing else: the one below may be waiting for an
         // answer of File Explorer just then, and it is a matter of a few thousandths of a second.
