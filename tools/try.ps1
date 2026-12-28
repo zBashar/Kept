@@ -538,6 +538,7 @@ $front = [St]::FindWindow("#32770", "Confirm Save As"); $place = New-Object St+R
 Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen, at $($place.Left), $($place.Top)"
 Keys "{ESC}" 1500; Keys "{ESC}" 1500
 Get-Process Kept, notepad, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+"TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Select-Object -Last 60 | ForEach-Object { "TRACE $_" }
 "SEEN of the windows of Windows"; Get-Content $eye | ForEach-Object { "SEEN $_" }; $looks | Stop-Process -Force -ErrorAction SilentlyContinue
 Check ($flashed.Count -eq 0) "the window of Windows is never to be seen, not even before Kept comes ($($flashed.Count) times)"
 }

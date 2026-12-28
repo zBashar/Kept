@@ -62,6 +62,12 @@ fn guard(dialog: HWND) {
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+        // The style is there, but `veil::on` still waits for the program to have heard of it: how much shows needs no
+        // answer from the program and is set from here.
+        if crate::veil::is_on(dialog) && GetWindowLongPtrW(dialog, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize != 0 {
+            _ = SetLayeredWindowAttributes(dialog, COLORREF(0), 0, LWA_ALPHA);
+            trace(&format!("see-through {:?}, {} ms after it was made", dialog.0, ticks() - since));
+        }
     }
 }
 
