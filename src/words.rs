@@ -84,6 +84,7 @@ const ARABIC: &[(&str, &str)] = &[
     // Columns and sorting
     ("Name", "الاسم"),
     ("Colour", "اللون"),
+    ("Back to the look before (Ctrl+Z)", "العودة إلى المظهر السابق (Ctrl+Z)"),
     ("The style's own", "لون النمط نفسه"),
     ("Choose on the wheel\u{2026}", "الاختيار من عجلة الألوان\u{2026}"),
     ("Words in this colour", "كلمات بهذا اللون"),

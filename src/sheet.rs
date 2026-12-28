@@ -33,6 +33,7 @@ const CLOSE: usize = 1;
 const PAGE: usize = 10;
 const LIGHT: usize = 34;
 const OWN_COLOUR: usize = 40;
+const BEFORE: usize = 45;
 /// The colour wheel, and the slider beside it for lighter and darker. Both are held and drawn along.
 pub(crate) const WHEEL: usize = 60;
 pub(crate) const SHADE: usize = 61;
@@ -62,6 +63,28 @@ const DONATE: usize = 502;
 
 const READY_KEYS: [&str; 2] = ["Ctrl+Alt+E", "Ctrl+Alt+K"];
 const TEXT_SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.25, "Larger"), (1.5, "Largest")];
+
+/// The looks from before each change, the newest last: "Undo" goes back through them.
+static WORN: std::sync::Mutex<Vec<crate::kit::Own>> = std::sync::Mutex::new(Vec::new());
+
+/// A style, a colour or light and dark is chosen, and what was there before can be had back.
+fn choose(look: Option<&str>, colour: Option<Option<u32>>, dark: Option<Option<bool>>) {
+    let was = app().settings.theme.kit.clone();
+    menus::restyle(|t| t.choose(look, colour, dark));
+    let now = app().settings.theme.kit.clone();
+    if (&was.look, was.colour, was.dark) != (&now.look, now.colour, now.dark) {
+        let mut worn = WORN.lock().unwrap();
+        worn.push(was);
+        if worn.len() > 30 {
+            worn.remove(0);
+        }
+    }
+}
+
+/// The style whose tile the mouse is on.
+pub(crate) fn style_under(hot: &Zone) -> Option<usize> {
+    (hot.hot == Hot::Set && (PRESET..PRESET + crate::kit::STYLES.len()).contains(&hot.index)).then(|| hot.index - PRESET)
+}
 
 /// Where the next line of the sheet goes.
 struct Pen<'a> {
@@ -191,7 +214,7 @@ impl Pen<'_> {
             }
             let x = self.l + (i % each) as f32 * (wide + gap);
             let r = rect(x, self.y, x + wide, self.y + 52.);
-            let (on, over) = (now == Some(i), self.w.is(Hot::Set, first + i));
+            let (on, over) = (now == Some(i), self.w.is(Hot::Set, first + i) || first == PRESET && self.w.trying == Some(i));
             let lift = if over && !on { 2. } else { 0. };
             let r = rect(r.l, r.t - lift, r.r, r.b - lift);
             let round = if look.radius < 1. { 0. } else { (look.radius + 2.).min(10.) };
@@ -201,6 +224,7 @@ impl Pen<'_> {
                 c.whole();
             }
             c.stroke(r, if on { look.accent } else if over { look.dim } else { look.field_line }, round, if on { 2. } else { 1. });
+            let name = &if on { format!("✓ {name}") } else { name.to_string() };
             c.text_in(name, rect(x - 4., self.y + 56., x + wide + 4., self.y + 74.), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
             self.w.add(Hot::Set, rect(x, self.y, x + wide, self.y + 74.), first + i, "");
         }
@@ -237,6 +261,7 @@ impl Window {
         // It leaves the way it came, a little quicker; asked for again on its way out, it turns round.
         if self.sheet.is_some() {
             self.sheet_out = !self.sheet_out;
+            self.try_on(None);
         } else {
             self.slides.borrow_mut().remove(&SLIDE_SHEET);
             (self.sheet, self.sheet_out) = (Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false }), false);
@@ -381,6 +406,10 @@ impl Window {
             0 => {
                 let preset = crate::kit::find(&t.kit.look).map(|f| f.0);
                 let names: Vec<&str> = crate::kit::STYLES.iter().map(|p| p.name).collect();
+                if !WORN.lock().unwrap().is_empty() {
+                    let label = tr("Undo");
+                    self.pill(Hot::Set, BEFORE, label, r - c.measure(label, Font::Small) - 22., p.y - 4., false, tr("Back to the look before (Ctrl+Z)"));
+                }
                 p.tiles(PRESET, tr("Whole look"), tr("The same styles as in Dockt, Typt and Snipt. Kept goes with the others until you choose one here."), &names, preset, |i, r| self.little_window(i, r));
                 p.action(UNIVERSAL, tr("Make it universal"), tr("Gives this style, its colour and light or dark to all Kashkool programs on this PC."), tr("Make it universal"));
                 p.choice(LIGHT, tr("Light or dark"), "", &[tr("As Windows"), tr("Light"), tr("Dark")], Some(match t.kit.dark {
@@ -687,7 +716,7 @@ impl Window {
 
     pub fn keep_wheel(&mut self) {
         if let Some((turn, out, light)) = self.wheel_at.take() {
-            self.later(move |_| menus::restyle(|t| t.choose(None, Some(Some(crate::colour::wheel(turn, out, light))), None)));
+            self.later(move |_| choose(None, Some(Some(crate::colour::wheel(turn, out, light))), None));
         }
     }
 
@@ -709,7 +738,11 @@ impl Window {
             });
         };
         match id {
-            CLOSE => self.sheet_out = true,
+            CLOSE => {
+                self.sheet_out = true;
+                self.try_on(None);
+            }
+            BEFORE => self.wear_before(),
             _ if (PAGE..PAGE + PAGES.len()).contains(&id) => {
                 if let Some(s) = &mut self.sheet {
                     (s.page, s.scroll) = (id - PAGE, 0.);
@@ -717,14 +750,14 @@ impl Window {
             }
             _ if (PRESET..PRESET + crate::kit::STYLES.len()).contains(&id) => {
                 // A new style comes with its own colour. Light or dark stays as chosen.
-                self.later(move |_| menus::restyle(|t| t.choose(Some(crate::kit::STYLES[id - PRESET].name), Some(None), None)));
+                self.later(move |_| choose(Some(crate::kit::STYLES[id - PRESET].name), Some(None), None));
             }
             UNIVERSAL => self.later(|_| {
                 menus::restyle(|t| t.kit.universal("Kept"));
             }),
             WHEEL | SHADE => {}
-            _ if (LIGHT..LIGHT + 3).contains(&id) => self.later(move |_| menus::restyle(|t| t.choose(None, None, Some([None, Some(false), Some(true)][id - LIGHT])))),
-            OWN_COLOUR => self.later(|_| menus::restyle(|t| t.choose(None, Some(None), None))),
+            _ if (LIGHT..LIGHT + 3).contains(&id) => self.later(move |_| choose(None, None, Some([None, Some(false), Some(true)][id - LIGHT]))),
+            OWN_COLOUR => self.later(|_| choose(None, Some(None), None)),
             FOLDER..FONT if id < FOLDER + FOLDER_LOOKS.len() => self.later(move |_| menus::restyle(|t| t.folder = id - FOLDER)),
             FONT => self.later(|_| menus::restyle(|t| t.font.clear())),
             _ if id == FONT + 1 => self.command(menus::OTHER_FONT),
@@ -783,10 +816,49 @@ impl Window {
         self.redraw();
     }
 
+    /// The window wears a style without keeping it, so that one can look before choosing. None: back to the chosen one.
+    pub fn try_on(&mut self, style: Option<usize>) {
+        if style == self.trying || self.wheel_at.is_some() {
+            return;
+        }
+        let mut theme = app().settings.theme.clone();
+        if let Some(i) = style {
+            theme.kit.look = crate::kit::STYLES[i].name.into();
+            theme.kit.colour = None;
+        }
+        self.trying = style;
+        self.wear(&theme);
+    }
+
+    /// The look from before the last change, step by step.
+    fn wear_before(&mut self) {
+        let Some(was) = WORN.lock().unwrap().pop() else { return };
+        self.later(move |_| menus::restyle(|t| t.choose(Some(&was.look), Some(was.colour), Some(was.dark))));
+    }
+
+    /// The arrow keys try the styles on one after another, Enter takes one, Esc goes back to the chosen one.
+    fn style_key(&mut self, key: VIRTUAL_KEY) -> bool {
+        let all = crate::kit::STYLES.len();
+        let at = self.trying.or_else(|| crate::kit::find(&app().settings.theme.kit.look).map(|f| f.0)).unwrap_or(0);
+        let ahead = if crate::words::arabic() { VK_LEFT } else { VK_RIGHT };
+        match key {
+            VK_LEFT | VK_RIGHT => self.try_on(Some(if key == ahead { (at + 1) % all } else { (at + all - 1) % all })),
+            VK_UP | VK_DOWN => self.try_on(Some((at + all / 2) % all)),
+            VK_RETURN if self.trying.is_some() => self.set(PRESET + at),
+            VK_ESCAPE if self.trying.is_some() => self.try_on(None),
+            _ if key.0 == 0x5A && crate::field::down(VK_CONTROL) && !WORN.lock().unwrap().is_empty() => self.wear_before(),
+            _ => return false,
+        }
+        true
+    }
+
     /// While the sheet waits for keys of one's own. Answers whether the key was taken.
     pub fn sheet_key(&mut self, key: VIRTUAL_KEY) -> bool {
         let Some(sheet) = &mut self.sheet else { return false };
         if !sheet.listening {
+            if sheet.page == 0 && !self.sheet_out && self.style_key(key) {
+                return true;
+            }
             if key == VK_ESCAPE {
                 self.sheet_out = true;
                 self.redraw();

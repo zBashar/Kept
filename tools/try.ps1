@@ -269,7 +269,16 @@ function Look($name, $lines) {
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
   if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-settings"; Click 330 121 1200; Shot "arabic-settings-files"; Keys "{ESC}" 800 }
   # The colour wheel: its rim, the colour is worn at once and kept.
-  if ($name -eq "wheel") { Click 934 122 1500; [W]::SetCursorPos(780, 500) | Out-Null; foreach ($n in 1..3) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }; Start-Sleep 1; Shot "wheel-before"; DragTo 670 590 700 560; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; $left = @(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=?*' }) -join ' '; Check ($left -match '=#?[0-9A-Fa-f]{6}$') "the colour wheel gives a colour, and it is kept: $left"; Keys "{ESC}" 800 }
+  if ($name -eq "wheel") { Click 934 122 1500; [W]::SetCursorPos(780, 500) | Out-Null; foreach ($n in 1..3) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }; Start-Sleep 1; Shot "wheel-before"; DragTo 670 590 700 560; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; $left = @(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=?*' }) -join ' '; Check ($left -match '=#?[0-9A-Fa-f]{6}$') "the colour wheel gives a colour, and it is kept: $left"
+    # A style is tried on while the mouse rests on it, and nothing of that is kept; taken, it is; Ctrl+Z brings back the one before.
+    function Worn { (@(Get-Content $f | Where-Object { $_ -match '^kit_style=' }) -join ' ') -replace 'kit_style=' }
+    foreach ($n in 1..5) { [W]::mouse_event(0x0800, 0, 0, 120, 0); Start-Sleep -Milliseconds 200 }
+    [W]::SetCursorPos(742, 330) | Out-Null; Start-Sleep -Milliseconds 300; [W]::SetCursorPos(744, 331) | Out-Null; Start-Sleep 1; Shot "style-tried"; Check ((Worn) -eq "Windows") "a style that is only tried on is not kept: $(Worn)"
+    [W]::SetCursorPos(500, 600) | Out-Null; Start-Sleep 1; Shot "style-back"
+    Click 744 331 1500; Shot "style-taken"; Check ((Worn) -eq "Linux") "a click takes the style: $(Worn)"; [W]::SetCursorPos(500, 600) | Out-Null
+    Keys "^z" 1500; Shot "style-undone"; Check ((Worn) -eq "Windows") "Ctrl+Z brings the style before back: $(Worn)"
+    Keys "{RIGHT}" 1000; Shot "style-by-key"; Check ((Worn) -eq "Windows") "the arrow keys only try a style on: $(Worn)"; Keys "{ENTER}" 1500; Check ((Worn) -eq "Mac") "Enter takes it: $(Worn)"
+    Keys "{ESC}" 800 }
   if ($name -like "liquid-*") { Click 934 122 1500; Shot "$name-settings"; [W]::SetCursorPos(745, 121) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 300; Shot "$name-held"; [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds 800; Shot "$name-windows"; Keys "{ESC}" 800 }
   if ($name -like "kit-*-dark") { RightClick 600 549 4000; Shot "$name-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 934 122 1500; Shot "$name-settings"; Keys "{ESC}" 800 }
   if ($name -like "logos-*") { RightClick 600 549 4000; Shot "$name-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 934 122 1500; Click 815 121 1200; Shot "$name-settings"; Keys "{ESC}" 800 }

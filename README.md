@@ -61,8 +61,8 @@ Prefer no installer? **Kept.exe** from the same release runs from any folder.
 - Send files to a phone and back over the Wi-Fi, and download a link straight into a folder
 
 **See before you open**
-- Space shows pictures, whole PDFs, text files, sound and video. PDFs turn page by page, with a strip of small pages at the side
-- PDF, Illustrator and Photoshop files show their first page as the icon. A locked PDF shows a lock
+- Space shows pictures, whole PDFs, text files, the words of Word, Excel and PowerPoint files, sound and video. PDFs turn page by page, with a strip of small pages at the side
+- PDF, Illustrator and Photoshop files show their first page as the icon. A locked PDF shows a lock, and opens in the preview with its password
 - Only what you are looking at is shown. The small **i** adds the details
 
 **Make it yours**

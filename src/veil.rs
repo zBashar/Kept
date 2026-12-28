@@ -13,10 +13,11 @@ pub fn on(h: HWND) {
     unsafe {
         let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
         // A window that is see-through by its own doing keeps its own way.
-        if style & WS_EX_LAYERED.0 as isize != 0 || is_on(h) {
+        if style & WS_EX_LAYERED.0 as isize != 0 {
+            _ = RemovePropW(h, MARK);
             return;
         }
-        _ = SetPropW(h, MARK, Some(HANDLE(1 as *mut _)));
+        mark(h);
         SetWindowLongPtrW(h, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
         if is_on(h) {
             _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
@@ -26,6 +27,11 @@ pub fn on(h: HWND) {
             clear(h);
         }
     }
+}
+
+/// Says that a window is about to be veiled.
+pub fn mark(h: HWND) {
+    unsafe { _ = SetPropW(h, MARK, Some(HANDLE(1 as *mut _))) }
 }
 
 pub fn is_on(h: HWND) -> bool {

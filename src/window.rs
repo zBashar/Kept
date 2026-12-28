@@ -264,6 +264,8 @@ pub const T_UPDATING: usize = 9;
 pub const T_FRONT: usize = 10;
 /// Looks now and then whether another Kashkool program gave all of them a new style.
 pub const T_STYLE: usize = 11;
+/// The mouse has rested on a style for a moment: the window tries it on.
+pub const T_TRY: usize = 12;
 
 type Later = Box<dyn FnOnce(HWND)>;
 
@@ -286,6 +288,8 @@ pub struct Window {
     pub wheel: RefCell<Option<(u32, ID2D1Bitmap)>>,
     pub wheel_places: Cell<(Rect, Rect)>,
     pub wheel_at: Option<(f32, f32, f32)>,
+    /// The style that is only tried on, by its place in the list. Nothing of it is kept.
+    pub trying: Option<usize>,
     /// A tab of another window would be put here.
     pub tab_slot: Option<usize>,
     pub width: f32,
@@ -711,6 +715,7 @@ impl Window {
                 wheel: Default::default(),
                 wheel_places: Default::default(),
                 wheel_at: None,
+                trying: None,
                 width: 0.,
                 height: 0.,
                 sidebar,
@@ -846,7 +851,13 @@ impl Window {
             a.settings.theme.clone()
         };
         self.timer(T_STYLE, 2000);
-        self.look = Look::read(&theme);
+        self.trying = None;
+        self.wear(&theme);
+    }
+
+    /// Puts a look on this window, whether it is the chosen one or one that is only tried on.
+    pub fn wear(&mut self, theme: &crate::look::Theme) {
+        self.look = Look::read(theme);
         crate::shell::menus_dark(self.look.dark);
         unsafe {
             let dark = BOOL::from(self.look.dark);
@@ -863,8 +874,8 @@ impl Window {
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_BORDER_COLOR, &edge as *const _ as *const _, 4);
             let corners = if self.look.radius < 1. { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as *const _, 4);
-            self.canvas.set_glass(self.look.tints(&theme));
-            _ = self.canvas.set_fonts(&theme);
+            self.canvas.set_glass(self.look.tints(theme));
+            _ = self.canvas.set_fonts(theme);
             if self.look.glass && !self.look.bare {
                 // Up from the bottom: extended from the top, Windows would draw its own three buttons under ours.
                 _ = DwmExtendFrameIntoClientArea(self.hwnd, &MARGINS { cyBottomHeight: 32000, ..Default::default() });
@@ -1025,6 +1036,9 @@ impl Window {
                     if !self.captured() {
                         self.hot = Zone::default();
                         self.mouse = dot(-1., -1.);
+                        if self.trying.is_some() {
+                            self.timer(T_TRY, 120);
+                        }
                         self.redraw();
                     }
                     Some(0)
@@ -1220,6 +1234,10 @@ impl Window {
         match id {
             T_BLINK => self.redraw(),
             T_FRONT => self.pick_front(),
+            T_TRY => {
+                self.stop_timer(T_TRY);
+                self.try_on(crate::sheet::style_under(&self.hot));
+            }
             T_WORK => {
                 if jobs::running() == 0 {
                     self.stop_timer(T_WORK);

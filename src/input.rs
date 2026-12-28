@@ -225,7 +225,9 @@ impl Window {
             }
             return !matches!(key, VK_SHIFT | VK_CONTROL | VK_MENU);
         }
-        if self.looking && self.field != Some(Which::Key) {
+        // On a locked PDF letters and numbers are its password, and `char` takes them.
+        let word = !control && !alt && matches!(key.0, 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE2) && self.locked();
+        if self.looking && self.field != Some(Which::Key) && !word {
             // In a PDF the keys for up and down turn its pages; left and right go to the next file, as ever.
             let focus_pdf = self.tab().focus.and_then(|f| self.tab().items.get(f)).is_some_and(|i| !i.folder() && crate::peek::is_pdf(&i.name));
             let turn = match key {
@@ -559,7 +561,7 @@ impl Window {
             return;
         }
         // A locked PDF stands large in front: what is typed can only be its password.
-        if self.looking && unit > 32 && self.zones.borrow().iter().any(|z| z.hot == Hot::KeyField) {
+        if unit > 32 && self.locked() {
             self.focus(Some(Which::Key));
             self.pdf_key.char(unit);
             self.redraw();
@@ -615,6 +617,9 @@ impl Window {
             unsafe { SendMessageW(self.tips, TTM_POP, None, None) };
         }
         self.hot = z;
+        if crate::sheet::style_under(&self.hot) != self.trying && !self.sheet_out {
+            self.timer(T_TRY, 120);
+        }
         self.redraw();
     }
 

@@ -45,9 +45,29 @@ fn put_away(dialog: HWND) {
     }
 }
 
+/// See-through takes effect only once the program listens, and a busy one shows its window before that. Moving a window
+/// takes effect at once, so until it is see-through it is kept off the screen whenever it shows.
+fn guard(dialog: HWND) {
+    let since = ticks();
+    unsafe {
+        while ticks() - since < 5000 && crate::veil::is_on(dialog) && GetWindowLongPtrW(dialog, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize == 0 {
+            let mut r = RECT::default();
+            if IsWindowVisible(dialog).as_bool() && GetWindowRect(dialog, &mut r).is_ok() && r.left > -30000 {
+                let mut places = PLACES.lock().unwrap();
+                places.retain(|p| p.0 != dialog.0 as isize);
+                places.push((dialog.0 as isize, r.left, r.top));
+                drop(places);
+                trace(&format!("kept off the screen {:?}", dialog.0));
+                _ = SetWindowPos(dialog, None, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
 /// Puts it back where it stood, in front.
 pub fn bring_back(dialog: HWND) {
-    show_again(dialog);
+    crate::veil::off(dialog);
     let mut places = PLACES.lock().unwrap();
     let Some(at) = places.iter().position(|p| p.0 == dialog.0 as isize) else { return };
     let (_, x, y) = places.remove(at);
@@ -171,9 +191,9 @@ fn folder_shown(dialog: HWND) -> Option<String> {
     None
 }
 
-/// Gives the window its look back.
+/// Gives the window its look back, and its place where it had to leave it.
 fn show_again(dialog: HWND) {
-    crate::veil::off(dialog);
+    bring_back(dialog);
 }
 
 /// Whether it can become a window that asks for a file: those can be made larger and smaller, messages cannot.
@@ -208,6 +228,8 @@ extern "system" fn shown(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, _: 
         trace(&format!("a dialog is made: {:?}, may ask for a file: {}", h.0, may_ask(h)));
         if may_ask(h) {
             let h = h.0 as isize;
+            crate::veil::mark(HWND(h as *mut _));
+            std::thread::spawn(move || guard(HWND(h as *mut _)));
             std::thread::spawn(move || {
                 crate::veil::on(HWND(h as *mut _));
                 trace(&format!("veiled {h:#x}"));
