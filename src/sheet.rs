@@ -93,15 +93,15 @@ impl Pen<'_> {
         let over = self.w.is(Hot::Set, id);
         // The knob slides across and stretches a little on the way, and the colour comes with it.
         let to = if on { 1. } else { 0. };
-        let far = self.w.glide(SLIDE_SWITCH + id, to, to, 0.14);
+        let far = if look.lens { self.w.settle(SLIDE_SWITCH + id, to) } else { self.w.glide(SLIDE_SWITCH + id, to, to, 0.14) };
         let round = if look.radius == 0. { 0. } else { 11. };
         c.fill(s, if over { look.hover } else { look.field }, round);
-        c.fill(s, fade(look.accent, far), round);
+        c.fill(s, fade(look.accent, far.clamp(0., 1.)), round);
         if far < 0.5 {
             c.stroke(s, fade(look.field_line, 1. - far * 2.), round, 1.);
         }
         let knob = dot(s.l + 11. + (s.r - s.l - 22.) * far, s.t + 11.);
-        let (size, stretch) = (if over { 7. } else { 6. }, (far * (1. - far)) * 10.);
+        let (size, stretch) = (if over { 7. } else { 6. }, (far * (1. - far)).max(0.) * if look.lens { 2. * crate::lens::STRETCH * 12. } else { 10. });
         let ink = if far > 0.5 { look.on_accent } else { look.dim };
         c.fill(rect(knob.x - size - stretch, knob.y - size, knob.x + size + stretch, knob.y + size), ink, if look.radius == 0. { 0. } else { size });
         self.w.add(Hot::Set, rect(self.l - 6., self.y - 4., self.r + 6., self.y + tall), id, "");
@@ -188,8 +188,10 @@ impl Pen<'_> {
         // The tea has its cup in front of the words.
         let sign = if id == DONATE { 24. } else { 0. };
         let r = rect(self.l, self.y, self.l + c.measure(label, Font::Body) + 28. + sign, self.y + 30.);
-        c.fill(r, if self.w.is(Hot::Set, id) { look.hover } else { look.field }, look.radius);
-        c.stroke(r, look.field_line, look.radius, 1.);
+        let held = self.w.held(Hot::Set, id);
+        let shape = if held { crate::paint::pressed(r) } else { r };
+        c.fill(shape, if held { look.press } else if self.w.is(Hot::Set, id) { look.hover } else { look.field }, look.radius);
+        c.stroke(shape, look.field_line, look.radius, 1.);
         if id == DONATE {
             c.tea(rect(r.l + 12., r.t, r.l + 12. + 18., r.b), 18., look.text);
         }
@@ -288,11 +290,16 @@ impl Window {
     }
 
     pub fn scroll_sheet(&mut self, by: f32) {
-        let room = self.height - TITLE - HEAD;
+        let room = self.height - TITLE - HEAD - self.sheet_gap();
         if let Some(s) = &mut self.sheet {
             s.scroll = (s.scroll + by).clamp(0., (s.tall.get() - room).max(0.));
         }
         self.redraw();
+    }
+
+    /// On liquid glass the sheet is a piece of its own with room around it, not a wall at the window's edge.
+    fn sheet_gap(&self) -> f32 {
+        if self.look.lens { 8. } else { 0. }
     }
 
     pub(crate) fn paint_sheet(&self) {
@@ -303,17 +310,25 @@ impl Window {
         let shown = self.slide(SLIDE_SHEET, if self.sheet_out { 0. } else { 1. }, 0., if self.sheet_out { crate::rules::motion::PANEL_OUT } else { crate::rules::motion::PANEL });
         // It slides whole, in from its edge and out past it, so its words never lie see-through over the files.
         // Only where Windows has movement turned off does it fade in its place.
-        let aside = if self.lively { (1. - shown) * (wide + 8.) } else { 0. };
-        let all = rect(self.width - wide + aside, TITLE, self.width + aside, self.height);
+        let aside = if self.lively { (1. - shown) * (wide + 8. + self.sheet_gap()) } else { 0. };
+        let gap = self.sheet_gap();
+        let all = rect(self.width - wide + aside - gap, TITLE, self.width + aside - gap, self.height - gap);
         if shown < 1. && !self.lively {
             c.veil(rect(all.l - 8., all.t, self.width, all.b), shown);
         }
         // Nothing below the sheet is pressed through it.
         self.add(Hot::Sheet, all, 0, "");
-        c.fill(rect(all.l - 6., all.t, all.l, all.b), rgb(0, if look.dark { 0.18 } else { 0.06 }), 0.);
-        c.fill(all, look.card, 0.);
-        c.fill(all, alpha(look.base, 0.35), 0.);
-        c.line(dot(all.l + 0.5, all.t), dot(all.l + 0.5, all.b), look.panel_line, 1.);
+        if look.lens {
+            if !c.pane(all, look.panel_radius) {
+                c.fill(all, look.card, look.panel_radius);
+                c.stroke(all, look.line, look.panel_radius, 1.);
+            }
+        } else {
+            c.fill(rect(all.l - 6., all.t, all.l, all.b), rgb(0, if look.dark { 0.18 } else { 0.06 }), 0.);
+            c.fill(all, look.card, 0.);
+            c.fill(all, alpha(look.base, 0.35), 0.);
+            c.line(dot(all.l + 0.5, all.t), dot(all.l + 0.5, all.b), look.panel_line, 1.);
+        }
         let (l, r) = (all.l + 20., all.r - 20.);
 
         let (settings, on) = {
@@ -441,7 +456,7 @@ impl Window {
         for (i, name) in PAGES.iter().enumerate() {
             x = self.pill(Hot::Set, PAGE + i, tr(name), x, all.t + 56., sheet.page == i, "") + 6.;
         }
-        c.line(dot(all.l, top - 0.5), dot(all.r, top - 0.5), look.line, 1.);
+        c.line(dot(all.l, top - 0.5), dot(all.r, top - 0.5), look.split, 1.);
         if shown < 1. && !self.lively {
             c.unveil();
         }
@@ -494,8 +509,12 @@ impl Window {
             c.fill(rect(r.l + 1., r.t + 1., r.r - 1., r.t + 9.), rgb(0xFFFFFF, if dark { 0.12 } else { 0.6 }), round);
         }
         let inner = if glassy { rect(r.l + r.w() * 0.3, r.t + 14., r.r - 5., r.b - 5.) } else { rect(r.l + 6., r.t + 16., r.r - 6., r.b - 6.) };
-        c.fill(inner, rgb(panel, if glassy { 0.9 } else { 1. }), round);
-        if glassy {
+        // Liquid is one sheet: what holds things on it is a shade, not a lighter card.
+        let one = style.back == 8;
+        c.fill(inner, if one { rgb(if dark { 0 } else { 0xFFFFFF }, 0.3) } else { rgb(panel, if glassy { 0.9 } else { 1. }) }, round);
+        if one {
+            c.stroke(r, rgb(0xFFFFFF, 0.3), round + 2., 1.);
+        } else if glassy {
             c.stroke(inner, rgb(0xFFFFFF, if dark { 0.2 } else { 0.9 }), round, 1.);
             c.fill(rect(r.l + 5., r.t + 16., inner.l - 4., r.t + 21.), rgb(0xFFFFFF, 0.92), 2.5);
             c.fill(rect(r.l + 5., r.t + 25., inner.l - 8., r.t + 28.), alpha(ink, 0.3), 1.5);

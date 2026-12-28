@@ -127,6 +127,8 @@ pub struct Look {
     pub contrast: bool,
     /// Windows draws its Mica material behind the window.
     pub glass: bool,
+    /// The style of liquid glass (`lens.rs`): the window is one sheet, and nothing of glass lies on it.
+    pub lens: bool,
     /// The glass shows what is behind the window, not only the wallpaper.
     pub near: bool,
     /// Glass like a drop of water: panels one sees through, with a bright rim and a shine on top.
@@ -161,6 +163,8 @@ pub struct Look {
     pub field: Color,
     pub field_line: Color,
     pub line: Color,
+    /// Lines that only keep groups apart. On liquid glass room does that, and they are not drawn.
+    pub split: Color,
     pub scrim: Color,
     pub card: Color,
     pub danger: Color,
@@ -208,6 +212,12 @@ fn windows_accent(dark: bool) -> Color {
 }
 
 impl Look {
+    /// The colours the style of liquid glass is drawn with. None in every other style.
+    pub fn tints(&self, theme: &Theme) -> Option<crate::kit::Tints> {
+        let accent = |c: Color| ((c.r * 255.).round() as u32) << 16 | ((c.g * 255.).round() as u32) << 8 | (c.b * 255.).round() as u32;
+        self.lens.then(|| crate::kit::tints(&theme.kit, self.dark, (accent(windows_accent(false)), accent(windows_accent(true))), self.glass, None))
+    }
+
     pub fn read(theme: &Theme) -> Look {
         let themes = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
         let mut high = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
@@ -220,11 +230,12 @@ impl Look {
         let t = crate::kit::tints(&theme.kit, windows_dark, (hex(windows_accent(false)), hex(windows_accent(true))), transparent && !contrast, None);
         let c = |x: crate::kit::Tint| rgb(x.rgb, x.a);
         let (dark, glass) = (t.dark, t.glass);
-        let near = glass && t.back == 3;
+        let lens = t.back == 8 && !contrast;
+        let near = glass && (t.back == 3 || lens);
         // Frosted, dark and liquid glass: the whole window is one sheet of glass.
         let frost = t.back >= 4 && !contrast;
         let kashkool = t.shape == crate::kit::Shape::Kashkool;
-        let liquid = near && !kashkool;
+        let liquid = near && !kashkool && !lens;
         let accent = theme.accent.map_or(rgb(t.accent, 1.), |c| rgb(c, 1.));
         let bright = accent.r * 0.299 + accent.g * 0.587 + accent.b * 0.114;
         let ink = if dark { 0xFFFFFF } else { 0x000000 };
@@ -234,20 +245,23 @@ impl Look {
             dark,
             contrast,
             glass,
+            lens,
             near,
             liquid,
             // The colours of Windows leave the material as it is. Colours of one's own tint it.
-            clear: if !glass { base } else if t.back >= 4 { c(t.pane) } else if t.back == 0 { rgb(0, 0.) } else { alpha(base, if near { 0.1 } else { 0.3 }) },
+            clear: if !glass { base } else if lens { c(crate::lens::flat(&t)) } else if t.back >= 4 { c(t.pane) } else if t.back == 0 { rgb(0, 0.) } else { alpha(base, if near { 0.1 } else { 0.3 }) },
             frost,
             // Colours of Kept's own only where Windows shows nothing through.
-            aurora: if frost && !glass { 1. } else { 0. },
+            aurora: if frost && !glass && !lens { 1. } else { 0. },
             pill: rgb(0, 0.),
             gloss: t.gloss,
             // Only the Mac style moves the buttons of the window; the others borrow its round shapes alone.
             mac: theme.kit.style().name == "Mac",
             base,
             sheet,
-            bar: if frost {
+            bar: if lens {
+                rgb(0, 0.)
+            } else if frost {
                 rgb(0xFFFFFF, if dark { 0.015 } else { 0.1 })
             } else if liquid {
                 rgb(0xFFFFFF, if dark { 0.04 } else { 0.22 })
@@ -264,13 +278,13 @@ impl Look {
                 rgb(0xFFFFFF, if dark { 0.04 } else { 0.5 })
             },
             // The files lie on the same glass, only a shade calmer so that names stay easy to read.
-            panel: match (glass, frost) {
+            panel: if lens { c(t.card) } else { match (glass, frost) {
                 (true, true) => if dark { rgb(0x000000, 0.18) } else { rgb(0xFFFFFF, 0.35) },
                 (true, false) => c(t.pane),
                 (false, true) => alpha(sheet, 0.93),
                 (false, false) => sheet,
-            },
-            panel_line: c(t.panel_line),
+            } },
+            panel_line: if lens { rgb(0, 0.) } else { c(t.panel_line) },
             text: c(t.text),
             dim: c(t.dim),
             faint: c(t.faint),
@@ -278,6 +292,7 @@ impl Look {
             hover: if t.back == 7 { i(if dark { 0.09 } else { 0.06 }) } else { c(t.hover) },
             press: c(t.press),
             line: c(t.line),
+            split: if lens { rgb(0, 0.) } else { c(t.line) },
             field: c(t.field),
             field_line: c(t.field_line),
             scrim: c(t.scrim),
@@ -299,7 +314,7 @@ impl Look {
             for c in [&mut look.base, &mut look.bar, &mut look.side, &mut look.panel, &mut look.field, &mut look.card] {
                 *c = back;
             }
-            for c in [&mut look.text, &mut look.dim, &mut look.panel_line, &mut look.field_line, &mut look.line, &mut look.danger, &mut look.warn] {
+            for c in [&mut look.text, &mut look.dim, &mut look.panel_line, &mut look.field_line, &mut look.line, &mut look.split, &mut look.danger, &mut look.warn] {
                 *c = front;
             }
             look.faint = system(COLOR_GRAYTEXT);
@@ -310,7 +325,7 @@ impl Look {
             look.selected = alpha(look.accent, 0.45);
             look.selected_hover = alpha(look.accent, 0.6);
         }
-        if !contrast {
+        if !contrast && !lens {
             // What is selected is grey in every look and with every colour: lighter on dark, darker on light. The
             // accent colour is for switches, main buttons and small signs.
             look.selected = i(if dark { 0.15 } else { 0.1 });
@@ -330,7 +345,9 @@ impl Look {
             self.near = false;
             self.liquid = false;
             self.clear = self.base;
-            if self.frost {
+            if self.lens {
+                // one solid sheet; what is cut into it stays a shade
+            } else if self.frost {
                 self.aurora = 1.;
                 self.panel = alpha(self.sheet, 0.93);
             } else {
@@ -389,6 +406,9 @@ pub mod glyph {
 
 // ---------------------------------------------------------------- drawing
 
+#[path = "glass.rs"]
+mod glass;
+
 struct Composed {
     swap: IDXGISwapChain1,
     context: ID2D1DeviceContext,
@@ -420,6 +440,8 @@ pub struct Canvas {
     brush: RefCell<Option<ID2D1SolidColorBrush>>,
     /// The screen driver restarted: every bitmap is worth nothing.
     pub lost: Cell<bool>,
+    /// What the style of liquid glass needs.
+    liquid: RefCell<glass::Glass>,
     /// Arabic: everything is drawn mirrored, in a window this wide.
     rtl: Cell<bool>,
     wide: Cell<f32>,
@@ -464,6 +486,7 @@ impl Canvas {
                 target: RefCell::default(),
                 brush: RefCell::default(),
                 lost: Cell::new(false),
+                liquid: RefCell::default(),
                 rtl: Cell::new(false),
                 wide: Cell::new(0.),
             };
@@ -478,6 +501,11 @@ impl Canvas {
 
     pub fn set_fonts(&self, theme: &Theme) -> Result<()> {
         let own = theme.font.as_str();
+        // On liquid glass words are a step heavier, and so are the icons.
+        let heavy = theme.kit.style().back == 8;
+        let plain = if heavy { DWRITE_FONT_WEIGHT(crate::lens::WEIGHT as i32) } else { DWRITE_FONT_WEIGHT_NORMAL };
+        let strong = if heavy { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_SEMI_BOLD };
+        self.icons.borrow_mut().clear();
         let make = |names: &[&str], size: f32, weight| unsafe {
             let family = installed(&self.write, names);
             let f = self.write.CreateTextFormat(&h(&family), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * theme.text, w!(""))?;
@@ -488,10 +516,10 @@ impl Canvas {
             Result::Ok(f)
         };
         *self.fonts.borrow_mut() = vec![
-            make(&[own, "Segoe UI Variable Text"], crate::rules::text::BODY, DWRITE_FONT_WEIGHT_NORMAL)?,
-            make(&[own, "Segoe UI Variable Text"], crate::rules::text::BODY, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
-            make(&[own, "Segoe UI Variable Small"], crate::rules::text::SMALL, DWRITE_FONT_WEIGHT_NORMAL)?,
-            make(&[own, "Segoe UI Variable Display"], crate::rules::text::TITLE, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+            make(&[own, "Segoe UI Variable Text"], crate::rules::text::BODY, plain)?,
+            make(&[own, "Segoe UI Variable Text"], crate::rules::text::BODY, strong)?,
+            make(&[own, "Segoe UI Variable Small"], crate::rules::text::SMALL, plain)?,
+            make(&[own, "Segoe UI Variable Display"], crate::rules::text::TITLE, strong)?,
         ];
         self.widths.borrow_mut().clear();
         self.laid.borrow_mut().clear();
@@ -596,6 +624,7 @@ impl Canvas {
     }
 
     fn drop_all(&self) {
+        self.liquid.borrow_mut().forget();
         self.spots.borrow_mut().clear(); // they belong to the surface that goes
         *self.brush.borrow_mut() = None;
         *self.target.borrow_mut() = None;
@@ -700,6 +729,9 @@ impl Canvas {
 
     pub fn fill(&self, r: Rect, color: Color, radius: f32) {
         let r = self.flip(r);
+        if radius > 0. && self.soft() && self.draw_soft(r, color, radius, None) {
+            return;
+        }
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe {
@@ -713,6 +745,9 @@ impl Canvas {
 
     pub fn stroke(&self, r: Rect, color: Color, radius: f32, width: f32) {
         let r = self.flip(r);
+        if radius > 0. && self.soft() && self.draw_soft(r.inset(width / 2., width / 2.), color, crate::lens::inner(radius, width / 2.), Some(width)) {
+            return;
+        }
         let t = self.t();
         let b = self.brush(&t, color);
         let rect = r.inset(width / 2., width / 2.).d2d();
@@ -872,7 +907,7 @@ impl Canvas {
     pub fn icon(&self, glyph: u16, r: Rect, size: f32, color: Color) {
         let mut icons = self.icons.borrow_mut();
         let format = icons.entry((size * 4.) as i32).or_insert_with(|| unsafe {
-            let f = self.write.CreateTextFormat(&h(&self.icon_font), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("")).expect("a font");
+            let f = self.write.CreateTextFormat(&h(&self.icon_font), None, if self.soft() { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL }, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("")).expect("a font");
             _ = f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -945,7 +980,7 @@ impl Canvas {
                 }
                 sink.EndFigure(D2D1_FIGURE_END_CLOSED);
                 sink.Close()?;
-                t.DrawGeometry(&path, &b, 1.75 * k, &round);
+                t.DrawGeometry(&path, &b, if self.soft() { crate::lens::STROKE } else { 1.75 } * k, &round);
             }
             Ok(())
         };

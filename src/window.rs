@@ -814,6 +814,12 @@ impl Window {
             if !(got && self.canvas.glass()) {
                 self.look.solid();
             }
+            // Liquid glass has a light of its own along the edge, in place of Windows' even line.
+            let edge: u32 = if self.look.lens && self.look.glass { DWMWA_COLOR_NONE } else { DWMWA_COLOR_DEFAULT };
+            _ = DwmSetWindowAttribute(self.hwnd, DWMWA_BORDER_COLOR, &edge as *const _ as *const _, 4);
+            if self.canvas.set_glass(self.look.tints(&theme)) {
+                _ = self.canvas.set_fonts(&theme);
+            }
             if self.look.glass {
                 // Up from the bottom: extended from the top, Windows would draw its own three buttons under ours.
                 _ = DwmExtendFrameIntoClientArea(self.hwnd, &MARGINS { cyBottomHeight: 32000, ..Default::default() });

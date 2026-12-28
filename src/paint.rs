@@ -251,7 +251,10 @@ fn free_on(path: &str) -> Option<u64> {
 }
 
 /// A button while it is held: it gives way a little, around its middle.
-fn pressed(r: Rect) -> Rect {
+/// Where the springs keep which way they went, next to how long ago (`Window::settle`).
+const SETTLING: usize = 1 << 40;
+
+pub(crate) fn pressed(r: Rect) -> Rect {
     let part = (1. - crate::rules::motion::PRESSED) / 2.;
     r.inset(r.w() * part, r.h() * part)
 }
@@ -622,6 +625,23 @@ impl Window {
         self.slide(key, to, from, time)
     }
 
+    /// The same with a spring: it swings a little past its end and settles.
+    pub(crate) fn settle(&self, key: usize, to: f32) -> f32 {
+        let mut slides = self.slides.borrow_mut();
+        let was = slides.insert(key + SETTLING, to).unwrap_or(to);
+        if !self.lively {
+            return to;
+        }
+        let since = slides.entry(key).or_insert(9.);
+        *since = if was != to { 0. } else { *since + self.step.get() };
+        if *since > crate::lens::SETTLE.0 * 2. {
+            return to;
+        }
+        self.moving.set(true);
+        let far = crate::lens::spring(*since, crate::lens::SETTLE);
+        if to > 0.5 { far } else { 1. - far }
+    }
+
     pub(crate) fn button(&self, what: Hot, glyph: u16, r: Rect, tip: &'static str, enabled: bool, on: bool) {
         let (over, look) = (enabled && self.hot.hot == what, &self.look);
         let held = over && self.pressed_zone.hot == what;
@@ -654,12 +674,18 @@ impl Window {
         *x = r.r + 4.;
     }
 
+    /// On liquid glass everything that is pressed lights up at once and gives way, before it is let go.
+    pub(crate) fn held(&self, what: Hot, index: usize) -> bool {
+        self.look.lens && self.is(what, index) && self.pressed_zone.hot == what && self.pressed_zone.index == index
+    }
+
     /// A small one with only words. Answers with where it ends.
     pub(crate) fn pill(&self, what: Hot, index: usize, label: &str, x: f32, y: f32, on: bool, tip: &'static str) -> f32 {
         let r = rect(x, y, x + self.canvas.measure(label, Font::Small) + 22., y + 26.);
         let look = &self.look;
-        self.canvas.fill(r, if on { look.accent } else if self.is(what, index) { look.hover } else { look.field }, 13.);
-        if !on {
+        let held = self.held(what, index);
+        self.canvas.fill(if held { pressed(r) } else { r }, if on { look.accent } else if held { look.press } else if self.is(what, index) { look.hover } else { look.field }, 13.);
+        if !on && !held {
             self.canvas.stroke(r, look.field_line, 13., 1.);
         }
         self.canvas.text_in(label, r, Font::Small, if on { look.on_accent } else { look.text }, Align::Center, false);
@@ -793,6 +819,9 @@ impl Window {
         if self.sheet.is_some() && !self.looking && self.sharing.is_none() {
             self.paint_sheet();
         }
+        if self.look.lens && self.look.glass && !self.zoomed() {
+            self.canvas.rim(rect(0., 0., self.width, self.height), 8., self.look.dark);
+        }
         if !self.canvas.end() {
             self.redraw();
         }
@@ -836,14 +865,16 @@ impl Window {
             let on = i == self.current;
             let over = self.is(Hot::Tab, i) || self.is(Hot::TabClose, i);
             c.push(r);
-            if on {
+            if on && look.lens {
+                c.fill(r.inset(2., 2.), look.selected, look.radius);
+            } else if on {
                 c.fill(rect(r.l, r.t, r.r, r.b + look.panel_radius), look.bar, look.panel_radius);
             } else if over {
                 c.fill(r.inset(2., 2.), look.hover, look.radius + 2.);
             }
             c.pop();
             if !on && i + 1 != self.current && !over && i + 1 < self.tabs.len() {
-                c.line(dot(r.r, 18.), dot(r.r, 32.), look.line, 1.);
+                c.line(dot(r.r, 18.), dot(r.r, 32.), look.split, 1.);
             }
             self.draw_place(&t.path, rect(x + 10., 17., x + 26., 33.));
             let title = if t.query.is_empty() { self.title_of(&t.path) } else { trf("Search: {}", &[&t.query]) };
@@ -918,7 +949,7 @@ impl Window {
             c.fill(rect(0., TITLE, self.width, TITLE + NAV / 2.), rgb(0xFFFFFF, look.gloss * 0.5), 0.);
             c.fill(rect(0., TITLE, self.width, TITLE + 1.), rgb(0xFFFFFF, look.gloss), 0.);
         }
-        c.line(dot(0., TITLE + NAV - 0.5), dot(self.width, TITLE + NAV - 0.5), look.line, 1.);
+        c.line(dot(0., TITLE + NAV - 0.5), dot(self.width, TITLE + NAV - 0.5), look.split, 1.);
         let mut x = 8.;
         let mut next = || {
             x += 38.;
@@ -1001,7 +1032,7 @@ impl Window {
         let some = !t.drives() && t.items.iter().any(|i| i.selected);
         let mut x = 8.;
         let split = |x: &mut f32| {
-            c.line(dot(*x + 4., y + 6.), dot(*x + 4., y + 26.), look.line, 1.);
+            c.line(dot(*x + 4., y + 6.), dot(*x + 4., y + 26.), look.split, 1.);
             *x += 12.;
         };
         if t.bin() {
@@ -1044,7 +1075,7 @@ impl Window {
                 break;
             }
             if self.is(Hot::Tool, i) {
-                c.fill(r, if self.pressed_zone.hot == Hot::Tool && self.pressed_zone.index == i { look.press } else { look.hover }, look.radius);
+                c.fill(if self.held(Hot::Tool, i) { pressed(r) } else { r }, if self.pressed_zone.hot == Hot::Tool && self.pressed_zone.index == i { look.press } else { look.hover }, look.radius);
             }
             self.draw_tool(tool, rect(x + 4., y, x + 32., y + BUTTON));
             c.text(&tool.name, rect(x + 34., y, x + 36. + text, y + BUTTON), Font::Body, look.text);
@@ -1131,7 +1162,7 @@ impl Window {
                 mark = Some(y);
             }
             if p.line {
-                c.line(dot(left + 8., y + 8.), dot(self.sidebar - 12., y + 8.), look.line, 1.);
+                c.line(dot(left + 8., y + 8.), dot(self.sidebar - 12., y + 8.), look.split, 1.);
                 y += 17.;
                 continue;
             }
@@ -1208,12 +1239,12 @@ impl Window {
             }
             for i in 1..4 {
                 if x[i + 1] - x[i] >= 10. {
-                    c.line(dot(x[i], y + 9.), dot(x[i], ends - 9.), look.line, 1.);
+                    c.line(dot(x[i], y + 9.), dot(x[i], ends - 9.), look.split, 1.);
                     self.add(Hot::ColumnEdge, rect(x[i] - 4., y, x[i] + 4., ends), i - 1, "");
                 }
             }
             c.pop();
-            c.line(dot(panel.l + 1., ends - 0.5), dot(panel.r - 1., ends - 0.5), look.line, 1.);
+            c.line(dot(panel.l + 1., ends - 0.5), dot(panel.r - 1., ends - 0.5), look.split, 1.);
         }
 
         c.push(g.area.inset(1., 1.));
@@ -1241,7 +1272,7 @@ impl Window {
             c.text_in(&number, rect(l + wide + 8., row.t, l + wide + 8. + count_wide, row.b), Font::Small, look.dim, Align::Left, false);
             let from = l + wide + count_wide + 20.;
             if from < row.r {
-                c.line(dot(from, (row.t + row.b) / 2. + 0.5), dot(row.r, (row.t + row.b) / 2. + 0.5), look.line, 1.);
+                c.line(dot(from, (row.t + row.b) / 2. + 0.5), dot(row.r, (row.t + row.b) / 2. + 0.5), look.split, 1.);
             }
         }
         let extensions = app().settings.extensions;
@@ -1363,7 +1394,7 @@ impl Window {
                 self.add(Hot::Above, r, index, "");
             }
             c.pop();
-            c.line(dot(col.r - 0.5, col.t + 6.), dot(col.r - 0.5, col.b - 6.), look.line, 1.);
+            c.line(dot(col.r - 0.5, col.t + 6.), dot(col.r - 0.5, col.b - 6.), look.split, 1.);
         }
     }
 
@@ -1649,8 +1680,10 @@ impl Window {
         c.fill(all, look.scrim, 0.);
         let (w, h) = (380f32.min(self.width - 24.), 500f32.min(self.height - 24.));
         let card = rect((self.width - w) / 2., (self.height - h) / 2., (self.width + w) / 2., (self.height + h) / 2.);
-        c.fill(card, look.card, look.panel_radius);
-        c.stroke(card, look.line, look.panel_radius, 1.);
+        if !c.pane(card, look.panel_radius) {
+            c.fill(card, look.card, look.panel_radius);
+            c.stroke(card, look.line, look.panel_radius, 1.);
+        }
         self.add(Hot::ShareCard, card, 0, "");
         let title = if share.paths.is_empty() { tr("Receive from a phone").to_string() } else { trf("Send to a phone: {}", &[&share.paths.len().to_string()]) };
         c.text_in(&title, rect(card.l + 16., card.t + 16., card.r - 16., card.t + 42.), Font::Strong, look.text, Align::Center, false);

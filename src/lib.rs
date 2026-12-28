@@ -24,6 +24,7 @@ pub mod input;
 pub mod jobs;
 pub mod keys;
 pub mod logos;
+pub mod lens;
 pub mod look;
 pub mod menus;
 pub mod paint;
