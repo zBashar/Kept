@@ -81,6 +81,8 @@ foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "
     $tag = "$($style.ToLower().Replace(' ', '-'))-$(if ($dark) { 'dark' } else { 'light' })"
     Open @("kit_style=$style", "kit_style_dark=$dark", "view=176`t0`t0`t0", "preview=1"); [Windows.Forms.Application]::DoEvents()
     Keys "products" 4000; Aside; Shot "$tag-icons"
+    # The same with the settings open where the style is chosen.
+    if ($dark) { Click 934 122 2500; Aside; Shot "$tag-settings"; Keys "{ESC}" 800 }
   }
 }
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
