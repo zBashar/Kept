@@ -1,4 +1,4 @@
-# Kept - a file explorer for Windows
+# Kept
 
 <img src="docs/banner.png" alt="Kept: a light and a dark window with tabs, a file list and a large preview">
 
