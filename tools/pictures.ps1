@@ -8,6 +8,7 @@ using System; using System.Runtime.InteropServices;
 public static class W {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -103,8 +104,11 @@ Open ($look + "view=176`t0`t0`t0" + "preview=1" + "language=ar"); [Windows.Forms
 # Kept as the Save window of Notepad, with Notepad's own choices in it.
 Open ($look + "view=0`t0`t0`t0" + "dialogs=1"); [Windows.Forms.Application]::DoEvents()
 $np = Start-Process notepad -PassThru; Start-Sleep 4; $np.Refresh(); (New-Object -ComObject WScript.Shell).AppActivate($np.Id) | Out-Null; Start-Sleep 1
-Keys "Opening on Thursday" 500; Keys "^s" 9000; $h = [W]::GetForegroundWindow(); $np.Refresh(); if ($np.MainWindowHandle -ne $h) { $np.Refresh() }
-[W]::MoveWindow($h, $left, $top, $wide, $tall, $true) | Out-Null; Start-Sleep 2; Keys "^l" 800; Keys "c:\studio{ENTER}" 2500; if ($np.MainWindowHandle) { Click 480 652 500 }; Keys "^a" 300; Keys "Opening invitation.txt" 1500; Aside; Shot "page-save"
+Keys "Opening on Thursday" 500; Keys "^s" 3000
+# Kept comes forward for it in its own time.
+foreach ($n in 1..25) { $h = [W]::GetForegroundWindow(); $t = New-Object Text.StringBuilder 300; [W]::GetWindowText($h, $t, 300) | Out-Null; if ("$t" -like "* - Kept") { break }; Start-Sleep 1 }
+Start-Sleep 2; "for the Save window: $t"
+[W]::MoveWindow($h, $left, $top, $wide, $tall, $true) | Out-Null; Start-Sleep 2; Keys "^a" 300; Keys "Opening invitation.txt" 800; Keys "^l" 800; Keys "c:\studio{ENTER}" 3000; Aside; Shot "page-save"
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 $other = "D:\Studio"; Remove-Item $other -Recurse -Force -ErrorAction SilentlyContinue; Copy-Item $work $other -Recurse; Get-ChildItem D:\ -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "Studio" } | ForEach-Object { $_.Attributes = $_.Attributes -bor [IO.FileAttributes]::Hidden }
 $work = $other
