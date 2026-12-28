@@ -90,7 +90,7 @@ static HOME: AtomicIsize = AtomicIsize::new(0);
 static TAKEN: AtomicIsize = AtomicIsize::new(0);
 
 /// A line about what happens here, only while someone looks for a fault (KEPT_TRACE is set).
-fn trace(what: &str) {
+pub fn trace(what: &str) {
     if std::env::var_os("KEPT_TRACE").is_some() {
         use std::io::Write;
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("kept-dialogs.txt")) {

@@ -59,6 +59,7 @@ $Exe = (Resolve-Path $Exe).Path
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
 # Only the explorer is counted here, so the helper for the clipboard history stays off.
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Kept" | Out-Null; Add-Content "$env:LOCALAPPDATA\Kept\settings.txt" "clipboard=0"
+$env:KEPT_TRACE = "1"
 $p = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 3
 Flip on
 $verb = { (Get-ItemProperty "HKCU:\Software\Classes\Directory\shell" -ErrorAction SilentlyContinue)."(default)" }
@@ -73,6 +74,7 @@ explorer.exe /select,"$work\Two\another.txt"; Start-Sleep 3; Shot "select"
 $before = @(Titles "KeptWindow").Count
 [S]::keybd_event(0x5B,0,0,0); [S]::keybd_event(0x45,0,0,0); [S]::keybd_event(0x45,0,2,0); [S]::keybd_event(0x5B,0,2,0); Start-Sleep 3
 Check (@(Titles "KeptWindow").Count -eq $before + 1 -and @(Titles "CabinetWClass").Count -eq 0) "Windows + E opens another window of Kept ($((Titles 'KeptWindow') -join ', '); explorer $((Titles 'CabinetWClass') -join ', '))"
+Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
 "SEEN of File Explorer"; Get-Content $eye | ForEach-Object { "SEEN $_" }; $looks | Stop-Process -Force -ErrorAction SilentlyContinue
 Check (@(Get-Content $eye | Where-Object { $_ -like "*SHOWS*" }).Count -eq 0) "no window of File Explorer is to be seen, not even for a moment"
 foreach ($w in [S]::Of("KeptWindow")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 2

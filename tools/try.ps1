@@ -436,6 +436,8 @@ Check ([St]::FindWindow("#32770", "Save As") -eq [IntPtr]::Zero) "and the window
 # Under a name typed in Kept.
 Front $bw; Keys "^s" 7000; Keys "^a" 300; Keys "named in kept" 500; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Shot "save-name"; Keys "^s" 5000; Shot "save-named"
 Check (@(Get-ChildItem "$work\Fresh\saved here\named in kept*" -File).Count -eq 1) "a name typed in Kept is the name the file gets: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
+# From here on the window of Windows may show: it has a question to ask.
+$flashed = @(Get-Content $eye | Where-Object { $_ -match "SHOWS (\d+)x(\d+)" -and [int]$Matches[2] -ge 350 })
 # Over a file that is there already: Windows asks whether to replace it, and that question must be in sight.
 Front $bw; Keys "^s" 7000; Keys "^a" 300; Keys "named in kept" 500; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 5000; Shot "save-replace"
 $front = [St]::FindWindow("#32770", "Confirm Save As"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
@@ -443,7 +445,6 @@ Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.
 Keys "{ESC}" 1500; Keys "{ESC}" 1500
 Get-Process Kept, notepad, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
 "SEEN of the windows of Windows"; Get-Content $eye | ForEach-Object { "SEEN $_" }; $looks | Stop-Process -Force -ErrorAction SilentlyContinue
-$flashed = @(Get-Content $eye | Where-Object { $_ -match "SHOWS (\d+)x(\d+)" -and [int]$Matches[2] -ge 350 })
 Check ($flashed.Count -eq 0) "the window of Windows is never to be seen, not even before Kept comes ($($flashed.Count) times)"
 }
 "$fails failed"

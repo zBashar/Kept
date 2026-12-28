@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Shell::*;
@@ -122,14 +123,6 @@ extern "system" fn shown(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, _: 
         SEEN.with_borrow_mut(|s| s.remove(&id));
         return;
     }
-    // Only just made: not to be seen from here on, until it is clear whose it is. It may be shown much later, or
-    // never: the look is given back below when it is shown and not Kept's.
-    if event == EVENT_OBJECT_CREATE {
-        if is_explorer(h) && is_on() && LET_THROUGH.load(Ordering::Relaxed) <= ticks() {
-            std::thread::spawn(move || crate::veil::on(HWND(id as *mut _)));
-        }
-        return;
-    }
     if event != EVENT_OBJECT_SHOW || SEEN.with_borrow(|s| s.contains_key(&id)) || !is_explorer(h) {
         return;
     }
@@ -138,8 +131,25 @@ extern "system" fn shown(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, _: 
         crate::veil::off(h);
         return;
     }
+    crate::dialogs::trace(&format!("a window of File Explorer shows: {:?}, veiled: {}", h.0, crate::veil::is_on(h)));
     unsafe { _ = ShowWindowAsync(h, SW_HIDE) }
     SEEN.with_borrow_mut(|s| s.insert(id, Some(Taken { since: ticks(), passed: 0, places: Vec::new() })));
+}
+
+/// A window of File Explorer was only just made: not to be seen from here on, until it is clear whose it is. It may be
+/// shown much later, or never: `shown` gives the look back when it is shown and not Kept's.
+extern "system" fn made(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
+    if object != OBJID_WINDOW.0 || h.is_invalid() || !is_explorer(h) {
+        return;
+    }
+    crate::dialogs::trace(&format!("a window of File Explorer is made: {:?}", h.0));
+    if is_on() && LET_THROUGH.load(Ordering::Relaxed) <= ticks() {
+        let id = h.0 as isize;
+        std::thread::spawn(move || {
+            crate::veil::on(HWND(id as *mut _));
+            crate::dialogs::trace(&format!("veiled {id:#x}"));
+        });
+    }
 }
 
 /// The folder a tab of File Explorer shows, and what is selected there.
@@ -264,6 +274,16 @@ fn watch() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     let home = app().home;
     ONCE.call_once(|| {
+        // New windows are looked out for on a thread that does nothing else: the one below may be waiting for an
+        // answer of File Explorer just then, and it is a matter of a few thousandths of a second.
+        std::thread::spawn(|| unsafe {
+            _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+            SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, None, Some(made), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+                DispatchMessageW(&m);
+            }
+        });
         std::thread::spawn(move || unsafe {
             _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             // What a Kept that was ended in the middle of it left see-through.
@@ -276,7 +296,7 @@ fn watch() {
                 true.into()
             }
             _ = EnumWindows(Some(note), LPARAM(0));
-            SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, None, Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, None, Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             let mut all: Option<IShellWindows> = None;
             loop {
                 let busy = SEEN.with_borrow(|s| s.values().any(|t| t.is_some()));
