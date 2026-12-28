@@ -281,7 +281,8 @@ impl Canvas {
                 if deep < rim {
                     let much = lens::bend(deep, scale);
                     (dx, dy) = (-nx * much, -ny * much);
-                    mask[i..i + 4].fill(byte(lens::CRISP * ((1. - deep / rim) * 1.6).min(1.)));
+                    let near = 1. - deep / rim;
+                    mask[i..i + 4].fill(byte(lens::CRISP * near * near * (3. - 2. * near)));
                     let shine = if deep < rim * 0.5 { lens::GLOW[side] * (1. - deep / (rim * 0.5)).powi(2) } else { 0. };
                     let edge = if deep < line + 1. { lens::light(nx, ny, tints.dark) * (line + 0.5 - deep).clamp(0., 1.) } else { 0. };
                     light = 1. - (1. - shine) * (1. - edge);
@@ -305,11 +306,15 @@ impl Canvas {
             let behind = bitmap(&vec![0u8; w * h * 4])?;
             let (map, mask, over) = (bitmap(&map)?, bitmap(&mask)?, bitmap(&over)?);
 
-            let blur = c.CreateEffect(&CLSID_D2D1GaussianBlur)?;
-            blur.SetInput(0, &behind, true);
             // `lens::soften` runs a box over the picture twice; this is the same width as one soft curve.
-            set(&blur, D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &bytes(&[lens::SOFT * scale * 0.86]))?;
-            set(&blur, D2D1_GAUSSIANBLUR_PROP_BORDER_MODE.0 as u32, D2D1_PROPERTY_TYPE_ENUM, &(D2D1_BORDER_MODE_HARD.0 as u32).to_ne_bytes())?;
+            let soften = |reach: f32| -> Result<ID2D1Effect> {
+                let e = c.CreateEffect(&CLSID_D2D1GaussianBlur)?;
+                e.SetInput(0, &behind, true);
+                set(&e, D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &bytes(&[reach * scale * 0.86]))?;
+                set(&e, D2D1_GAUSSIANBLUR_PROP_BORDER_MODE.0 as u32, D2D1_PROPERTY_TYPE_ENUM, &(D2D1_BORDER_MODE_HARD.0 as u32).to_ne_bytes())?;
+                Ok(e)
+            };
+            let (blur, clear) = (soften(lens::SOFT)?, soften(lens::EDGE)?);
             let bent = |what: &ID2D1Image| -> Result<ID2D1Effect> {
                 let e = c.CreateEffect(&CLSID_D2D1DisplacementMap)?;
                 e.SetInput(0, what, true);
@@ -319,7 +324,7 @@ impl Canvas {
                 set(&e, D2D1_DISPLACEMENTMAP_PROP_Y_CHANNEL_SELECT.0 as u32, D2D1_PROPERTY_TYPE_ENUM, &(D2D1_CHANNEL_SELECTOR_G.0 as u32).to_ne_bytes())?;
                 Ok(e)
             };
-            let sharp = bent(&behind.cast()?)?;
+            let sharp = bent(&clear.GetOutput()?)?;
             let calm = bent(&blur.GetOutput()?)?;
             let join = |below: &ID2D1Image, above: &ID2D1Image, how: D2D1_COMPOSITE_MODE| -> Result<ID2D1Effect> {
                 let e = c.CreateEffect(&CLSID_D2D1Composite)?;
@@ -368,7 +373,7 @@ impl Canvas {
             sink.AddLines(&points[1..]);
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
-            Ok(Pane { key, behind, seen: smoked.GetOutput()?, over, shape: shape.cast()?, _keep: vec![blur, sharp, calm, edge, whole, vivid, bright, thick, veil, smoked] })
+            Ok(Pane { key, behind, seen: smoked.GetOutput()?, over, shape: shape.cast()?, _keep: vec![blur, clear, sharp, calm, edge, whole, vivid, bright, thick, veil, smoked] })
         }
     }
 }
