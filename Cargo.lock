@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "kept"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "flate2",
  "memchr",

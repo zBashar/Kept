@@ -135,6 +135,7 @@ jobs:
             build/Kept.exe
             tools/setup.ps1
             tools/from-last.ps1
+            tools/from-public.ps1
   setup-test:
     needs: setup
     strategy:
@@ -160,6 +161,10 @@ jobs:
           KEPT_QUIET: 1
           SETUP_DIRECT: 1
         run: ./tools/from-last.ps1 "$PWD\build\Kept-Setup.exe" "$PWD\build\Kept.exe"
+      # And the one a stranger gets: the public 1.0.2 takes the newest public release from GitHub itself.
+      - if: matrix.on == 'windows-latest'
+        shell: pwsh
+        run: ./tools/from-public.ps1
   setup-publish:
     needs: [build, publish, setup-test]
     runs-on: ubuntu-24.04
