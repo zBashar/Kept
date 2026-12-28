@@ -29,7 +29,6 @@ const HEAD: f32 = 96.;
 // What can be pressed, by number.
 const CLOSE: usize = 1;
 const PAGE: usize = 10;
-const PRESET: usize = 20;
 const LIGHT: usize = 34;
 const PALETTE: usize = 40;
 const ACCENT: usize = 60; // none, the nine, another
@@ -40,6 +39,7 @@ const SIZE: usize = 110;
 const ROOM: usize = 120;
 const LANGUAGE: usize = 130;
 const MOTION: usize = 140;
+const PRESET: usize = 150; // one for each style, with room for more
 const HIDDEN: usize = 200;
 const EXTENSIONS: usize = 201;
 const SIZES: usize = 202;
@@ -157,11 +157,15 @@ impl Pen<'_> {
         let (c, look) = (&self.w.canvas, &self.w.look);
         self.y += self.words(title, about, self.r) + 6.;
         let gap = 8.;
-        // More than five go on two lines, so that each stays large enough to tell apart.
-        let each = if names.len() > 5 { names.len().div_ceil(2) } else { names.len() };
+        // Up to five stand on one line, up to twelve on two and more on three, so that each stays large enough to tell apart.
+        let each = names.len().div_ceil(match names.len() {
+            0..=5 => 1,
+            6..=12 => 2,
+            _ => 3,
+        });
         let wide = ((self.r - self.l + gap) / each as f32 - gap).floor();
         for (i, name) in names.iter().enumerate() {
-            if i == each {
+            if i > 0 && i % each == 0 {
                 self.y += 74. + 8.;
             }
             let x = self.l + (i % each) as f32 * (wide + gap);

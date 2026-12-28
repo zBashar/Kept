@@ -250,12 +250,12 @@ Look "glass" "style=4", "dark=0", "back=3", "preview=1"
 Look "glass-dark" "style=4", "dark=1", "back=3", "preview=1", "view=128`t0`t0"
 Look "glass-clear" "style=4", "dark=1", "palette=7", "back=4", "color=E96AA8 c:\work\clients"
 Look "sizes" "style=0", "dark=0", "sizes=1"
-# The twelve styles all Kashkool programs share, each in dark and in light where it has both.
-foreach ($k in @("Island", "Windows", "Mac", "Liquid", "Frosted", "Aero", "Midnight", "Pure black", "Pure white", "Wallpaper", "Terminal", "Kashkool")) {
+# The fifteen styles all Kashkool programs share, each in dark and in light where it has both.
+foreach ($k in @("Island", "Windows", "Mac", "Liquid", "Frosted", "Aero", "Midnight", "Pure black", "Pure white", "Wallpaper", "Terminal", "Kashkool", "GNOME", "Plasma", "Tiling")) {
     $n = $k.ToLower().Replace(" ", "-")
     # A style that is dark or light by its nature is taken as it comes.
-    if ($k -in @("Windows", "Frosted", "Aero", "Wallpaper", "Kashkool")) { Look "kit-$n-dark" "kit_style=$k", "kit_style_dark=1", "preview=1", "seen=1" } else { Look "kit-$n" "kit_style=$k", "preview=1", "seen=1" }
-    if ($k -in @("Windows", "Frosted", "Aero", "Wallpaper", "Kashkool")) { Look "kit-$n-light" "kit_style=$k", "kit_style_dark=0", "preview=1", "seen=1" }
+    if ($k -in @("Windows", "Frosted", "Aero", "Wallpaper", "Kashkool", "GNOME", "Plasma")) { Look "kit-$n-dark" "kit_style=$k", "kit_style_dark=1", "preview=1", "seen=1" } else { Look "kit-$n" "kit_style=$k", "preview=1", "seen=1" }
+    if ($k -in @("Windows", "Frosted", "Aero", "Wallpaper", "Kashkool", "GNOME", "Plasma")) { Look "kit-$n-light" "kit_style=$k", "kit_style_dark=0", "preview=1", "seen=1" }
 }
 # Another Kashkool program makes its style universal while Kept is open: Kept takes it by itself.
 $shared = "$env:LOCALAPPDATA\Kashkool Kit"; New-Item -ItemType Directory -Force $shared | Out-Null
