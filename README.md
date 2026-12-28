@@ -4,52 +4,68 @@
 
 **Kept is File Explorer, rebuilt for speed.** The window is there in a tenth of a second, a folder with thousands of files is ready in about
 half a second, and the whole PC is searched while you type. It keeps the layout and the shortcuts you already know, then adds what was
-missing: previews, tags, two windows side by side, ZIP and RAR files that open like folders, and a look you choose yourself. One 4.5 MB file. No installer, no account.
+missing: previews, tags, two windows side by side, ZIP and RAR files that open like folders, and a look you choose yourself. Written in Rust. One small installer, no account.
 
-[Get it](#get-it) · [Highlights](#highlights) · [Everything it does](#everything-it-does) · [How fast](#how-fast-it-is) · [In place of File Explorer](#in-place-of-file-explorer) · [Good to know](#good-to-know) · [Build it](#build-it) · [More tools](#more-tools)
+[What it is](#what-kept-is-and-why-you-would-want-it) · [Get it](#get-it) · [Highlights](#highlights) · [Everything it does](#everything-it-does) · [How fast](#how-fast-it-is) · [In place of File Explorer](#in-place-of-file-explorer) · [Good to know](#good-to-know) · [Build it](#build-it) · [More tools](#more-tools)
+
+## What Kept is, and why you would want it
+
+Kept is a file explorer for Windows, built to be fast. It can stand in place of File Explorer: with one switch, folders, Windows+E and the folder button on the taskbar open Kept, and turning the switch off puts everything back as it was. It is free and asks for no account.
+
+**Fast, and familiar.** Kept keeps the layout and the shortcuts you already know, so there is nothing to learn. What changes is the waiting. In our measurements the window is there in about a tenth of a second, a folder with thousands of files is ready in about half a second, and the whole PC is searched while you type, without waiting for Windows to index anything.
+
+**What File Explorer lacks.** Press Space to see a picture, a whole PDF, a text file, sound or video without opening it. PDF, Illustrator and Photoshop files show their first page as the icon. Give files a colour tag and find them with one click. Put two windows side by side with one shortcut. ZIP, 7z and RAR files open like folders. Group and sort, undo and redo, rename many files at once, and send a file to your phone by scanning a code.
+
+**Make it yours.** Choose from ten whole looks, from Windows and Mac to Glass and Kashkool, light or dark, then add your own colours, fonts and folder designs. Kept works in English and Arabic, laid out from right to left where it should be. It can also be the Open and Save window of your other programs.
 
 ## Get it
 
-1. Download **Kept.exe** from the [latest release](https://github.com/zBashar/Kept/releases/latest) and put it in a folder you will keep.
-2. Open it. Windows may ask first, because the file is not signed: choose **More info**, then **Run anyway**.
-3. That is all. Kept updates itself, and you can turn that off.
+1. Download **Kept-Setup.exe** from the [latest release](https://github.com/zBashar/Kept/releases/latest) and open it.
+2. Windows may ask first, because the file is not signed: choose **More info**, then **Run anyway**, and say yes when it asks for permission to install.
+3. Kept installs like any other app, with a shortcut in the Start menu. A box lets you make it the default in place of File Explorer. The installer file can be deleted afterwards.
 
-For Windows 10 and 11, 64-bit. Nothing on your PC changes until you flip one of Kept's own switches, and each switch takes everything back when you turn it off.
+For Windows 10 and 11, 64-bit. Kept updates itself, and you can turn that off. To remove it: Settings > Apps > Installed apps, which also gives File Explorer back.
+Prefer no installer? **Kept.exe** from the same release runs from any folder.
 
 ## Highlights
 
 | | |
 | --- | --- |
-| <img src="docs/preview.png" alt="A dark window with a picture shown large beside the file list"><br>**See it before you open it.** Press Space for pictures, whole PDFs, text files, sound and video, right beside the list. | <img src="docs/search.png" alt="Search results for poster, with buttons for this folder and the whole PC"><br>**Search that answers while you type.** This folder or the whole PC, without waiting for Windows to index anything. |
-| <img src="docs/side-by-side.png" alt="Two Kept windows side by side, one light and one dark"><br>**Two windows side by side** with one shortcut, plus tabs, details, icons and column view. | <img src="docs/tags.png" alt="Files with coloured tag dots, and the tags listed at the side"><br>**Tags.** Give files and folders a colour, then find them all with one click, wherever they are. |
-| <img src="docs/zip.png" alt="The inside of a ZIP file, shown like any other folder"><br>**A ZIP or RAR opens like a folder.** Pack into ZIP and 7z, and unpack ZIP, 7z, RAR and tar. | <img src="docs/phone.png" alt="A QR code to scan with a phone"><br>**Send to a phone.** Scan the code and the file is on the phone, over your own Wi-Fi. The phone can send back, too. |
-| <img src="docs/settings.png" alt="The settings panel with eight looks, colours and accent colours"><br>**Settings you can see.** Every change shows at once, and every line says in plain words what it does. | <img src="docs/arabic.png" alt="Kept in Arabic, laid out from right to left, in the Mac look"><br>**English and Arabic,** laid out from right to left where it should be. |
+| <img src="docs/preview.png" alt="A PDF opened large over the window, with its pages in a strip at the side"><br>**See it before you open it.** Press Space for pictures, whole PDFs, text files, sound and video. It grows out of the file and goes back into it. | <img src="docs/search.png" alt="Search results for poster, with buttons for this folder and the whole PC"><br>**Search that answers while you type.** This folder or the whole PC, without waiting for Windows to index anything. |
+| <img src="docs/icons.png" alt="Files shown as large icons: a PDF with its first page, a locked PDF, an Illustrator and a Photoshop file with their pictures"><br>**Files show what is in them.** PDF, Illustrator and Photoshop files wear their first page as the icon. | <img src="docs/tags.png" alt="Files with coloured tag dots, and the tags listed at the side"><br>**Tags.** Give files and folders a colour, then find them all with one click, wherever they are. |
+| <img src="docs/side-by-side.png" alt="Two Kept windows side by side, one light and one dark"><br>**Two windows side by side** with one shortcut, plus tabs, details, icons and column view. | <img src="docs/zip.png" alt="The inside of a ZIP file, shown like any other folder"><br>**A ZIP, 7z or RAR opens like a folder.** Pack into ZIP and 7z, and unpack ZIP, 7z, RAR and tar. |
+| <img src="docs/groups.png" alt="A folder grouped by type, with a heading and a count over each group"><br>**Group by** type, date or size, and sort inside each group. | <img src="docs/save.png" alt="Kept as the Save window of Notepad, with Notepad's own choice of encoding"><br>**Open and Save in other programs.** When a program asks for a file, Kept can be the window that comes, with the program's own options in it. |
+| <img src="docs/settings.png" alt="The settings panel with ten looks, colours and accent colours"><br>**Settings you can see.** Every change shows at once, and every line says in plain words what it does. | <img src="docs/arabic.png" alt="Kept in Arabic, laid out from right to left"><br>**English and Arabic,** laid out from right to left where it should be. |
 
-<img src="docs/looks.png" alt="Six of Kept's looks: Windows, Mac, Aero, Vista, Sand and Kashkool">
+<img src="docs/looks.png" alt="Six of Kept's looks: Windows, Mac, Glass, Aero, Sand and Kashkool">
 
 ## Everything it does
 
 **Find your way**
 - Tabs, two windows side by side, and details, icons and column view
+- Group by type, date or size
 - Search of the whole PC while you type, from a list of names Kept keeps on your PC
 - Tags in colours, folder sizes, finding duplicates and comparing two folders
 - An FTP server opens like a folder
+- Phones and cameras on a cable open in Kept, to look in and copy from
 
 **Work with files**
-- Its own fast copying. Ctrl+Z takes every step back
+- Its own fast copying. Ctrl+Z takes every step back, and Ctrl+Y does it again
 - Deleted files go to the Recycle Bin, and Windows asks before anything is replaced
 - Rename many files at once, with numbers
-- Pack into ZIP and 7z. Unpack ZIP, 7z, RAR and tar. A ZIP or RAR opens like a folder
+- Pack into ZIP and 7z. Unpack ZIP, 7z, RAR and tar. A ZIP, 7z or RAR opens like a folder
 - Convert pictures to PNG, JPG, WebP or PDF, and save the sound of a video. The original is never written over
 - Send files to a phone and back over the Wi-Fi, and download a link straight into a folder
 
 **See before you open**
-- Space shows pictures, whole PDFs, text files, sound and video
+- Space shows pictures, whole PDFs, text files, sound and video. PDFs turn page by page, with a strip of small pages at the side
+- PDF, Illustrator and Photoshop files show their first page as the icon. A locked PDF shows a lock
 - Only what you are looking at is shown. The small **i** adds the details
 
 **Make it yours**
-- Eight whole looks: Windows, Mac, Liquid, Aero, Vista, Sand, Midnight and Kashkool
-- Light or dark, your own colours and fonts, Mica and glass
+- Ten whole looks: Windows, Mac, Liquid, Aero, Vista, Sand, Midnight, Glass, Clear glass and Kashkool
+- Light or dark, your own colours and fonts, Mica and glass. Menus are dark when Kept is dark
+- Places you do not use can leave the sidebar, and come back
 - Folder designs, and a colour for any single folder
 - Shortcuts of your own
 - English and Arabic
@@ -85,7 +101,7 @@ The first list of a whole disk takes a few minutes, once. After that it keeps it
 
 More (`···`) > "Use Kept in place of File Explorer". Folders opened anywhere, Windows + E and the folder button on the taskbar then open Kept. It changes only settings of the signed-in person, and the same line takes all of them back. So does "Kept in place of File Explorer" in Settings > Apps. Turn it off before deleting Kept. If Kept is missing or does not answer, the folder opens in File Explorer.
 
-The Recycle Bin, This PC, the network with its shared computers, and libraries open in Kept too. These stay with Windows, because they are not places with files: the taskbar, the desktop and Start, Control Panel, Printers and the list of installed apps. Phones and cameras plugged in by cable still open in File Explorer too, for now. The Open and Save windows of programs have a switch of their own, in Settings > Windows.
+The Recycle Bin, This PC, the network with its shared computers, and libraries open in Kept too. These stay with Windows, because they are not places with files: the taskbar, the desktop and Start, Control Panel, Printers and the list of installed apps. The Open and Save windows of programs have a switch of their own, in Settings > Windows.
 
 ## Good to know
 
@@ -94,6 +110,7 @@ Every change is built and checked on a real Windows machine at GitHub (Windows S
 - The Open and Save windows of programs were tried with Notepad only. If a program does not take a file from Kept, More (`···`) > **Choose in the window of Windows instead** is always there.
 - FTP is plain FTP (no FTPS or SFTP), for looking in and copying out, and was tried against a small test server only.
 - Sending to a phone was tried with a pretend phone, not a real one.
+- A phone on a cable can be looked in and copied from, not yet copied onto.
 - Video in the preview could not be tried on the test machine, which has no screen or sound card of its own.
 - Not tried: Windows 10, screens zoomed above 100%, a second monitor.
 - RAR files locked with a password, or made in the newest RAR 7 way, are left to Windows.
@@ -102,7 +119,7 @@ Every change is built and checked on a real Windows machine at GitHub (Windows S
 - Screen readers can't read the window yet.
 - The exe is not code-signed, so SmartScreen may ask before the first run.
 
-Turn **Kept in place of File Explorer** off before deleting Kept.
+If you run **Kept.exe** without installing it, turn **Kept in place of File Explorer** off before deleting it. Removing the installed Kept does that for you.
 
 ## Build it
 
