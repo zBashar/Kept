@@ -46,7 +46,7 @@ pub const TOP: f32 = TITLE + NAV + TOOLS;
 
 impl Grid {
     pub fn of(w: &Window, t: &Tab) -> Grid {
-        let (left, right) = (w.sidebar + 4., w.width - 8. - (w.pane + 4.) * w.pane_shown());
+        let (left, right) = (w.sidebar + 4., w.width - 8. - (w.pane_wide() + 4.) * w.pane_shown());
         let details = !t.drives() && (t.view.icons <= 0 || !t.query.is_empty());
         // Column view: as many of the folders above as fit, and at least 300 for this one.
         let above = if t.view.icons < 0 && details && t.query.is_empty() { (((right - left - 300.) / BESIDE).max(0.) as usize).min(3).min(t.path.trim_end_matches('\\').matches('\\').count() + 1) } else { 0 };
@@ -601,6 +601,11 @@ impl Window {
         v * v * (3. - 2. * v)
     }
 
+    /// How wide the preview pane may be now. In a small window it gives way, so that the files keep their room.
+    pub(crate) fn pane_wide(&self) -> f32 {
+        self.pane.min(self.width - self.sidebar - 270.).max(140.)
+    }
+
     /// How far the preview pane is out: 0 hidden, 1 wholly there.
     pub(crate) fn pane_shown(&self) -> f32 {
         self.slides.borrow().get(&SLIDE_PANE).copied().unwrap_or(if self.preview { 1. } else { 0. })
@@ -1153,10 +1158,23 @@ impl Window {
     fn paint_tools(&self) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
         let y = TITLE + NAV + 6.;
-        let fixed = t.packed || crate::net::is(&t.path); // a ZIP, a server, a phone: files can only be copied out of it
+        let out = beyond(&t.path); // a server, a phone: all but cutting works there
+        let fixed = t.packed && !out || crate::net::is(&t.path); // a ZIP: files can only be copied out of it
         let here = !t.path.is_empty() && !t.everywhere() && !fixed;
         let some = !t.drives() && t.items.iter().any(|i| i.selected);
         let mut x = 8.;
+        // In a small window the words go and the signs stay, so that nothing runs into the buttons on the other side.
+        let narrow = self.width < 560. + c.measure(tr("New folder"), Font::Body) + c.measure(tr("Sort"), Font::Body) + c.measure(tr("View"), Font::Body);
+        let ways = |x: &mut f32| {
+            for (what, sign, word) in [(Hot::Sort, glyph::SORT, tr("Sort")), (Hot::View, glyph::GRID, tr("View"))] {
+                if narrow {
+                    self.button(what, sign, rect(*x, y, *x + 36., y + BUTTON), word, true, false);
+                    *x += 40.;
+                } else {
+                    self.label_button(what, sign, word, x, y, "", true);
+                }
+            }
+        };
         let split = |x: &mut f32| {
             c.line(dot(*x + 4., y + 6.), dot(*x + 4., y + 26.), look.split, 1.);
             *x += 12.;
@@ -1169,26 +1187,28 @@ impl Window {
                 self.label_button(Hot::BinEmpty, glyph::DELETE, tr("Empty the Recycle Bin…"), &mut x, y, tr("Delete everything in it for good"), false);
                 split(&mut x);
             }
-            self.label_button(Hot::Sort, glyph::SORT, tr("Sort"), &mut x, y, "", true);
-            self.label_button(Hot::View, glyph::GRID, tr("View"), &mut x, y, "", true);
+            ways(&mut x);
         } else if !t.drives() {
-            if here && t.query.is_empty() {
+            if here && t.query.is_empty() && narrow {
+                self.button(Hot::New, glyph::ADD, rect(x, y, x + 36., y + BUTTON), tr("New folder (Ctrl+Shift+N)"), true, false);
+                x += 40.;
+                split(&mut x);
+            } else if here && t.query.is_empty() {
                 self.label_button(Hot::New, glyph::ADD, tr("New folder"), &mut x, y, tr("New folder (Ctrl+Shift+N)"), false);
                 split(&mut x);
             }
             for (what, sign, tip, on) in [
-                (Hot::Cut, glyph::CUT, tr("Cut (Ctrl+X)"), some && !fixed),
+                (Hot::Cut, glyph::CUT, tr("Cut (Ctrl+X)"), some && !fixed && !out),
                 (Hot::Copy, glyph::COPY, tr("Copy (Ctrl+C)"), some),
                 (Hot::Paste, glyph::PASTE, tr("Paste (Ctrl+V)"), here && t.query.is_empty() && shell::clipboard_has_files()),
                 (Hot::Rename, glyph::RENAME, tr("Rename (F2)"), some && !fixed),
-                (Hot::Delete, glyph::DELETE, tr("Move to the Recycle Bin (Delete)"), some && !fixed),
+                (Hot::Delete, glyph::DELETE, if out { tr("Delete for good…") } else { tr("Move to the Recycle Bin (Delete)") }, some && !fixed),
             ] {
                 self.button(what, sign, rect(x, y, x + 36., y + BUTTON), tip, on, false);
                 x += 40.;
             }
             split(&mut x);
-            self.label_button(Hot::Sort, glyph::SORT, tr("Sort"), &mut x, y, "", true);
-            self.label_button(Hot::View, glyph::GRID, tr("View"), &mut x, y, "", true);
+            ways(&mut x);
         }
         // Each linked tool has its own button, with its own icon where it has a program.
         if !t.drives() {
@@ -1367,7 +1387,8 @@ impl Window {
             }
             for (i, name) in [tr("Name"), if t.bin() { tr("Date deleted") } else { tr("Date modified") }, tr("Type"), tr("Size")].into_iter().enumerate() {
                 let r = rect(x[i], y + 3., x[i + 1], ends - 3.);
-                if r.w() < 10. {
+                // A computer and what it shares have no date and no size.
+                if r.w() < 10. || (i % 2 == 1 && crate::net::is(&t.path)) {
                     continue;
                 }
                 if self.is(Hot::Column, i) {
@@ -1442,7 +1463,9 @@ impl Window {
         } else if count > 0 || t.drives() {
             String::new()
         } else if t.loading {
-            if ticks() - t.asked > 250 { if t.query.is_empty() { tr("Opening\u{2026}") } else { tr("Searching\u{2026}") }.into() } else { String::new() }
+            if ticks() - t.asked > 250 { if crate::net::root(&t.path) { tr("Looking for computers\u{2026}") } else if t.query.is_empty() { tr("Opening\u{2026}") } else { tr("Searching\u{2026}") }.into() } else { String::new() }
+        } else if crate::net::root(&t.path) {
+            tr("No computers found. Type \\\\name in the address bar to open one.").into()
         } else if t.query.is_empty() {
             tr("This folder is empty").into()
         } else {
@@ -1706,8 +1729,9 @@ impl Window {
 
     fn paint_pane(&self) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
-        let aside = (1. - self.pane_shown()) * (self.pane + 12.);
-        let panel = rect(self.width - 8. - self.pane + aside, TOP, self.width - 8. + aside, self.height - STATUS - self.pick_tall());
+        let wide = self.pane_wide();
+        let aside = (1. - self.pane_shown()) * (wide + 12.);
+        let panel = rect(self.width - 8. - wide + aside, TOP, self.width - 8. + aside, self.height - STATUS - self.pick_tall());
         self.sheet_of(panel);
         if look.bare {
             c.fill(panel, look.film, look.panel_radius);
@@ -1826,6 +1850,10 @@ impl Window {
             self.button(Hot::StopWork, glyph::CLOSE, rect(end + 12., y + 3., end + 36., self.height - 3.), tr("Stop copying"), true, false);
             return;
         }
+        if look.film.a > 0. {
+            let wide = c.measure(if note { &self.notice } else { &text }, Font::Small).min(self.width - 114. - self.sidebar);
+            c.fill(rect(self.sidebar + 6., y + 3., self.sidebar + 24. + wide, self.height - 3.), look.film, look.radius);
+        }
         c.text(if note { &self.notice } else { &text }, rect(self.sidebar + 14., y, self.width - 100., self.height), Font::Small, color);
         if app().update.is_some() {
             let words = tr("Restart to update");
@@ -1837,6 +1865,9 @@ impl Window {
         }
         if t.path.is_empty() || !t.query.is_empty() {
             return;
+        }
+        if look.film.a > 0. {
+            c.fill(rect(self.width - 74., y + 3., self.width - 10., self.height - 3.), look.film, look.radius);
         }
         self.button(Hot::ViewList, glyph::LIST, rect(self.width - 72., y + 3., self.width - 44., self.height - 3.), tr("Details (Ctrl+Shift+6)"), true, t.view.icons <= 0);
         self.button(Hot::ViewGrid, glyph::GRID, rect(self.width - 40., y + 3., self.width - 12., self.height - 3.), tr("Large icons (Ctrl+Shift+2)"), true, t.view.icons > 0);

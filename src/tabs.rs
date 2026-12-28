@@ -54,7 +54,7 @@ fn cursor() -> POINT {
     p
 }
 
-fn button_down() -> bool {
+pub fn button_down() -> bool {
     // With swapped buttons the hand presses the other one, and this asks for the button itself.
     let button = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
     unsafe { GetAsyncKeyState(button.0 as i32) < 0 }

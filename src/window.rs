@@ -1917,17 +1917,22 @@ impl Window {
         self.redraw();
     }
 
+    /// What a server or a phone can't do. Says so and answers true there.
+    pub fn only_here(&mut self) -> bool {
+        let out = beyond(&self.tab().path);
+        if out {
+            self.say(tr("That works only with files on this PC. Copy it here first."), false);
+        }
+        out
+    }
+
     /// In a ZIP nothing can be changed. Says so and answers true there.
     pub fn only_reading(&mut self) -> bool {
-        let packed = self.tab().packed;
+        let packed = self.tab().packed && !beyond(&self.tab().path);
         if crate::net::is(&self.tab().path) {
             self.say(tr("Open a shared folder first: files live inside those."), false);
         } else if self.tab().bin() {
             self.say(tr("In the Recycle Bin a file can be restored or deleted for good. Restore it to work with it."), false);
-        } else if packed && crate::device::is(&self.tab().path) {
-            self.say(tr("For now a phone or camera can only be looked into and copied from."), false);
-        } else if packed && crate::ftp::is(&self.tab().path) {
-            self.say(tr("For now a server can only be looked into and copied from."), false);
         } else if packed {
             self.say(tr("A ZIP can only be looked into and copied from. To change what is in it, unpack it first."), false);
         }
@@ -1956,7 +1961,7 @@ impl Window {
 
     /// An empty text file, with its name ready to be typed over.
     pub fn new_file(&mut self) {
-        if self.only_reading() {
+        if self.only_reading() || self.only_here() {
             return;
         }
         let t = self.tab();
@@ -1970,7 +1975,7 @@ impl Window {
     pub fn copy_files(&mut self, cut: bool) {
         let t = self.tab();
         let paths = if t.drives() { Vec::new() } else { t.selected() };
-        if paths.is_empty() || cut && self.only_reading() {
+        if paths.is_empty() || cut && (self.only_reading() || self.only_here()) {
             return;
         }
         if self.tab().packed {
@@ -1995,11 +2000,17 @@ impl Window {
         let Some((data, paths, cut)) = shell::clipboard_files() else {
             // A copied link: the file behind it comes into this folder.
             if let Some(link) = crate::download::link(&shell::clipboard_text()) {
+                if self.only_here() {
+                    return;
+                }
                 self.start(Job { kind: Kind::Download, folder, names: vec![link], ..Default::default() });
             }
             return;
         };
         if paths.is_empty() {
+            if self.only_here() {
+                return;
+            }
             self.later(move |h| _ = shell::drop_with_windows(h, &data, &folder));
             return;
         }
@@ -2016,7 +2027,16 @@ impl Window {
         }
         let t = self.tab();
         let paths = if t.drives() { Vec::new() } else { t.selected() };
-        if !paths.is_empty() && !self.only_reading() {
+        if !paths.is_empty() && beyond(&paths[0]) {
+            // No Recycle Bin there, so this asks first.
+            let names: Vec<String> = t.items.iter().filter(|i| i.selected).map(|i| i.name.clone()).collect();
+            self.later(move |handle| {
+                let question = if names.len() == 1 { trf("Delete \"{}\" for good? This cannot be undone.", &[&names[0]]) } else { trf("Delete these {} for good? This cannot be undone.", &[&names.len().to_string()]) };
+                if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK {
+                    with(handle, |w| w.start(Job { kind: Kind::Destroy, paths, ..Default::default() }));
+                }
+            });
+        } else if !paths.is_empty() && !self.only_reading() {
             self.start(Job { kind: if forever { Kind::Destroy } else { Kind::Recycle }, paths, ..Default::default() });
         }
     }
@@ -2112,6 +2132,9 @@ impl Window {
                 if let Some(path) = a.made.first().cloned() {
                     self.later(move |h| shell::open_file(h, &path));
                 }
+            } else if a.job.names.first().is_some_and(|n| n == "drag") && !a.made.is_empty() && crate::tabs::button_down() {
+                let paths = a.made;
+                self.later(move |h| crate::drop::hand_over(h, &paths));
             } else if !a.made.is_empty() {
                 let good = shell::put_files(&a.made, false);
                 self.say(&if good { trf(if a.job.paths.first().is_some_and(|p| crate::ftp::is(p)) { "Copied {} from the server. Paste it where you want it." } else { "Copied {} out of the ZIP. Paste it where you want it." }, &[&a.made.len().to_string()]) } else { tr("The clipboard is in use by another program. Try again.").to_string() }, good);
@@ -2250,7 +2273,7 @@ impl Window {
     pub fn start_rename(&mut self, index: usize) {
         let t = self.tab();
         let Some(item) = t.items.get(index).filter(|_| !t.drives()) else { return };
-        if t.packed {
+        if t.packed && !beyond(&t.path) {
             self.only_reading();
             return;
         }
@@ -2275,7 +2298,8 @@ impl Window {
         self.stop_timer(T_BLINK);
         self.redraw();
         let path = std::mem::take(&mut self.renaming);
-        let old = leaf(&path).to_string();
+        // On a phone the address of a file is not made of names.
+        let old = self.tab().items.iter().find(|i| self.tab().path_of(i) == path).map_or_else(|| leaf(&path).to_string(), |i| leaf(&i.name).to_string());
         let mut name = self.rename.text().trim_end_matches([' ', '.']).trim_start_matches(' ').to_string();
         if !keep || name.is_empty() {
             return;
@@ -2283,7 +2307,8 @@ impl Window {
         let t = self.tab();
         let Some(item) = t.items.iter().find(|i| t.path_of(i) == path) else { return };
         let (folder, selected) = (item.folder(), item.selected);
-        if selected && name.contains(['*', '#']) {
+        let alone = beyond(&path);
+        if selected && !alone && name.contains(['*', '#']) {
             // A pattern for all of them: "Client * final" or "Poster ##".
             let typed = if folder || !app().settings.extensions { name.clone() } else { stem(&name).to_string() };
             let (mut paths, mut names) = (Vec::new(), Vec::new());
@@ -2315,7 +2340,7 @@ impl Window {
             return;
         }
         let (mut paths, mut names) = (vec![path.clone()], vec![name.clone()]);
-        if selected {
+        if selected && !alone {
             // The others get the same name with a number, as in Windows.
             let start = if folder { name.as_str() } else { stem(&name) };
             for (i, p) in t.selected().into_iter().filter(|p| *p != path).enumerate() {

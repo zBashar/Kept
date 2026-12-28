@@ -62,12 +62,17 @@ fn ftp_server(wanted: u16) -> u16 {
     use std::net::TcpListener;
     let door = TcpListener::bind(("127.0.0.1", wanted)).unwrap();
     let port = door.local_addr().unwrap().port();
+    // What was sent: the whole address, and the bytes of a file or none for a folder.
+    type Sent = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<Vec<u8>>)>>>;
+    let sent = Sent::default();
     std::thread::spawn(move || {
         for stream in door.incoming() {
             let Ok(mut out) = stream else { break };
+            let sent = sent.clone();
             std::thread::spawn(move || {
                 let mut lines = BufReader::new(out.try_clone().unwrap()).lines();
                 let (mut user, mut at, mut data): (String, String, Option<TcpListener>) = (String::new(), "/".into(), None);
+                let mut from = String::new();
                 _ = out.write_all(b"220-Welcome\r\n220 ready\r\n");
                 while let Some(Ok(line)) = lines.next() {
                     let (word, rest) = line.split_once(' ').unwrap_or((&line, ""));
@@ -78,14 +83,19 @@ fn ftp_server(wanted: u16) -> u16 {
                         }
                         "226 done".to_string()
                     };
+                    let more = |at: &str| {
+                        let all = sent.lock().unwrap();
+                        all.iter().filter_map(|(p, b)| p.strip_prefix(at).map(|n| (n.trim_start_matches('/'), b))).filter(|(n, _)| !n.is_empty() && !n.contains('/')).map(|(n, b)| b.as_ref().map_or(format!("type=dir; {n}\r\n"), |b| format!("type=file;size={}; {n}\r\n", b.len()))).collect::<String>()
+                    };
+                    let place = |p: &str| if p == "/" { "/".to_string() } else { p.trim_end_matches('/').to_string() };
                     let answer = match word {
                         "USER" => {
                             user = rest.into();
                             "331 and the password".into()
                         }
                         "PASS" => if rest == "secret" { "230 in" } else { "530 no" }.into(),
-                        "CWD" if rest == "/" || rest == "/تصاميم" => {
-                            at = rest.into();
+                        "CWD" if place(rest) == "/" || place(rest) == "/تصاميم" || sent.lock().unwrap().iter().any(|(p, b)| *p == place(rest) && b.is_none()) => {
+                            at = place(rest);
                             "250 there".into()
                         }
                         "CWD" => "550 no such folder".into(),
@@ -96,8 +106,9 @@ fn ftp_server(wanted: u16) -> u16 {
                             format!("227 Entering Passive Mode (10,9,8,7,{},{})", p / 256, p % 256)
                         }
                         "MLSD" if user != "old" => match at.as_str() {
-                            "/" => send(&mut data, "type=cdir;modify=20261223163500; .\r\ntype=dir;modify=20261223163500; تصاميم\r\ntype=file;size=5;modify=20260102030405; read me.txt\r\n".as_bytes()),
-                            _ => send(&mut data, "type=pdir; ..\r\nType=file;Size=19;Modify=20261223163500.123; شعار.txt\r\n".as_bytes()),
+                            "/" => send(&mut data, format!("type=cdir;modify=20261223163500; .\r\ntype=dir;modify=20261223163500; تصاميم\r\ntype=file;size=5;modify=20260102030405; read me.txt\r\n{}", more("/")).as_bytes()),
+                            "/تصاميم" => send(&mut data, "type=pdir; ..\r\nType=file;Size=19;Modify=20261223163500.123; شعار.txt\r\n".as_bytes()),
+                            _ => send(&mut data, more(&at).as_bytes()),
                         },
                         "LIST" => match at.as_str() {
                             "/" => send(&mut data, "total 2\r\ndrwxr-xr-x   2 ftp ftp 4096 Dec 23  2025 تصاميم\r\n-rw-r--r--   1 ftp ftp    5 Jan 02 03:04 read me.txt\r\nlrwxrwxrwx   1 ftp ftp    7 Jan 02 03:04 link -> read me.txt\r\n".as_bytes()),
@@ -105,7 +116,41 @@ fn ftp_server(wanted: u16) -> u16 {
                         },
                         "RETR" if rest == "/read me.txt" => send(&mut data, b"hello"),
                         "RETR" if rest == "/تصاميم/شعار.txt" => send(&mut data, "شعار من الخادم".as_bytes()),
-                        "RETR" => "550 no such file".into(),
+                        "RETR" => {
+                            let found = sent.lock().unwrap().iter().find(|(p, _)| p == rest).and_then(|(_, b)| b.clone());
+                            match found {
+                                Some(bytes) => send(&mut data, &bytes),
+                                None => "550 no such file".into(),
+                            }
+                        }
+                        "STOR" => {
+                            _ = out.write_all(b"150 send it\r\n");
+                            let mut bytes = Vec::new();
+                            if let Some((mut from, _)) = data.take().and_then(|d| d.accept().ok()) {
+                                _ = std::io::Read::read_to_end(&mut from, &mut bytes);
+                            }
+                            sent.lock().unwrap().push((rest.into(), Some(bytes)));
+                            "226 it is here".into()
+                        }
+                        "MKD" => {
+                            sent.lock().unwrap().push((rest.into(), None));
+                            "257 made".into()
+                        }
+                        "DELE" | "RMD" => {
+                            let mut all = sent.lock().unwrap();
+                            let full = word == "RMD" && all.iter().any(|(p, _)| p.starts_with(&format!("{rest}/")));
+                            let before = all.len();
+                            all.retain(|(p, b)| full || p != rest || b.is_none() != (word == "RMD"));
+                            if all.len() < before { "250 gone" } else { "550 no" }.into()
+                        }
+                        "RNFR" => {
+                            from = rest.into();
+                            "350 and to what".into()
+                        }
+                        "RNTO" => {
+                            sent.lock().unwrap().iter_mut().filter(|(p, _)| *p == from).for_each(|(p, _)| *p = rest.into());
+                            "250 done".into()
+                        }
                         "TYPE" => "200 fine".into(),
                         "QUIT" => "221 bye".into(),
                         _ => "500 not known".into(),
@@ -145,6 +190,25 @@ fn servers(root: &str) {
     // As a job, the way the window asks for it.
     let d = jobs::run(Job { kind: Kind::Take, paths: vec![join(&home, "read me.txt")], folder: join(root, "taken"), ..Default::default() });
     check!(!d.stopped && d.made == [join(root, "taken\\read me.txt")]);
+    // And in: a file whose name is taken there gets a number, a whole folder goes with all that is in it.
+    let mine = join(root, "to the server");
+    make(&join(&mine, "صور\\deep"));
+    write(&join(&mine, "read me.txt"), "mine");
+    write(&join(&mine, "صور\\deep\\one.txt"), "one");
+    let job = |kind, paths: Vec<String>, folder: &str, name: &str| jobs::run(Job { kind, paths, folder: folder.into(), names: vec![name.into()], ..Default::default() });
+    let d = job(Kind::Copy, vec![join(&mine, "read me.txt"), join(&mine, "صور")], &home, "");
+    check!(!d.stopped && d.made == [join(&home, "read me (2).txt"), join(&home, "صور")]);
+    let back = join(root, "and back");
+    make(&back);
+    check!(ftp::take(&d.made, &back, || true).is_ok() && read(&join(&back, "read me (2).txt")) == "mine" && read(&join(&back, "صور\\deep\\one.txt")) == "one");
+    let d = job(Kind::NewFolder, vec![], &home, "صور");
+    check!(!d.stopped && d.made == [join(&home, "صور (2)")]);
+    check!(job(Kind::Rename, vec![join(&home, "صور (2)")], "", "read me.txt").stopped); // that name is taken
+    let d = job(Kind::Rename, vec![join(&home, "صور (2)")], "", "empty");
+    check!(!d.stopped && ftp::list(&join(&home, "empty")).is_ok_and(|l| l.is_empty()));
+    let d = job(Kind::Destroy, vec![join(&home, "صور"), join(&home, "empty"), join(&home, "read me (2).txt")], "", "");
+    check!(!d.stopped && ftp::list(&home).unwrap().len() == 2);
+    check!(job(Kind::Copy, vec![join(&home, "read me.txt")], &home, "").stopped);
     // An older server, which only has the listing made for people.
     let old = ftp::typed(&format!("ftp://old:secret@127.0.0.1:{port}")).unwrap();
     let found = ftp::list(&old).unwrap();

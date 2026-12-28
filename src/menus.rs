@@ -85,6 +85,11 @@ const PLACE_MORE: u32 = 44;
 const PLACE_ABOUT: u32 = 48;
 const PLACE_OPEN: u32 = 49;
 const COPY_PACKED: u32 = 38;
+// In a folder on a server or a phone.
+const PASTE_OUT: u32 = 52;
+const NEW_OUT: u32 = 53;
+const RENAME_OUT: u32 = 54;
+const DELETE_OUT: u32 = 55;
 const TOOL: u32 = 1000; // as many as there are, below 5000
 
 const SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.2, "Larger"), (1.35, "Largest")];
@@ -374,6 +379,10 @@ impl Window {
             BIN_DESTROY => self.bin_destroy(),
             BIN_EMPTY => self.bin_empty(),
             COPY_PACKED => self.copy_files(false),
+            PASTE_OUT => self.paste_files(),
+            NEW_OUT => self.new_folder(),
+            RENAME_OUT => self.rename_selected(),
+            DELETE_OUT => self.delete_files(true),
             UNDO => self.undo(),
             SELECT_ALL => self.select_all(),
             SELECT_OTHERS => self.select_others(),
@@ -505,7 +514,11 @@ impl Window {
         }
         if t.packed {
             // Windows knows nothing about a place inside a ZIP, so this short menu is Kept's own.
-            let lines = vec![line(OPEN_PACKED, tr("Open")).when(!paths.is_empty()), line(COPY_PACKED, &format!("{}\tCtrl+C", tr("Copy"))).when(!paths.is_empty()), gap(), line(SELECT_ALL, &format!("{}\tCtrl+A", tr("Select all")))];
+            let mut lines = vec![line(OPEN_PACKED, tr("Open")).when(!paths.is_empty()), line(COPY_PACKED, &format!("{}\tCtrl+C", tr("Copy"))).when(!paths.is_empty()), gap(), line(SELECT_ALL, &format!("{}\tCtrl+A", tr("Select all")))];
+            if beyond(&t.path) {
+                let some = !paths.is_empty();
+                lines.splice(2..2, [line(PASTE_OUT, &format!("{}\tCtrl+V", tr("Paste"))).when(shell::clipboard_has_files()), gap(), line(NEW_OUT, &format!("{}\tCtrl+Shift+N", tr("New folder"))), line(RENAME_OUT, &format!("{}\tF2", tr("Rename"))).when(some), line(DELETE_OUT, &format!("{}\tDelete", tr("Delete for good…"))).when(some)]);
+            }
             let h = self.hwnd;
             self.later(move |_| choose(h, lines, at));
             return;

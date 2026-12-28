@@ -73,8 +73,8 @@ explorer.exe "$work\Three"; In-Kept "Three" "explorer.exe with a folder"
 [S]::Reveal("$work\Two\find me.txt"); In-Kept "Two" "show in folder"; Shot "reveal"
 explorer.exe /select,"$work\Two\another.txt"; Start-Sleep 3; Shot "select"
 $before = @(Titles "KeptWindow").Count
-[S]::keybd_event(0x5B,0,0,0); [S]::keybd_event(0x45,0,0,0); [S]::keybd_event(0x45,0,2,0); [S]::keybd_event(0x5B,0,2,0); Start-Sleep 3
-Check (@(Titles "KeptWindow").Count -eq $before + 1 -and @(Titles "CabinetWClass").Count -eq 0) "Windows + E opens another window of Kept ($((Titles 'KeptWindow') -join ', '); explorer $((Titles 'CabinetWClass') -join ', '))"
+[S]::keybd_event(0x5B,0,0,0); [S]::keybd_event(0x45,0,0,0); [S]::keybd_event(0x45,0,2,0); [S]::keybd_event(0x5B,0,2,0); $took = Until 10 { @(Titles "KeptWindow").Count -gt $before }; Start-Sleep 1; Shot "win-e"
+Check (@(Titles "KeptWindow").Count -eq $before + 1 -and @(Titles "CabinetWClass").Count -eq 0) "Windows + E opens another window of Kept ($took ms; $((Titles 'KeptWindow') -join ', '); explorer $((Titles 'CabinetWClass') -join ', '))"
 Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
 $hears | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Content $ear -ErrorAction SilentlyContinue | Select-Object -First 60 | ForEach-Object { "HEARD $_" }
 "SEEN of File Explorer"; Get-Content $eye | ForEach-Object { "SEEN $_" }; $looks | Stop-Process -Force -ErrorAction SilentlyContinue

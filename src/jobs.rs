@@ -235,6 +235,7 @@ pub fn run(job: Job) -> Done {
         Kind::Pack | Kind::Unpack => return pack(job),
         Kind::Take => return take(job),
         Kind::Download => return download(job),
+        _ if beyond(&job.folder) || job.paths.first().is_some_and(|p| beyond(p)) => return elsewhere(job),
         _ => {}
     }
     let Some((mut done, left)) = crate::copy::fast(&job) else { return run_with_windows(job) };
@@ -477,6 +478,43 @@ fn download(job: Job) -> Done {
         }
     }
     done.undo = done.made.iter().map(|path| Step::Remove { path: path.clone() }).collect();
+    done.job = job;
+    done
+}
+
+/// Changes on a server or a phone. None of them can be taken back with Ctrl+Z.
+fn elsewhere(job: Job) -> Done {
+    use crate::{device, ftp};
+    let mut done = Done::default();
+    let server = ftp::is(if job.folder.is_empty() { job.paths.first().map_or("", |p| p) } else { &job.folder });
+    let name = job.names.first().cloned().unwrap_or_default();
+    let count = job.paths.len().to_string();
+    let result = match job.kind {
+        // Between two places that are both not on this PC there is no way: over a folder here.
+        Kind::Copy | Kind::Move if job.paths.iter().any(|p| beyond(p)) => Err(std::io::Error::other(tr("copy it to this PC first"))),
+        Kind::Copy | Kind::Move => {
+            let work = crate::copy::begin(if server { crate::archive::count_files(&job.paths) } else { job.paths.len() }, tr("Copying"));
+            if server { ftp::put(&job.paths, &job.folder, || work.step()) } else { device::take(&job.paths, &job.folder, || work.step()).map(|_| Vec::new()) }.inspect(|_| done.note = trf("Copied: {}", &[&count]))
+        }
+        Kind::NewFolder => if server { ftp::new_folder(&job.folder, &name).map(|p| vec![p]) } else { device::new_folder(&job.folder, &name).map(|_| Vec::new()) },
+        Kind::Rename => if server { ftp::rename(&job.paths[0], &name).map(|p| vec![p]) } else { device::rename(&job.paths[0], &name).map(|_| Vec::new()) },
+        Kind::Recycle | Kind::Destroy => {
+            let work = crate::copy::begin(job.paths.len(), tr("Deleting"));
+            if server { ftp::remove(&job.paths, || work.step()) } else { device::remove(&job.paths) }.map(|_| Vec::new()).inspect(|_| done.note = trf("Deleted: {}", &[&count]))
+        }
+        _ => Err(std::io::Error::from(std::io::ErrorKind::Unsupported)),
+    };
+    match result {
+        Ok(made) => done.made = made,
+        Err(e) => {
+            done.stopped = true;
+            done.note = match e.kind() {
+                std::io::ErrorKind::Interrupted => tr("Stopped").into(),
+                std::io::ErrorKind::AlreadyExists => tr("There is already something with that name").into(),
+                _ => format!("{}: {e}", tr("That did not work")),
+            };
+        }
+    }
     done.job = job;
     done
 }

@@ -127,3 +127,37 @@ pub fn take(paths: &[String], folder: &str, mut each: impl FnMut() -> bool) -> s
     }
     Ok(made)
 }
+
+/// One change on the device, done by Windows without its own questions: Kept has asked before.
+fn change(order: impl FnOnce(&IFileOperation) -> windows::core::Result<()>) -> std::io::Result<()> {
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+    let work = || unsafe {
+        let work: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        work.SetOperationFlags(FOF_NO_UI | FOF_NOCONFIRMMKDIR | FOF_RENAMEONCOLLISION)?;
+        order(&work)?;
+        work.PerformOperations()?;
+        Ok(work.GetAnyOperationsAborted().is_ok_and(|a| a.as_bool()))
+    };
+    match work() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(std::io::Error::other("the device did not allow it")),
+        Err(e) => Err(std::io::Error::other(windows::core::Error::message(&e))),
+    }
+}
+
+pub fn new_folder(folder: &str, name: &str) -> std::io::Result<()> {
+    change(|work| unsafe { work.NewItem(&SHCreateItemFromParsingName::<_, _, IShellItem>(&h(folder), None)?, 0x10, &h(name), None, None) })
+}
+
+pub fn rename(path: &str, name: &str) -> std::io::Result<()> {
+    change(|work| unsafe { work.RenameItem(&SHCreateItemFromParsingName::<_, _, IShellItem>(&h(path), None)?, &h(name), None) })
+}
+
+pub fn remove(paths: &[String]) -> std::io::Result<()> {
+    change(|work| {
+        for path in paths {
+            unsafe { work.DeleteItem(&SHCreateItemFromParsingName::<_, _, IShellItem>(&h(path), None)?, None)? }
+        }
+        Ok(())
+    })
+}

@@ -63,10 +63,33 @@ fn doors() -> Option<&'static Doors> {
         .as_ref()
 }
 
+/// The computers that Windows itself shows under Network. Other things stand there too, such as printers and
+/// televisions; only what opens as `\\name` is taken.
+fn near() -> Vec<String> {
+    use windows::Win32::UI::Shell::{BHID_EnumItems, IEnumShellItems, IShellItem, SHCreateItemFromParsingName, SIGDN_DESKTOPABSOLUTEPARSING};
+    let _com = crate::files::Com::start();
+    let mut found = Vec::new();
+    unsafe {
+        let Ok(all) = SHCreateItemFromParsingName::<_, _, IShellItem>(&windows::core::HSTRING::from(NETWORK), None).and_then(|n| n.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems)) else { return found };
+        let mut one = [None];
+        while all.Next(&mut one, None).is_ok() {
+            let Some(item) = one[0].take() else { break };
+            let Ok(name) = item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) else { continue };
+            let whole = name.to_string().unwrap_or_default();
+            windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as *const c_void));
+            if computer(&whole) {
+                found.push(whole.trim_matches('\\').to_string());
+            }
+        }
+    }
+    found
+}
+
 /// The names in such a place: computers without their `\\`, shared folders without their computer. An error is the number Windows gives.
 pub fn list(path: &str) -> Result<Vec<String>, u32> {
-    let d = doors().ok_or(50u32)?;
-    let mut found = Vec::new();
+    // File Explorer's own list first: today's Windows finds the computers in a way the older question below knows nothing of.
+    let mut found = if root(path) { near() } else { Vec::new() };
+    let Some(d) = doors() else { return if found.is_empty() { Err(50) } else { Ok(found) } };
     unsafe {
         let mut name = wide(path.trim_end_matches('\\'));
         let about = Resource { scope: 2, kind: 1, display: 0, usage: 2, local: PWSTR::null(), remote: PWSTR(name.as_mut_ptr()), comment: PWSTR::null(), provider: PWSTR::null() };
@@ -74,7 +97,7 @@ pub fn list(path: &str) -> Result<Vec<String>, u32> {
         // The computers that are near (5), or the disks (1) that one computer shares (2: all it has).
         let opened = if root(path) { (d.open)(5, 0, 0, std::ptr::null(), &mut list) } else { (d.open)(2, 1, 0, &about, &mut list) };
         if opened != 0 {
-            return Err(opened);
+            return if found.is_empty() { Err(opened) } else { Ok(found) };
         }
         let mut room = vec![0u64; 4096]; // 32 KB, aligned for the pointers in it
         loop {

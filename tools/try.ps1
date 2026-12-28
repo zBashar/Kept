@@ -45,6 +45,7 @@ function Burst($name, $count) {
 # GitHub's machine has "Animation effects" turned off. A person's PC has them on, and so do these checks.
 Add-Type -Namespace K -Name Anim -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);'
 [K.Anim]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3) | Out-Null
+[K.Anim]::SystemParametersInfo(0x25, 1, [IntPtr]::Zero, 3) | Out-Null # windows show what is in them while they are dragged
 function Keys($k, $wait = 500) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
 function Click($x, $y, $wait = 500) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 80; [W]::mouse_event(2,0,0,0,0); [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
 function DragTo($x, $y, $tx, $ty) {
@@ -172,6 +173,9 @@ $server = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "ftp 2121" -Pa
 Keys "^l"; Keys "ftp://me:secret@127.0.0.1:2121/{ENTER}" 3000; Shot "ftp"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "ftp://me@127.0.0.1:2121 - Kept") "a server opens like a folder, and the password is not kept in the address: $($p.MainWindowTitle)"
 Keys "{HOME}" 500; Keys "{ENTER}" 3000; Shot "ftp-inside"; $p.Refresh(); Check ($p.MainWindowTitle -like "?????? - Kept") "a folder on the server opens: $($p.MainWindowTitle)"
 Keys "%{UP}" 2500; Keys "read" 800; Keys "^c" 3500; Check (@(Get-ChildItem "$env:TEMP\Kept\*\read me.txt" -ErrorAction SilentlyContinue).Count -eq 1) "a file is copied from the server"
+Keys "^l"; Keys "ftp://me@127.0.0.1:2121{ENTER}" 2500; Keys "^+n" 3000; Shot "ftp-new"; Keys "Sent{ENTER}" 3000; [Windows.Forms.Clipboard]::Clear()
+$files = New-Object Collections.Specialized.StringCollection; $files.Add("$work\notes.txt") | Out-Null; [Windows.Forms.Clipboard]::SetFileDropList($files); Keys "^v" 3500; Shot "ftp-sent"
+RightClick 500 560 900; Shot "ftp-menu"; Keys "{ESC}" 500
 Keys "^l"; Keys "ftp://nobody@127.0.0.1:2121/{ENTER}" 3000; Shot "ftp-refused"
 $server | Stop-Process -Force -ErrorAction SilentlyContinue
 "F9 = Open: C:\Work\Exports", "Alt+1 = Go up", "F8 = Send to phone" | Set-Content "$env:LOCALAPPDATA\Kept\keys.txt"; Start-Sleep 2
@@ -231,10 +235,10 @@ Click 934 122 0; Burst "sheet-in" 14; Start-Sleep 1; Shot "settings"; Click 690 
 Click 930 660 150; Shot "update-looking"; Start-Sleep 12; Shot "update-looked"
 Click 630 121 800; [W]::mouse_event(0x0800, 0, 0, -600, 0); Start-Sleep 1; Shot "settings-down"; Keys "{ESC}" 0; Burst "sheet-out" 5; Start-Sleep 1; Shot "settings-closed"
 $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "the settings open and close"
-RightClick 420 549 4000; Shot "filemenu"
+RightClick 420 456 4000; Shot "filemenu"
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\menu.ps1" "$work\Poster 3.png" | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
 # Its second level, by the keys: first Kept's own, then those that Windows fills only when they open.
-Keys "t" 800; Shot "filemenu-tags"; Check ([W]::Menus() -eq 2) "a letter opens the menu below its line ($([W]::Menus()))"; Keys "{ESC}" 500
+Keys "{DOWN}" 300; Keys "{RIGHT}" 800; Shot "filemenu-convert"; Check ([W]::Menus() -eq 2) "the keys open the menu below a line ($([W]::Menus()))"; Keys "{ESC}" 500
 Keys "h" 2500; Shot "filemenu-openwith"; "levels after Open with: $([W]::Menus())"; Keys "{LEFT}" 500; Keys "n" 2500; Shot "filemenu-sendto"; "levels after Send to: $([W]::Menus())"; Keys "{ESC}" 500; Keys "{ESC}" 500; Keys "{ESC}" 500
 $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 
@@ -260,7 +264,7 @@ function Look($name, $lines) {
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
   if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-settings"; Click 330 121 1200; Shot "arabic-settings-files"; Keys "{ESC}" 800 }
   # The colour wheel: its rim, the colour is worn at once and kept.
-  if ($name -eq "wheel") { Click 934 122 1500; Shot "wheel-before"; DragTo 640 300 700 330; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; "the wheel left: $(@(Get-Content $f | Where-Object { $_ -like 'kit_style_colour*' }) -join ' ')"; Keys "{ESC}" 800 }
+  if ($name -eq "wheel") { Click 934 122 1500; [W]::SetCursorPos(780, 500) | Out-Null; foreach ($n in 1..3) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }; Start-Sleep 1; Shot "wheel-before"; DragTo 660 420 690 440; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; $left = @(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=?*' }) -join ' '; Check ($left -match '=#?[0-9A-Fa-f]{6}$') "the colour wheel gives a colour, and it is kept: $left"; Keys "{ESC}" 800 }
   if ($name -like "liquid-*") { Click 934 122 1500; Shot "$name-settings"; [W]::SetCursorPos(745, 121) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 300; Shot "$name-held"; [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds 800; Shot "$name-windows"; Keys "{ESC}" 800 }
   if ($name -like "kit-*-dark") { RightClick 600 549 4000; Shot "$name-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 934 122 1500; Shot "$name-settings"; Keys "{ESC}" 800 }
   if ($name -like "logos-*") { RightClick 600 549 4000; Shot "$name-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 934 122 1500; Click 815 121 1200; Shot "$name-settings"; Keys "{ESC}" 800 }
@@ -309,6 +313,9 @@ $now = Get-Content "$env:LOCALAPPDATA\Kept\settings.txt"
 Check ($now -contains "kit_style=Linux") "Kept takes the style another Kashkool program made universal, while it is open: $(@($now | Where-Object { $_ -like 'kit_style*' }) -join ' ')"
 $q.CloseMainWindow() | Out-Null; Start-Sleep 2; Remove-Item "$shared\style.txt" -ErrorAction SilentlyContinue
 Look "arabic-dark" "style=0", "dark=1", "language=ar"
+Look "groups-icons" "style=0", "dark=0", "view=96`t0`t0`t1"
+Look "groups-dark" "style=0", "dark=1", "view=0`t1`t1`t2"
+Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
 Look "wheel" "kit_style=Windows", "kit_style_dark=1", "preview=1", "seen=1"
 # Tabs under the mouse: along the row, out into a window of their own, and into the row of another window.
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
@@ -338,9 +345,6 @@ Keys "^l" 500; Keys "$deep{ENTER}" 1500; [W]::MoveWindow($first, 10, 10, 620, 42
 [W]::SetForegroundWindow($first) | Out-Null; Keys "^," 1500; Shot "small-settings"; Keys "{ESC}" 800
 $q.Refresh(); Check (-not $q.HasExited -and -not [W]::IsHungAppWindow($first)) "Kept is still there after all of it"
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
-Look "groups-icons" "style=0", "dark=0", "view=96`t0`t0`t1"
-Look "groups-dark" "style=0", "dark=1", "view=0`t1`t1`t2"
-Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
 
 }
 

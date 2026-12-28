@@ -556,10 +556,12 @@ impl Window {
             c.fill(r, rgb(if dark { 0x35506B } else { 0x8FB4D2 }, 1.), 0.);
             if style.shape == Shape::Clear {
                 // Behind clear glass it stays sharp.
+                c.push(r);
                 for i in 0..7 {
                     let x = r.l + r.w() * i as f32 / 6.;
                     c.line(dot(x - 14., r.b), dot(x + 14., r.t), rgb(if i % 2 == 0 { 0xE9A15B } else { 0x5C8F6A }, 0.9), 4.);
                 }
+                c.pop();
             } else {
                 c.push(r);
                 c.spot(dot(r.l + 6., r.t + 6.), r.w() * 0.6, rgb(0xE9A15B, 0.8));

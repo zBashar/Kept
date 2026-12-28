@@ -208,6 +208,11 @@ pub fn far(path: &str) -> bool {
     path.starts_with("\\\\") && !path.starts_with("\\\\?\\") || root.is_some_and(|r| unsafe { GetDriveTypeW(&h(&format!("{r}\\"))) } == 4)
 }
 
+/// On a server or a phone, where Kept itself does what Windows does elsewhere.
+pub fn beyond(path: &str) -> bool {
+    crate::ftp::is(path) || crate::device::is(path)
+}
+
 pub fn same_volume(a: &str, b: &str) -> bool {
     let (mut x, mut y) = ([0u16; 512], [0u16; 512]);
     unsafe { GetVolumePathNameW(&h(a), &mut x).is_ok() && GetVolumePathNameW(&h(b), &mut y).is_ok() && alike(&text(&x), &text(&y)) }

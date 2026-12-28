@@ -31,7 +31,7 @@ impl Window {
     pub fn duplicate(&mut self) {
         let t = self.tab();
         let (folder, paths) = (t.path.clone(), t.selected());
-        if folder.is_empty() || paths.is_empty() || !t.query.is_empty() || t.drives() || self.only_reading() {
+        if folder.is_empty() || paths.is_empty() || !t.query.is_empty() || t.drives() || self.only_reading() || self.only_here() {
             return;
         }
         self.start(crate::jobs::Job { kind: crate::jobs::Kind::Copy, paths, folder, ..Default::default() });
@@ -690,7 +690,7 @@ impl Window {
             }
             Hot::Place if self.places[hot.index].quick => (self.hold, self.grab) = (Hold::Place, at.y),
             Hot::PlaceEdge => (self.hold, self.grab) = (Hold::Sidebar, at.x - self.sidebar),
-            Hot::PaneEdge => (self.hold, self.grab) = (Hold::Pane, at.x + self.pane),
+            Hot::PaneEdge => (self.hold, self.grab) = (Hold::Pane, at.x + self.pane_wide()),
             Hot::ColumnEdge => (self.hold, self.grab) = (Hold::Column, at.x + app().settings.columns[hot.index]),
             Hot::Scroll => {
                 (self.hold, self.grab, self.jumped) = (Hold::Scroll, at.y, false);

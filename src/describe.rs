@@ -73,7 +73,7 @@ static KNOWN: Mutex<Option<HashMap<isize, Arc<Described>>>> = Mutex::new(None);
 
 /// The window is gone.
 pub fn forget(h: HWND) {
-    if asked() && let Ok(mut known) = KNOWN.lock() && let Some(all) = known.as_mut() {
+    if let Ok(mut known) = KNOWN.lock() && let Some(all) = known.as_mut() {
         all.remove(&(h.0 as isize));
     }
 }
@@ -83,11 +83,9 @@ pub fn asked() -> bool {
     ASKED.load(Ordering::Relaxed)
 }
 
-/// What a menu shows now and which line is chosen. None: it has closed.
+/// What a menu shows now and which line is chosen. None: it has closed. Noted even before anybody has asked: a menu
+/// that stands still is not painted again, and the first question may come then.
 pub fn note_menu(h: HWND, what: Option<(Vec<MenuLine>, Option<usize>)>) {
-    if !asked() {
-        return;
-    }
     if let Ok(mut known) = KNOWN.lock() {
         let all = known.get_or_insert_default();
         match what {
@@ -141,7 +139,7 @@ impl Window {
         d.areas.push((Area::Places, px(rect(0., TOP, self.sidebar, bottom))));
         d.areas.push((Area::Files, px(rect(g.area.l - g.beside, TOP, g.area.r, g.area.b))));
         if self.preview {
-            d.areas.push((Area::Preview, px(rect(w - 8. - self.pane, TOP, w - 8., bottom))));
+            d.areas.push((Area::Preview, px(rect(w - 8. - self.pane_wide(), TOP, w - 8., bottom))));
         }
         d.areas.push((Area::Status, px(rect(0., bottom, w, h))));
         if self.sheet.is_some()

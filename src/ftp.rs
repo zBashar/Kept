@@ -1,4 +1,5 @@
-//! An FTP server looked into like a folder: `ftp://name@server\folder`. Reading only: list, open, copy out.
+//! An FTP server looked into like a folder: `ftp://name@server\folder`: list, open, copy out and in,
+//! new folders, other names, delete.
 //! Kept talks to the server itself, so that Arabic names arrive whole (the FTP part of Windows spoils them).
 //! Nothing here runs until such an address is opened. A password is kept in memory only, never in a file,
 //! and it is not part of the path that tabs and history remember.
@@ -291,6 +292,149 @@ fn ticks(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -
     let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
     let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
     ((days * 86_400 + hour * 3600 + minute * 60 + second + 11_644_473_600) as u64) * 10_000_000
+}
+
+impl Talk {
+    /// Goes into this folder, given from the top of the server, and answers what is in it.
+    fn look(&mut self, folder: &str) -> io::Result<Vec<Inside>> {
+        if self.say(&format!("CWD {folder}"))?.0 / 100 != 2 {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        self.listing()
+    }
+
+    /// One order that changes something. A server that says no gives its reason.
+    fn change(&mut self, line: &str) -> io::Result<()> {
+        let (code, text) = self.say(line)?;
+        if matches!(code / 100, 2 | 3) { Ok(()) } else { Err(io::Error::new(io::ErrorKind::PermissionDenied, text)) }
+    }
+
+    /// A file or a whole folder of this PC to the server, under a name that is still free there.
+    fn send(&mut self, from: &str, remote: &str, each: &mut dyn FnMut() -> bool, depth: usize) -> io::Result<()> {
+        if depth > 40 {
+            return Err(io::Error::other("the folders go too deep"));
+        }
+        if std::fs::metadata(open_path(from))?.is_dir() {
+            self.change(&format!("MKD {remote}"))?;
+            for inside in std::fs::read_dir(open_path(from))? {
+                let name = inside?.file_name().to_string_lossy().into_owned();
+                self.send(&join(from, &name), &format!("{remote}/{name}"), each, depth + 1)?;
+            }
+            return Ok(());
+        }
+        let mut file = std::fs::File::open(open_path(from))?;
+        let mut data = self.data()?;
+        data.set_write_timeout(Some(PATIENCE))?;
+        let (code, text) = self.say(&format!("STOR {remote}"))?;
+        if code / 100 != 1 {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, text));
+        }
+        io::copy(&mut file, &mut data)?;
+        drop(data); // that was all of it
+        if self.hear()?.0 / 100 != 2 {
+            return Err(io::Error::other("the upload broke off"));
+        }
+        if each() { Ok(()) } else { Err(stopped()) }
+    }
+
+    /// `folder` is what the listing said, so that a link to a folder is taken away itself and not what it leads to.
+    fn remove(&mut self, remote: &str, folder: bool, depth: usize) -> io::Result<()> {
+        if !folder {
+            return self.change(&format!("DELE {remote}"));
+        }
+        if depth > 40 {
+            return Err(io::Error::other("the folders on the server go too deep"));
+        }
+        for inside in self.look(remote)? {
+            self.remove(&format!("{remote}/{}", inside.name), inside.folder, depth + 1)?;
+        }
+        _ = self.say("CWD /")?; // some servers keep the folder one stands in
+        self.change(&format!("RMD {remote}"))
+    }
+}
+
+/// The folder from the top of the server, without a stroke at the end: empty for the top itself.
+fn from_top(place: &Place) -> String {
+    if place.within.is_empty() { String::new() } else { format!("/{}", place.within) }
+}
+
+fn free(name: &str, folder: bool, there: &[Inside]) -> String {
+    let (start, end) = if folder { (name, "") } else { (stem(name), extension_of(name)) };
+    let taken = |name: &str| there.iter().any(|i| i.name.eq_ignore_ascii_case(name));
+    let mut free = name.to_string();
+    let mut n = 2;
+    while taken(&free) {
+        free = numbered(start, n, end);
+        n += 1;
+    }
+    free
+}
+
+/// Copies files and folders of this PC into a folder on a server. What has a name already in use there gets a number.
+pub fn put(paths: &[String], folder: &str, mut each: impl FnMut() -> bool) -> io::Result<Vec<String>> {
+    let to = place(folder)?;
+    let mut talk = Talk::open(&to)?;
+    let top = from_top(&to);
+    let mut there = talk.look(&format!("{top}/"))?;
+    let mut made = Vec::new();
+    for path in paths {
+        let is_dir = is_folder(path);
+        let name = free(leaf(path), is_dir, &there);
+        talk.send(path, &format!("{top}/{name}"), &mut each, 0)?;
+        made.push(join(folder, &name));
+        there.push(Inside { name, folder: is_dir, size: 0, modified: 0 });
+    }
+    _ = talk.say("QUIT");
+    Ok(made)
+}
+
+pub fn new_folder(folder: &str, name: &str) -> io::Result<String> {
+    let to = place(folder)?;
+    let mut talk = Talk::open(&to)?;
+    let top = from_top(&to);
+    let name = free(name, true, &talk.look(&format!("{top}/"))?);
+    talk.change(&format!("MKD {top}/{name}"))?;
+    _ = talk.say("QUIT");
+    Ok(join(folder, &name))
+}
+
+pub fn rename(path: &str, name: &str) -> io::Result<String> {
+    if !good_name(name) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let (folder, was) = (parent(path), leaf(path));
+    let to = place(folder)?;
+    let mut talk = Talk::open(&to)?;
+    let top = from_top(&to);
+    // Many servers would write over the other file without a word.
+    if talk.look(&format!("{top}/"))?.iter().any(|i| i.name == name) {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    talk.change(&format!("RNFR {top}/{was}"))?;
+    talk.change(&format!("RNTO {top}/{name}"))?;
+    _ = talk.say("QUIT");
+    Ok(join(folder, name))
+}
+
+/// Deletes for good: a server has no Recycle Bin.
+pub fn remove(paths: &[String], mut each: impl FnMut() -> bool) -> io::Result<()> {
+    let Some(first) = paths.first() else { return Ok(()) };
+    let mut talk = Talk::open(&place(first)?)?;
+    for path in paths {
+        let at = place(parent(path))?;
+        if place(path)?.within.is_empty() {
+            continue;
+        }
+        let top = from_top(&at);
+        let there = talk.look(&format!("{top}/"))?;
+        let one = there.iter().find(|i| i.name == leaf(path)).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        talk.remove(&format!("{top}/{}", one.name), one.folder, 0)?;
+        if !each() {
+            return Err(stopped());
+        }
+    }
+    _ = talk.say("QUIT");
+    Ok(())
 }
 
 /// What is in the folder at `path` on its server.

@@ -572,7 +572,14 @@ fn work(message: u32) {
             }
         };
         let mut picture = Picture { key: want.key.clone(), ..Default::default() };
-        fetch(&want, &mut picture);
+        // Right after Windows has started or while it is busy it may have no icon to give yet. Ask again before showing none.
+        for wait in [0, 120, 400] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            fetch(&want, &mut picture);
+            if !picture.pixels.is_empty() || !(want.by_type || want.path.starts_with("::") || exists(&want.path)) {
+                break;
+            }
+        }
         window.send(message, 0, picture);
         QUEUE.lock().unwrap().busy.get_or_insert_default().remove(&(window.0, want.key));
     }

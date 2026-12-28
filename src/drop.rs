@@ -16,6 +16,10 @@ impl Window {
     pub fn drag_out(&mut self) {
         let mut paths = self.tab().selected();
         let packed = self.tab().packed;
+        if packed && beyond(&self.tab().path) {
+            // The files come first. If the mouse still holds them then, they go on with it, else they wait to be pasted.
+            return self.take(paths, "drag");
+        }
         self.later(move |h| {
             if packed {
                 // Out of the ZIP first, so that there is a real file to hand over.
@@ -27,13 +31,18 @@ impl Window {
                     Err(_) => return,
                 }
             }
-            let Some(data) = shell::data_for(&paths) else { return };
-            with(h, |w| w.dragging = true);
-            // Whoever receives the files moves or copies them. Nothing is deleted here, whatever the answer is.
-            unsafe { _ = SHDoDragDrop(Some(h), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK) }
-            with(h, |w| w.dragging = false);
+            hand_over(h, &paths);
         });
     }
+}
+
+/// The files hang on the mouse until they are let go. Not while a window is borrowed.
+pub fn hand_over(h: HWND, paths: &[String]) {
+    let Some(data) = shell::data_for(paths) else { return };
+    with(h, |w| w.dragging = true);
+    // Whoever receives the files moves or copies them. Nothing is deleted here, whatever the answer is.
+    unsafe { _ = SHDoDragDrop(Some(h), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK) }
+    with(h, |w| w.dragging = false);
 }
 
 #[implement(IDropTarget, Agile = false)]
@@ -96,7 +105,7 @@ impl Target {
                 Hot::Tab | Hot::TabClose => w.tabs[z.index].path.clone(),
                 Hot::Crumb => w.crumbs.borrow().get(z.index).cloned().unwrap_or_default(),
                 Hot::Place => Some(w.places[z.index].path.clone()).filter(|p| !p.starts_with(':')).unwrap_or_default(),
-                Hot::List if w.tab().packed => String::new(),
+                Hot::List if w.tab().packed && !beyond(&w.tab().path) => String::new(),
                 Hot::List => {
                     let area = w.grid(w.tab()).area;
                     if at.y < area.t + 24. {
@@ -121,7 +130,7 @@ impl Target {
                 if checked.0 != folder {
                     *checked = (folder.clone(), same_volume(&paths[0], &folder));
                 }
-                if !control && (shift || checked.1) && allowed.contains(DROPEFFECT_MOVE) {
+                if !control && !beyond(&folder) && (shift || checked.1) && allowed.contains(DROPEFFECT_MOVE) {
                     effect = DROPEFFECT_MOVE;
                 }
                 let there = effect == DROPEFFECT_MOVE && same_path(parent(&paths[0]), &folder);
@@ -219,6 +228,10 @@ impl IDropTarget_Impl for Target_Impl {
             let Some(folder) = folder.filter(|_| chosen != DROPEFFECT_NONE) else { return Ok(()) };
             _ = SetForegroundWindow(self.window);
             if paths.is_empty() {
+                if beyond(&folder) {
+                    with(self.window, |w| w.only_here());
+                    return Ok(());
+                }
                 shell::drop_with_windows(self.window, data, &folder);
                 return Ok(());
             }
