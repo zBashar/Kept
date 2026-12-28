@@ -70,9 +70,9 @@ function Round($tag, $look) {
   Click 410 122 1200; Keys "{UP}{UP}{UP}{UP}{ENTER}" 1500
   # What a search finds, and the files with a tag.
   Keys "^f" 600; Keys "poster" 3500; Aside; Shot "$tag-search"; Keys "{ESC}" 1000
-  Click 75 503 2500; Aside; Shot "$tag-tags"; Keys "%{LEFT}" 1500
+  Click 85 590 2500; Aside; Shot "$tag-tags"; Keys "%{LEFT}" 1500
   # Inside a ZIP.
-  Keys "^l" 600; Keys "C:\Studio\Exports for print.zip{ENTER}" 3000; Keys "print" 800; Keys "{ENTER}" 2500; Keys "poster" 1500; Aside; Shot "$tag-zip"
+  Keys "exports for" 1000; Keys "{ENTER}" 3000; Keys "print" 1000; Keys "{ENTER}" 2500; Keys "poster" 1500; Aside; Shot "$tag-zip"
   # Large icons with the preview beside them, and the big look at a picture and at a PDF.
   Open ($look + "view=176`t0`t0`t0" + "preview=1")
   Keys "poster a2" 4000; Aside; Shot "$tag-icons"
