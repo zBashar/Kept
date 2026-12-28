@@ -235,6 +235,7 @@ function Look($name, $lines) {
   if ($name -eq "groups-icons") { New-Item -ItemType Directory -Force "C:\Hollow" | Out-Null; Keys "^l" 800; Keys "C:\Hollow{ENTER}" 3000; Shot "empty-folder"; $q.Refresh(); Check ($q.MainWindowTitle -eq "Hollow - Kept") "an empty folder opens: $($q.MainWindowTitle)"; Keys "%{LEFT}" 2000 }
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
   if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-settings"; Click 330 121 1200; Shot "arabic-settings-files"; Keys "{ESC}" 800 }
+  if ($name -like "logos-*") { RightClick 600 549 4000; Shot "$name-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 934 122 1500; Click 815 121 1200; Shot "$name-settings"; Keys "{ESC}" 800 }
   $q.CloseMainWindow() | Out-Null; Start-Sleep 2
 }
 Look "mac-light" "style=1", "dark=0", "preview=1", "color=EE8B3A c:\work\clients", "color=57B26A c:\work\exports"
@@ -248,6 +249,12 @@ Look "aero" "style=3", "dark=0", "palette=10", "back=3", "preview=1", "folders=3
 Look "vista" "style=3", "dark=1", "palette=11", "back=3", "folders=2"
 Look "glass" "style=4", "dark=0", "back=3", "preview=1"
 Look "glass-dark" "style=4", "dark=1", "back=3", "preview=1", "view=128`t0`t0"
+# The logos of our own tools come from Kept itself, not from the program (here Notepad stands in for them).
+$linked = "$env:LOCALAPPDATA\Kept\tools"; New-Item -ItemType Directory -Force $linked | Out-Null
+foreach ($n in "Snipt", "Typt", "Dockt") { [IO.File]::WriteAllText("$linked\$n.txt", "name=$n`nprogram=C:\Windows\System32\notepad.exe`nbutton=Open|`nfile=Open this|.png|%1") }
+Look "logos-dark" "style=0", "dark=1"
+Look "logos-light" "style=0", "dark=0"
+foreach ($n in "Snipt", "Typt", "Dockt") { Remove-Item "$linked\$n.txt" }
 Look "glass-clear" "style=4", "dark=1", "palette=7", "back=4", "color=E96AA8 c:\work\clients"
 Look "sizes" "style=0", "dark=0", "sizes=1"
 # The fifteen styles all Kashkool programs share, each in dark and in light where it has both.

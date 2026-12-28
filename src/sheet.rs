@@ -398,11 +398,7 @@ impl Window {
                 for tool in &self.tools {
                     let row = rect(p.l, p.y, p.r, p.y + 34.);
                     c.fill(row, look.field, look.radius);
-                    if tool.program.is_empty() {
-                        c.icon(glyph::TOOLS, rect(row.l + 6., row.t, row.l + 34., row.b), 16., look.accent);
-                    } else {
-                        self.draw_place(&tool.program, rect(row.l + 12., row.t + 9., row.l + 28., row.t + 25.));
-                    }
+                    self.draw_tool(tool, rect(row.l + 6., row.t, row.l + 34., row.b));
                     c.text(&tool.name, rect(row.l + 40., row.t, row.r - 130., row.b), Font::Body, look.text);
                     c.text_in(&trf("{} actions", &[&tool.actions.len().to_string()]), rect(row.r - 130., row.t, row.r - 10., row.b), Font::Small, look.dim, Align::Right, false);
                     p.y += 40.;

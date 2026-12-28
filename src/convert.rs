@@ -18,7 +18,7 @@ pub struct Pixels {
     pub dpi: f64,
 }
 
-fn factory() -> Result<IWICImagingFactory> {
+pub(crate) fn factory() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory2, None, CLSCTX_INPROC_SERVER).or_else(|_| CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)) }
 }
 

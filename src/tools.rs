@@ -163,7 +163,7 @@ pub fn lines(tools: &[Tool], paths: &[String], first: u32) -> (Vec<Line>, Vec<Ac
             actions.push(a.clone());
         }
         if !below.is_empty() {
-            out.push(Line { text: tool.name.clone(), below, ..Default::default() });
+            out.push(Line { text: tool.name.clone(), logo: tool.name.clone(), below, ..Default::default() });
         }
     }
     (out, actions)

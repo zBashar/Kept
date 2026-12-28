@@ -952,6 +952,16 @@ impl Canvas {
         _ = draw();
     }
 
+    /// A picture in the middle of the box, dot for dot: never stretched, never between two dots of the screen.
+    pub fn exact(&self, p: &Picture, r: Rect) {
+        let Some(bitmap) = self.bitmap(p) else { return };
+        let (r, scale) = (self.flip(r), self.scale());
+        let (width, height) = (p.width as f32 / scale, p.height as f32 / scale);
+        let on = |v: f32| (v * scale).round() / scale;
+        let (x, y) = (on((r.l + r.r - width) / 2.), on((r.t + r.b - height) / 2.));
+        unsafe { self.t().DrawBitmap(&bitmap, Some(&rect(x, y, x + width, y + height).d2d()), 1., D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
+    }
+
     pub fn image(&self, bitmap: &ID2D1Bitmap, r: Rect, opacity: f32) {
         let r = self.flip(r);
         unsafe { self.t().DrawBitmap(bitmap, Some(&r.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }

@@ -352,6 +352,8 @@ pub struct Line {
     pub checked: bool,
     pub off: bool,
     pub below: Vec<Line>,
+    /// The name of one of our tools, whose logo stands in front.
+    pub logo: String,
 }
 pub fn line(id: u32, text: &str) -> Line {
     Line { id, text: text.into(), ..Default::default() }
@@ -386,6 +388,12 @@ pub fn build(lines: &[Line]) -> HMENU {
                 _ = AppendMenuW(menu, flags, l.id as usize, &h(&l.text.replace('&', "&&")));
             } else {
                 _ = AppendMenuW(menu, flags | MF_POPUP, build(&l.below).0 as usize, &h(&l.text));
+            }
+            if !l.logo.is_empty()
+                && let Some(bitmap) = crate::logos::for_menu(&l.logo)
+            {
+                let about = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_BITMAP, hbmpItem: bitmap, ..Default::default() };
+                _ = SetMenuItemInfoW(menu, GetMenuItemCount(Some(menu)) as u32 - 1, true, &about);
             }
         }
         menu

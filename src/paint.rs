@@ -559,6 +559,18 @@ impl Window {
         right - x
     }
 
+    /// The logo of a linked tool in the middle of the box: ours for our own tools, for others the icon of their program.
+    pub(crate) fn draw_tool(&self, tool: &crate::tools::Tool, r: Rect) {
+        let (x, y) = ((r.l + r.r) / 2., (r.t + r.b) / 2.);
+        if let Some(logo) = crate::logos::of(&tool.name, (20. * self.canvas.scale()).round() as i32) {
+            self.canvas.exact(logo, r);
+        } else if tool.program.is_empty() {
+            self.canvas.icon(glyph::TOOLS, r, 16., self.look.accent);
+        } else {
+            self.draw_place(&tool.program, rect(x - 8., y - 8., x + 8., y + 8.));
+        }
+    }
+
     pub(crate) fn draw_place(&self, path: &str, r: Rect) {
         if let Some(c) = self.own_folder(path, plain_folder(path)) {
             return self.draw_folder(r, c, 1.);
@@ -1034,11 +1046,7 @@ impl Window {
             if self.is(Hot::Tool, i) {
                 c.fill(r, if self.pressed_zone.hot == Hot::Tool && self.pressed_zone.index == i { look.press } else { look.hover }, look.radius);
             }
-            if tool.program.is_empty() {
-                c.icon(glyph::TOOLS, rect(x + 4., y, x + 32., y + BUTTON), 16., look.accent);
-            } else {
-                self.draw_place(&tool.program, rect(x + 10., y + 8., x + 26., y + 24.));
-            }
+            self.draw_tool(tool, rect(x + 4., y, x + 32., y + BUTTON));
             c.text(&tool.name, rect(x + 34., y, x + 36. + text, y + BUTTON), Font::Body, look.text);
             c.icon(glyph::CHEVRON_DOWN, rect(r.r - 24., y, r.r - 4., y + BUTTON), 9., look.dim);
             self.add(Hot::Tool, r, i, "");
