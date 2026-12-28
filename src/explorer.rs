@@ -300,8 +300,15 @@ fn watch() {
             crate::veil::off_everywhere();
             // The ones that are open already stay as they are.
             extern "system" fn note(h: HWND, _: LPARAM) -> BOOL {
-                if is_explorer(h) && unsafe { IsWindowVisible(h) }.as_bool() {
-                    SEEN.with_borrow_mut(|s| s.insert(h.0 as isize, None));
+                if is_explorer(h) {
+                    let id = h.0 as isize;
+                    if unsafe { IsWindowVisible(h) }.as_bool() {
+                        SEEN.with_borrow_mut(|s| s.insert(id, None));
+                    } else {
+                        // Windows keeps one ready, hidden, to show it at once for the next folder.
+                        crate::dialogs::trace(&format!("a window of File Explorer lies ready: {id:#x}"));
+                        std::thread::spawn(move || crate::veil::on(HWND(id as *mut _)));
+                    }
                 }
                 true.into()
             }
