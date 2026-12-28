@@ -230,7 +230,7 @@ function Look($name, $lines) {
   $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh()
   [W]::SetForegroundWindow($q.MainWindowHandle) | Out-Null; Keys "poster 2" 2500; Shot $name
   Check ($q.MainWindowTitle -eq "Work - Kept") "the look '$name' opens"
-  if ($name -eq "arabic-dark") { RightClick 600 549 4000; Shot "arabic-dark-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; RightClick 927 341 300; MenuUp | Out-Null; Shot "arabic-dark-place-menu"; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-dark-settings"; Keys "{ESC}" 800 }
+  if ($name -eq "arabic-dark") { RightClick 600 549 4000; Shot "arabic-dark-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; RightClick 927 341 300; MenuUp | Out-Null; Shot "arabic-dark-place-menu"; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-dark-settings"; Click 117 121 1200; Shot "arabic-dark-settings-about"; Keys "{ESC}" 800 }
   if ($name -eq "groups-dark") { RightClick 600 549 4000; Shot "dark-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; RightClick 97 341 300; MenuUp | Out-Null; Shot "dark-place-menu"; Keys "{ESC}" 500; Click 410 122 1000; Shot "dark-sort-menu"; Keys "{ESC}" 500 }
   if ($name -eq "groups-icons") { New-Item -ItemType Directory -Force "C:\Hollow" | Out-Null; Keys "^l" 800; Keys "C:\Hollow{ENTER}" 3000; Shot "empty-folder"; $q.Refresh(); Check ($q.MainWindowTitle -eq "Hollow - Kept") "an empty folder opens: $($q.MainWindowTitle)"; Keys "%{LEFT}" 2000 }
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }

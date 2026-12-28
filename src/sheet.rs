@@ -185,10 +185,15 @@ impl Pen<'_> {
     fn action(&mut self, id: usize, title: &str, about: &str, label: &str) {
         let (c, look) = (&self.w.canvas, &self.w.look);
         self.y += self.words(title, about, self.r) + 4.;
-        let r = rect(self.l, self.y, self.l + c.measure(label, Font::Body) + 28., self.y + 30.);
+        // The tea has its cup in front of the words.
+        let sign = if id == DONATE { 24. } else { 0. };
+        let r = rect(self.l, self.y, self.l + c.measure(label, Font::Body) + 28. + sign, self.y + 30.);
         c.fill(r, if self.w.is(Hot::Set, id) { look.hover } else { look.field }, look.radius);
         c.stroke(r, look.field_line, look.radius, 1.);
-        c.text_in(label, r, Font::Body, look.text, Align::Center, false);
+        if id == DONATE {
+            c.tea(rect(r.l + 12., r.t, r.l + 12. + 18., r.b), 18., look.text);
+        }
+        c.text_in(label, rect(r.l + sign, r.t, r.r, r.b), Font::Body, look.text, Align::Center, false);
         self.w.add(Hot::Set, r, id, "");
         self.y += 30. + 16.;
     }
@@ -426,7 +431,7 @@ impl Window {
                 p.toggle(TESTS, tr("Test versions"), tr("Get changes early, before they are released to everyone. They can have rough edges."), settings.tests);
                 p.note(tr("Privacy"), tr("Kept is free. It collects nothing about you, and only asks GitHub whether there is a new version."));
                 // The one place where giving is mentioned: last on the last page, and nowhere else.
-                p.action(DONATE, tr("Donate"), tr("Kept is free, and donations help."), tr("Donate"));
+                p.action(DONATE, tr("Support Kept"), tr("Kept is free, and a cup of tea helps."), tr("Buy me a cup of tea"));
             }
         }
         c.pop();

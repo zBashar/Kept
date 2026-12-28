@@ -894,6 +894,64 @@ impl Canvas {
         }
     }
 
+    /// The cup of tea, in the middle of the box: the picture that all the tools share (24 by 24, lines of 1.75).
+    pub fn tea(&self, r: Rect, size: f32, color: Color) {
+        let r = self.flip(r);
+        let k = size / 24.;
+        let (left, top) = ((r.l + r.r - size) / 2., (r.t + r.b - size) / 2.);
+        let at = |x: f32, y: f32| dot(left + x * k, top + y * k);
+        let draw = || -> Result<()> {
+            let t = self.t();
+            let b = self.brush(&t, color);
+            unsafe {
+                let factory = t.GetFactory()?;
+                let round = D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    dashCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 10.,
+                    ..Default::default()
+                };
+                let round = factory.CreateStrokeStyle(&round, None)?;
+                let path = factory.CreatePathGeometry()?;
+                let sink = path.Open()?;
+                let arc = |x: f32, y: f32, radius: f32, long: D2D1_ARC_SIZE| {
+                    let size = D2D_SIZE_F { width: radius * k, height: radius * k };
+                    sink.AddArc(&D2D1_ARC_SEGMENT { point: at(x, y), size, rotationAngle: 0., sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE, arcSize: long });
+                };
+                // The cup with its handle.
+                sink.BeginFigure(at(16., 8.), D2D1_FIGURE_BEGIN_HOLLOW);
+                arc(17., 9., 1., D2D1_ARC_SIZE_SMALL);
+                sink.AddLine(at(17., 17.));
+                arc(13., 21., 4., D2D1_ARC_SIZE_SMALL);
+                sink.AddLine(at(7., 21.));
+                arc(3., 17., 4., D2D1_ARC_SIZE_SMALL);
+                sink.AddLine(at(3., 9.));
+                arc(4., 8., 1., D2D1_ARC_SIZE_SMALL);
+                sink.AddLine(at(18., 8.));
+                arc(18., 16., 4., D2D1_ARC_SIZE_LARGE);
+                sink.AddLine(at(17., 16.));
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                // Steam, the thread, and the tea bag.
+                for (x, y, down) in [(7., 2., 5.), (13., 2., 5.), (10., 8., 11.5)] {
+                    sink.BeginFigure(at(x, y), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddLine(at(x, down));
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                }
+                sink.BeginFigure(at(8.25, 11.5), D2D1_FIGURE_BEGIN_HOLLOW);
+                for (x, y) in [(11.75, 11.5), (11.75, 15.5), (8.25, 15.5)] {
+                    sink.AddLine(at(x, y));
+                }
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                t.DrawGeometry(&path, &b, 1.75 * k, &round);
+            }
+            Ok(())
+        };
+        _ = draw();
+    }
+
     pub fn image(&self, bitmap: &ID2D1Bitmap, r: Rect, opacity: f32) {
         let r = self.flip(r);
         unsafe { self.t().DrawBitmap(bitmap, Some(&r.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
