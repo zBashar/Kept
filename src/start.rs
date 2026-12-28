@@ -87,7 +87,7 @@ static WIN_E_ON: AtomicBool = AtomicBool::new(false);
 static HOOK: AtomicIsize = AtomicIsize::new(0);
 
 /// Windows shows this every key before any program gets it. It must be quick, and it only ever holds back one thing:
-/// the E of Windows + E. The Windows key alone stays with Windows.
+/// the E of Windows + E, from Windows itself. The Windows key alone stays with Windows.
 /// Nothing is remembered about the Windows key: whether it is held is asked of Windows at the moment of the E. A lock
 /// of the screen, sleep or a question for the administrator swallow the letting go of a key, and what was remembered
 /// would then be wrong for the first press afterwards.
@@ -107,6 +107,10 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if !E_DOWN.swap(true, Ordering::Relaxed) {
                         _ = PostMessageW(Some(HWND(HOME.load(Ordering::Relaxed) as *mut _)), WM_HOTKEY, WPARAM(HOTKEY as usize), LPARAM(0));
                     }
+                    // Other programs that watch the keys still hear of the E: one that opens something on the
+                    // Windows key alone (a search, a menu) would otherwise take this for the key alone and open
+                    // it on top of Kept. Only Windows itself does not get the E.
+                    CallNextHookEx(None, code, w, l);
                     return LRESULT(1);
                 }
             }

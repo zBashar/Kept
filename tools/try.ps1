@@ -282,12 +282,20 @@ New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Kept\clipboard" | Out-Nul
 Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" "KeptClip" "`"$Exe`" --clip"
 $old = Start-Process $Exe "--clip" -PassThru; Start-Sleep 3
 Check ($old.HasExited -and -not (Test-Path "$env:LOCALAPPDATA\Kept\clipboard") -and $null -eq (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run").KeptClip) "what the clipboard history left behind is cleared away, and nothing opens for it"
+# A stand-in for a program that opens on the Windows key alone (a taskbar, a search). It watches first, so Kept's
+# own watching comes in front of it, as it does on a PC where Kept sets its watching anew every half minute.
+$lone = "$env:TEMP\kept-lone.txt"; Remove-Item $lone -ErrorAction SilentlyContinue
+$watcher = Start-Process pwsh "-NoProfile -File `"$PSScriptRoot\lone.ps1`" `"$lone`"" -PassThru -WindowStyle Hidden
+foreach ($n in 1..40) { if (Test-Path $lone) { break }; Start-Sleep -Milliseconds 500 }
 Start-Process $Exe "--start"; Start-Sleep 4
 Check ((Menu) -ne [IntPtr]::Zero -and -not [St]::IsWindowVisible((Menu))) "the helper for the keys waits unseen"
 Tap @(0x5B); Start-Sleep 4; Shot "windows-key"
 Check (-not [St]::IsWindowVisible((Menu)) -and (Kepts) -eq 0) "the Windows key alone stays with Windows"; Tap @(0x5B); Start-Sleep 2; Keys "{ESC}" 1000
 Tap @(0x5B, 0x45); Start-Sleep 5; Shot "win-e"
 Check ((Kepts) -eq 1) "Windows + E opens Kept ($(Kepts))"
+$heard = @(Get-Content $lone -ErrorAction SilentlyContinue)
+Check ($heard.Count -ge 3 -and $heard[1] -eq "lone" -and $heard[-1] -eq "combo") "a program that opens on the Windows key alone hears Windows + E as two keys, not as the key alone (heard: $($heard -join ' '))"
+Stop-Process -Id $watcher.Id -Force -ErrorAction SilentlyContinue
 Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "* - Kept" } | Stop-Process -Force; Start-Sleep 2
 Tap @(0x11, 0x12, 0x4B); Start-Sleep 5
 Check ((Kepts) -eq 1) "keys of one's own open Kept from anywhere ($(Kepts))"
