@@ -646,6 +646,13 @@ impl Window {
     }
 
     /// How far the preview pane is out: 0 hidden, 1 wholly there.
+    /// Neither the large look nor the preview at the side is on its way in or out.
+    pub(crate) fn canvas_still(&self) -> bool {
+        let slides = self.slides.borrow();
+        let at = |key: usize| slides.get(&key).copied().unwrap_or(1.);
+        (!self.looking || !self.look_out && at(SLIDE_LOOK) > 0.99) && (self.looking || self.tab().gallery() || at(SLIDE_PANE) > 0.99)
+    }
+
     /// How far the preview at the side is out. The gallery shows the file large itself and needs none.
     pub(crate) fn pane_shown(&self) -> f32 {
         if self.tab().gallery() {
@@ -940,6 +947,7 @@ impl Window {
             self.note();
         }
         self.tidy_player();
+        self.tidy_layout();
 
         pictures::want(self.win(), WM_PICTURE, self.wanted.take());
         if self.pictures.len() > 1500 {

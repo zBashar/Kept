@@ -140,6 +140,9 @@ impl Window {
     /// The file itself in this room. Answers its dimensions and colours where it is a picture.
     pub(crate) fn paint_peek(&self, path: &str, item: &Item, r: Rect, size: f32) -> (String, Vec<u32>) {
         // A file that lies only in the cloud is not fetched just to be looked at.
+        if !item.folder() && r.h() > 120. && !item.in_cloud() && crate::layout::shows(&item.name) {
+            self.want_layout(path, r);
+        }
         if !item.folder() && is_words(&item.name) && !item.in_cloud() {
             self.paint_words(path, item, r);
             return Default::default();
@@ -634,7 +637,7 @@ impl Window {
         if SOUND.contains(&extension(name).as_str()) {
             return (around((w * 0.7).min(620.), (h * 0.6).min(280.)), 20.);
         }
-        if is_words(name) {
+        if is_words(name) || crate::layout::shows(name) {
             return (around((w * 0.92).min(900.), h * 0.94), 20.);
         }
         if is_pdf(name) {

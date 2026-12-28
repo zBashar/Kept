@@ -158,6 +158,12 @@ $doc = "C:\Real\made\word"; New-Item -ItemType Directory -Force $doc | Out-Null
 [IO.Compression.ZipFile]::CreateFromDirectory("C:\Real\made", "C:\Real\offer.docx"); Start-Sleep 2
 Keys "offer" 1500; Keys " " 3000; Shot "real-look-word"; Keys "{ESC}" 1500
 Keys "torn" 1500; Keys " " 3500; Shot "real-look-torn"; Keys "{ESC}" 1500
+# What Windows has a part for is drawn by that part. Without Office on this machine a letter in RTF shows the way.
+[IO.File]::WriteAllText("C:\Real\zz letter.rtf", '{\rtf1\ansi{\fonttbl{\f0 Georgia;}}{\colortbl;\red180\green80\blue20;}\f0\fs56\cf1 DUNE coffee\par\fs28\cf0 An offer for the \b new shop\b0 , ready in \i four weeks\i0 .\par}'); Start-Sleep 2; Remove-Item "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue
+Keys "zz l" 1500; Keys " " 6000; Shot "layout-look"; Keys "{ESC}" 1500; Shot "layout-gone"; "the parts of Windows said: " + ((Get-Content "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue) -join " | ")
+# The gallery: one large, all in a strip below, and the arrow keys go along it.
+Keys "{HOME}" 500; Keys "^+8" 3500; Shot "gallery"; Keys "{RIGHT}" 3000; Shot "gallery-next"; Keys "{END}" 5000; Shot "gallery-end"
+Check (@(Get-Content $set | Where-Object { $_ -match '^folder=.*real\t-2\t' }).Count -eq 1) "the gallery is remembered for the folder"
 Keys "^+6" 1500; Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the real files: $($p.MainWindowTitle)"
 Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
 Keys "^t" 2000; Shot "pc"
@@ -173,6 +179,13 @@ Keys "{DELETE}" 1000; Check ((Get-Process Kept).Count -ge 1 -and (Test-Path C:\P
 & (Join-Path (Split-Path $Exe) "tests.exe") rar C:\Packed\Arabic.rar | Out-Null
 Keys "^l"; Keys "c:\packed{ENTER}" 2000; Keys "arabic.rar" 800; Keys "{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Arabic.rar - Kept") "a RAR opens like a folder: $($p.MainWindowTitle)"
 Keys "{HOME}" 500; Keys "{ENTER}" 2000; Shot "rar"; Keys "{HOME}" 500; Keys "^c" 3000; Check (@(Get-ChildItem "$env:TEMP\Kept\*\*.txt" -ErrorAction SilentlyContinue | Where-Object { $_.Length -eq 35 }).Count -eq 1) "a file with an Arabic name is copied out of the RAR"
+# Archives with a password. One shows its names and asks when a file is wanted, the other asks first.
+New-Item -ItemType Directory C:\Locked -Force | Out-Null; Copy-Item "$PSScriptRoot\..\tests\locked\*" C:\Locked; Get-ChildItem "$env:TEMP\Kept\*\menu.txt" -ErrorAction SilentlyContinue | Remove-Item
+Keys "^l"; Keys "c:\locked{ENTER}" 2000; Keys "data.rar" 800; Keys "{ENTER}" 2000; Keys "{HOME}" 500; Keys "{ENTER}" 2000; Keys "menu" 800; Keys "^c" 2500; Shot "locked-asks"
+Keys "wrong{ENTER}" 2500; Shot "locked-wrong"; Check (@(Get-ChildItem "$env:TEMP\Kept\*\menu.txt" -ErrorAction SilentlyContinue).Count -eq 0) "nothing comes out with a wrong password"
+Keys "dune26{ENTER}" 3000; Shot "locked-open"; Check (@(Get-ChildItem "$env:TEMP\Kept\*\menu.txt" -ErrorAction SilentlyContinue).Count -eq 1) "the right password brings the file out of the locked RAR"
+Keys "^l"; Keys "c:\locked{ENTER}" 2000; Keys "names.7z" 800; Keys "{ENTER}" 2500; Shot "locked-names"; Keys "{ESC}" 1000; Shot "locked-closed"
+Keys "^l"; Keys "c:\locked{ENTER}" 2000; Keys "names.7z" 800; Keys "{ENTER}" 2500; Keys "كلمة1{ENTER}" 3500; Shot "locked-names-open"
 # A server opens like a folder. The small server of the tests plays it.
 $server = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "ftp 2121" -PassThru -WindowStyle Hidden; Start-Sleep 2
 Keys "^l"; Keys "ftp://me:secret@127.0.0.1:2121/{ENTER}" 3000; Shot "ftp"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "ftp://me@127.0.0.1:2121 - Kept") "a server opens like a folder, and the password is not kept in the address: $($p.MainWindowTitle)"

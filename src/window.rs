@@ -333,6 +333,9 @@ pub struct Window {
     pub above: RefCell<Vec<Above>>,
     /// Gallery: the file that stands large.
     pub stage: RefCell<String>,
+    /// A file drawn by a part of Windows, and where this frame wants one.
+    pub layout: RefCell<Option<crate::layout::Layout>>,
+    pub layout_want: RefCell<Option<(String, Rect)>>,
     pub wanted: RefCell<Vec<Wanted>>,
     pub moving: Cell<bool>,
     /// Liquid glass is to be drawn once unseen, while nothing else goes on.
@@ -758,6 +761,8 @@ impl Window {
                 tools: Vec::new(),
                 above: RefCell::default(),
                 stage: RefCell::default(),
+                layout: RefCell::default(),
+                layout_want: RefCell::default(),
                 wanted: RefCell::default(),
                 moving: Cell::new(false),
                 rename_box: Cell::default(),
@@ -1169,7 +1174,7 @@ impl Window {
                 }
                 WM_MOVE => {
                     // The picture of a video lies on the window and has to follow it.
-                    if self.player.borrow().is_some() {
+                    if self.player.borrow().is_some() || self.layout.borrow().is_some() {
                         self.redraw();
                     }
                     None
