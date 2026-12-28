@@ -558,6 +558,13 @@ impl Window {
             self.redraw();
             return;
         }
+        // A locked PDF stands large in front: what is typed can only be its password.
+        if self.looking && unit > 32 && self.zones.borrow().iter().any(|z| z.hot == Hot::KeyField) {
+            self.focus(Some(Which::Key));
+            self.pdf_key.char(unit);
+            self.redraw();
+            return;
+        }
         let now = ticks();
         if now - self.typed_at > 1000 {
             self.typed.clear();

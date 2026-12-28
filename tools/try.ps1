@@ -151,7 +151,7 @@ Keys "report" 1500; Keys " " 3500; Shot "real-look-pdf"; Keys "{DOWN}" 2500; Sho
 Keys "logo" 1500; Keys " " 3500; Shot "real-look-ai"; Keys "{ESC}" 1500
 Keys "cover" 1500; Keys " " 3500; Shot "real-look-psd"; Keys "{ESC}" 1500
 Keys "poster" 1500; Keys " " 3500; Shot "real-look-psd-tall"; Keys "{ESC}" 1500
-Keys "locked" 1500; Keys " " 3500; Shot "real-look-locked"; Click 470 465 500; Keys "wrong{ENTER}" 3000; Shot "real-look-wrong"; Click 470 465 500; Keys "kept" 300; Shot "real-look-typing"; Keys "{ENTER}" 3500; Shot "real-look-unlocked"; Keys "{ESC}" 1500
+Keys "locked" 1500; Keys " " 3500; Shot "real-look-locked"; Keys "wrong{ENTER}" 3000; Shot "real-look-wrong"; Click 475 431 500; Keys "kept" 300; Shot "real-look-typing"; Keys "{ENTER}" 3500; Shot "real-look-unlocked"; Keys "{ESC}" 1500
 # A Word file, made here from the one page that matters.
 $doc = "C:\Real\made\word"; New-Item -ItemType Directory -Force $doc | Out-Null
 [IO.File]::WriteAllText("$doc\document.xml", '<w:document><w:body><w:p><w:r><w:t>An offer for the new shop</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>Three signs, two windows and a menu, ready in four weeks.</w:t></w:r></w:p></w:body></w:document>')
