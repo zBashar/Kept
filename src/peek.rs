@@ -138,10 +138,15 @@ impl Window {
     }
 
     /// The file itself in this room. Answers its dimensions and colours where it is a picture.
-    pub(crate) fn paint_peek(&self, path: &str, item: &Item, r: Rect, size: f32) -> (String, Vec<u32>) {
+    pub(crate) fn paint_peek(&self, path: &str, item: &Item, mut r: Rect, size: f32) -> (String, Vec<u32>) {
         // A file that lies only in the cloud is not fetched just to be looked at.
         if !item.folder() && r.h() > 120. && !item.in_cloud() && crate::layout::shows(&item.name) {
+            // Its window lies on Kept's: in the large look it leaves room for the buttons and for the small "i".
+            r = if self.looking { rect(r.l, r.t + 16., r.r, r.b - 18.) } else { r };
             self.want_layout(path, r);
+            if self.layout.borrow().as_ref().is_some_and(|l| l.shown(path)) {
+                return Default::default();
+            }
         }
         if !item.folder() && is_words(&item.name) && !item.in_cloud() {
             self.paint_words(path, item, r);

@@ -97,6 +97,11 @@ impl Layout {
         Some(Layout { path: path.into(), screen, told, sizes, placed: Default::default() })
     }
 
+    /// It stands there: nothing needs to be painted below it.
+    pub fn shown(&self, path: &str) -> bool {
+        self.path == path && self.placed.get()[..2] != [0, 0] && self.told.ready.load(Relaxed)
+    }
+
     fn place(&self, r: [i32; 4], owner: HWND) {
         let before = self.placed.get();
         if before[2..] != r[2..] {

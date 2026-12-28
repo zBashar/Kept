@@ -142,7 +142,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Open in Terminal", "فتح في الطرفية"),
     ("Two windows side by side", "نافذتان متجاورتان"),
     ("A ZIP can only be looked into and copied from. To change what is in it, unpack it first.", "ملف ZIP يُفتح للاطلاع والنسخ منه فقط. لتغيير محتواه فكّ ضغطه أولًا."),
-    ("Copied {} out of the ZIP. Paste it where you want it.", "نُسخ {} من ملف ZIP. الصقه حيث تريد."),
+    ("Copied {} out of the archive. Paste it where you want it.", "نُسخ {} من الأرشيف. الصقه حيث تريد."),
     ("Stopped", "أُوقف"),
     ("Open", "فتح"),
     ("Columns", "أعمدة"),

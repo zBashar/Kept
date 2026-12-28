@@ -2222,7 +2222,7 @@ impl Window {
                 self.later(move |h| crate::drop::hand_over(h, &paths));
             } else if !a.made.is_empty() {
                 let good = shell::put_files(&a.made, false);
-                self.say(&if good { trf(if a.job.paths.first().is_some_and(|p| crate::ftp::is(p)) { "Copied {} from the server. Paste it where you want it." } else { "Copied {} out of the ZIP. Paste it where you want it." }, &[&a.made.len().to_string()]) } else { tr("The clipboard is in use by another program. Try again.").to_string() }, good);
+                self.say(&if good { trf(if a.job.paths.first().is_some_and(|p| crate::ftp::is(p)) { "Copied {} from the server. Paste it where you want it." } else { "Copied {} out of the archive. Paste it where you want it." }, &[&a.made.len().to_string()]) } else { tr("The clipboard is in use by another program. Try again.").to_string() }, good);
             }
             return;
         }
