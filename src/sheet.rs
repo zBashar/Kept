@@ -234,6 +234,12 @@ impl Window {
                 (a.settings.seen, a.settings.offered) = (true, true);
                 a.settings.save();
             }
+            // Kept has a new icon: Windows is told once, so that the taskbar and the Start menu let go of the old one.
+            if a.settings.icon < 2 {
+                a.settings.icon = 2;
+                a.settings.save();
+                unsafe { windows::Win32::UI::Shell::SHChangeNotify(windows::Win32::UI::Shell::SHCNE_ASSOCCHANGED, windows::Win32::UI::Shell::SHCNF_IDLIST, None, None) }
+            }
             first
         };
         let updated = {

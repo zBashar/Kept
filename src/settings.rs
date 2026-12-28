@@ -68,6 +68,8 @@ pub struct Settings {
     pub seen: bool,
     /// A copy from before Kept took the place of File Explorer by itself was given that once.
     pub offered: bool,
+    /// Which of Kept's own icons Windows was last told about: it keeps old ones in a store of its own.
+    pub icon: u8,
     /// Yes or no to Kept in place of File Explorer was said in the installer: the first start changes nothing.
     pub chosen: bool,
     /// Kept started again for an update that was asked for in the settings: they open again, on the same page.
@@ -141,6 +143,7 @@ impl Settings {
             details: false,
             seen: false,
             offered: false,
+            icon: 0,
             chosen: false,
             after_update: false,
             win_e: false,
@@ -188,6 +191,7 @@ impl Settings {
                 "details" => s.details = n != 0,
                 "seen" => s.seen = n != 0,
                 "offered" => s.offered = n != 0,
+                "icon" => s.icon = n.clamp(0, 255) as u8,
                 "chosen" => s.chosen = n != 0,
                 "afterupdate" => s.after_update = n != 0,
                 "wine" => s.win_e = n != 0,
@@ -306,6 +310,7 @@ impl Settings {
         put("details", on(self.details));
         put("seen", on(self.seen));
         put("offered", on(self.offered));
+        put("icon", &self.icon.to_string());
         put("chosen", on(self.chosen));
         if self.after_update {
             put("afterupdate", "1");
