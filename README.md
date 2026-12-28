@@ -6,7 +6,17 @@
 half a second, and the whole PC is searched while you type. It keeps the layout and the shortcuts you already know, then adds what was
 missing: previews, tags, two windows side by side, ZIP and RAR files that open like folders, and a look you choose yourself. Written in Rust. One small installer, no account.
 
-[Get it](#get-it) · [Highlights](#highlights) · [Everything it does](#everything-it-does) · [How fast](#how-fast-it-is) · [In place of File Explorer](#in-place-of-file-explorer) · [Good to know](#good-to-know) · [Build it](#build-it) · [More tools](#more-tools)
+[What it is](#what-kept-is-and-why-you-would-want-it) · [Get it](#get-it) · [Highlights](#highlights) · [Everything it does](#everything-it-does) · [How fast](#how-fast-it-is) · [In place of File Explorer](#in-place-of-file-explorer) · [Good to know](#good-to-know) · [Build it](#build-it) · [More tools](#more-tools)
+
+## What Kept is, and why you would want it
+
+Kept is a file explorer for Windows, built to be fast. It can stand in place of File Explorer: with one switch, folders, Windows+E and the folder button on the taskbar open Kept, and turning the switch off puts everything back as it was. It is free and asks for no account.
+
+**Fast, and familiar.** Kept keeps the layout and the shortcuts you already know, so there is nothing to learn. What changes is the waiting. In our measurements the window is there in about a tenth of a second, a folder with thousands of files is ready in about half a second, and the whole PC is searched while you type, without waiting for Windows to index anything.
+
+**What File Explorer lacks.** Press Space to see a picture, a whole PDF, a text file, sound or video without opening it. PDF, Illustrator and Photoshop files show their first page as the icon. Give files a colour tag and find them with one click. Put two windows side by side with one shortcut. ZIP, 7z and RAR files open like folders. Group and sort, undo and redo, rename many files at once, and send a file to your phone by scanning a code.
+
+**Make it yours.** Choose from ten whole looks, from Windows and Mac to Glass and Kashkool, light or dark, then add your own colours, fonts and folder designs. Kept works in English and Arabic, laid out from right to left where it should be. It can also be the Open and Save window of your other programs.
 
 ## Get it
 
