@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 /// An icon or a thumbnail, as pixels.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Picture {
     pub key: String,
     pub width: i32,

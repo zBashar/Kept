@@ -30,7 +30,7 @@ pub enum What {
 pub struct Answer {
     pub what: What,
     pub version: String,
-    /// Someone pressed "Look for updates" and waits for an answer.
+    /// Someone pressed "Check for updates" and waits for an answer.
     pub asked: bool,
 }
 
@@ -194,12 +194,20 @@ pub fn begin_installed(tests: bool) {
 
 /// Looks for an update of an installed copy. When someone asked, the installer's task is started now and given a
 /// while; otherwise only what that task did by itself is noticed.
-fn look_installed(asked: bool) -> What {
+fn look_installed(asked: bool, places: &[String]) -> What {
     let changed = || started_as().is_some() && own_file().is_some_and(|now| Some(now) != started_as());
     if changed() {
         return What::Ready;
     }
     if !asked {
+        return What::Latest;
+    }
+    // Asked here first: the task says nothing about there being no connection, and takes its time when nothing is new.
+    let offers: Vec<String> = places.iter().filter_map(|p| fetch(&format!("{p}/kept.json"), 4096)).map(|a| value(&String::from_utf8_lossy(&a), "version")).collect();
+    if offers.is_empty() {
+        return What::Unreachable;
+    }
+    if !offers.iter().any(|v| newer(v, crate::VERSION)) {
         return What::Latest;
     }
     use std::os::windows::process::CommandExt;
@@ -218,7 +226,7 @@ fn look_installed(asked: bool) -> What {
         if changed() {
             return What::Ready;
         }
-        // Nothing after half a minute and the task is done: there was nothing new.
+        // Nothing after half a minute and the task is done: it did not work.
         if second >= 30 && second % 5 == 0 {
             let still = std::process::Command::new("schtasks.exe").args(["/query", "/tn", "Kept update", "/fo", "csv", "/nh"]).creation_flags(0x0800_0000).output();
             if still.is_ok_and(|o| !String::from_utf8_lossy(&o.stdout).contains("Running")) {
@@ -226,7 +234,7 @@ fn look_installed(asked: bool) -> What {
             }
         }
     }
-    if changed() { What::Ready } else { What::Latest }
+    if changed() { What::Ready } else { What::Blocked }
 }
 
 pub fn sweep_old_versions() {
@@ -261,7 +269,7 @@ pub fn look(window: Win, message: u32, tests: bool, asked: bool) {
         }
         if installed() {
             SIZE.store(0, Ordering::Relaxed);
-            let what = look_installed(asked);
+            let what = look_installed(asked, &places);
             BUSY.store(false, Ordering::Relaxed);
             STAGE.store(0, Ordering::Relaxed);
             return window.send(message, 0, Answer { what, version: String::new(), asked });

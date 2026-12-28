@@ -98,7 +98,7 @@ fn choose(h: HWND, lines: Vec<Line>, at: POINT) {
 fn colors(first: u32, none: &str, now: Option<u32>) -> Vec<Line> {
     let mut lines = vec![check(first, none, now.is_none()), gap()];
     let known = FOLDER_COLORS.iter().any(|c| Some(c.1) == now);
-    lines.extend(FOLDER_COLORS.iter().enumerate().map(|(i, c)| check(first + 1 + i as u32, tr(c.0), Some(c.1) == now)));
+    lines.extend(FOLDER_COLORS.iter().enumerate().map(|(i, c)| check(first + 1 + i as u32, tr(c.0), Some(c.1) == now).dot(c.1)));
     lines.extend([gap(), check(first + 10, tr("Another colour\u{2026}"), now.is_some() && !known)]);
     lines
 }
@@ -292,7 +292,7 @@ impl Window {
             check(REPLACE, tr("Use Kept in place of File Explorer"), explorer::is_on()),
             check(FIND, tr("Keep a list of this PC for instant search"), a.settings.find),
             gap(),
-            line(UPDATE, tr("Look for updates")),
+            line(UPDATE, tr("Check for updates")),
             check(TESTS, tr("Test versions"), a.settings.tests),
             line(0, &format!("{} {}", crate::NAME, crate::VERSION)).when(false),
         ];
@@ -499,6 +499,7 @@ impl Window {
         {
             let a = app();
             let folders = !t.drives() && !paths.is_empty() && t.items.iter().filter(|i| i.selected).all(|i| i.folder());
+            let files = !t.items.iter().any(|i| i.selected && i.folder());
             if let ([one], true) = (&paths[..], folders || t.drives()) {
                 let pinned = a.settings.pins.iter().any(|p| same_path(p, one));
                 extras.extend([line(OPEN_TAB, tr("Open in new tab")), line(OPEN_WINDOW, tr("Open in new window"))]);
@@ -508,29 +509,29 @@ impl Window {
                 let now = a.settings.colors.get(&key(&paths[0])).copied();
                 extras.push(Line { text: tr("Folder colour").into(), below: colors(COLOR, tr("As Windows"), now), ..Default::default() });
             }
-            if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::convert::KINDS.contains(&extension(p).as_str()) && !is_folder(p)) {
+            if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::convert::KINDS.contains(&extension(p).as_str()) && files) {
                 let kinds = ["PNG", "JPG", "WebP", tr("PDF, one page for each")].iter().enumerate().map(|(i, k)| line(CONVERT + i as u32, k)).collect();
                 extras.push(Line { text: tr("Convert to").into(), below: kinds, ..Default::default() });
             }
-            if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::sound::KINDS.contains(&extension(p).as_str()) && !is_folder(p)) {
+            if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::sound::KINDS.contains(&extension(p).as_str()) && files) {
                 extras.push(line(SOUND, tr("Save the sound as M4A")));
             }
             if !t.drives() && !paths.is_empty() {
-                if paths.iter().all(|p| crate::archive::KINDS.contains(&extension(p).as_str()) && !is_folder(p)) {
+                if paths.iter().all(|p| crate::archive::KINDS.contains(&extension(p).as_str()) && files) {
                     extras.push(line(UNPACK, if paths.len() == 1 { tr("Unpack into a folder") } else { tr("Unpack each into a folder") }));
                 }
                 extras.push(Line { text: tr("Pack into").into(), below: vec![line(PACK, "ZIP"), line(PACK + 1, "7z")], ..Default::default() });
             }
             if !t.drives() && !paths.is_empty() {
                 let has = |bit: usize| paths.iter().all(|p| a.settings.tags.get(&key(p)).is_some_and(|t| t.0 & 1 << bit != 0));
-                let mut tags: Vec<Line> = crate::look::TAGS.iter().enumerate().map(|(i, t)| check(TAG + i as u32, tr(t.0), has(i))).collect();
+                let mut tags: Vec<Line> = crate::look::TAGS.iter().enumerate().map(|(i, t)| check(TAG + i as u32, tr(t.0), has(i)).dot(t.1)).collect();
                 tags.extend([gap(), line(TAG + 7, tr("No tags"))]);
                 extras.push(Line { text: tr("Tags").into(), below: tags, ..Default::default() });
             }
             if !t.drives() && t.query.is_empty() {
                 extras.push(line(SHARE, if paths.is_empty() { tr("Receive from a phone\u{2026}") } else { tr("Send to a phone\u{2026}") }));
             }
-            if paths.len() == 2 && t.query.is_empty() && !t.packed && paths.iter().all(|p| is_folder(p)) {
+            if paths.len() == 2 && t.query.is_empty() && !t.packed && folders {
                 extras.push(line(COMPARE, tr("Compare these two folders")));
             }
             if !paths.is_empty() && !t.query.is_empty() {

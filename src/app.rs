@@ -24,6 +24,7 @@ pub const WM_UPDATED: u32 = WM_APP + 6; // update::Answer
 pub const WM_OPEN: u32 = WM_APP + 7; // Request
 pub const WM_SIZED: u32 = WM_APP + 8; // files::Sizes
 pub const WM_DEFAULT: u32 = WM_APP + 11; // w: 1 Kept in place of File Explorer, 0 not; asked by `--default`
+pub const WM_FOUND: u32 = WM_APP + 12; // window::Found
 pub const WM_SCROLLTO: u32 = WM_APP + 10; // which: how far down a program wants the files, see describe.rs
 
 /// Someone wants to see these. "" is This PC.

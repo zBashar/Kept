@@ -13,17 +13,21 @@ const WORDS: [&str; 40] = [
     ".ps1", ".srt", ".vtt", ".sql", ".cfg", ".conf", ".gitignore", ".env", ".tex", ".rtf",
 ];
 
-/// A text file that is previewed: all of it, cut into lines that fit the room.
+/// A text file that is previewed: all of it, cut into lines that fit the room. A thread reads and cuts it.
 #[derive(Default)]
 pub struct Words {
     pub key: String,
-    pub all: String,
     pub lines: Vec<String>,
-    /// How many letters fit in a line, for which `lines` was cut.
+    /// How many letters fit in a line, for which `lines` was cut. 0: nothing has come yet.
     pub fit: usize,
+    /// What was asked for last.
+    pub asked: usize,
     pub scroll: f32,
     pub cut: bool,
 }
+
+/// What the threads have read, each with the file it is of and how many letters fit in its lines.
+static READ: Mutex<Vec<(String, usize, Vec<String>)>> = Mutex::new(Vec::new());
 
 /// A text file, whatever way its letters are stored. Up to 8 MB of it, which is far more than anyone scrolls through.
 pub fn words_of(path: &str) -> String {
@@ -76,20 +80,39 @@ impl Window {
         let key = format!("{path}|{}|{}", item.modified, item.size);
         let mut w = self.peek_words.borrow_mut();
         if w.key != key {
-            let all = words_of(path);
-            *w = Words { key, cut: item.size > 8 << 20, all, ..Default::default() };
+            *w = Words { key: key.clone(), cut: item.size > 8 << 20, ..Default::default() };
         }
         c.fill(r, look.field, look.radius);
         c.stroke(r, look.field_line, look.radius, 1.);
         let inner = r.inset(14., 10.);
-        if w.all.trim().is_empty() {
-            c.text_in(tr("This file is empty"), inner, Font::Small, look.faint, Align::Center, false);
-            return;
-        }
         let fit = (inner.w() / (c.measure("abcdefghij klmnopqrst", Font::Small) / 21.) * 0.94) as usize;
-        if w.fit != fit {
-            w.lines = lines_of(&w.all, fit);
-            w.fit = fit;
+        if let Ok(mut read) = READ.lock() {
+            for (of, fit, lines) in read.drain(..) {
+                if of == key {
+                    (w.fit, w.lines) = (fit, lines);
+                }
+            }
+        }
+        if w.asked != fit {
+            // While a new one is cut for another width, the old lines stay.
+            w.asked = fit;
+            let (path, key, window) = (path.to_string(), key.clone(), self.win());
+            std::thread::spawn(move || {
+                let all = words_of(&path);
+                let lines = if all.trim().is_empty() { Vec::new() } else { lines_of(&all, fit) };
+                if let Ok(mut read) = READ.lock() {
+                    read.push((key, fit, lines));
+                }
+                unsafe { _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(window.hwnd()), None, false) }
+            });
+        }
+        if w.lines.is_empty() {
+            if w.fit > 0 {
+                c.text_in(tr("This file is empty"), inner, Font::Small, look.faint, Align::Center, false);
+            } else if item.size > 1 << 20 || far(path) {
+                c.text_in(tr("Loading\u{2026}"), inner, Font::Small, look.faint, Align::Center, false);
+            }
+            return;
         }
         const ROW: f32 = 18.;
         let tall = w.lines.len() as f32 * ROW + if w.cut { 30. } else { 0. };

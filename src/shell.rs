@@ -1,5 +1,6 @@
 //! The parts of Windows that other programs plug into: the clipboard, the right-click menu, opening files.
 use crate::base::*;
+use crate::entries::{self, About, Entry};
 use std::cell::RefCell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::*;
@@ -9,7 +10,6 @@ use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::{MK_LBUTTON};
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -293,7 +293,7 @@ pub fn link_target(path: &str) -> Option<String> {
     }
 }
 
-fn folder_object(path: &str) -> Option<IShellFolder> {
+pub(crate) fn folder_object(path: &str) -> Option<IShellFolder> {
     unsafe { crate::jobs::item_at(path)?.BindToHandler(None, &BHID_SFObject).ok() }
 }
 
@@ -312,29 +312,7 @@ pub fn drop_with_windows(window: HWND, data: &IDataObject, folder: &str) -> bool
     }
 }
 
-// ---------------------------------------------------------------- the right-click menu
-
-// Only while a menu is showing: its submenus are drawn and filled through messages.
-thread_local!(static OPEN: RefCell<Option<IContextMenu>> = const { RefCell::new(None) });
-
-pub fn menu_message(message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
-    if !matches!(message, WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR) {
-        return None;
-    }
-    let menu = OPEN.with_borrow(|m| m.clone())?;
-    unsafe {
-        if let Ok(m) = menu.cast::<IContextMenu3>() {
-            let mut result = LRESULT(0);
-            return m.HandleMenuMsg2(message, w, l, Some(&mut result)).ok().map(|_| result);
-        }
-        if message != WM_MENUCHAR
-            && let Ok(m) = menu.cast::<IContextMenu2>()
-        {
-            return m.HandleMenuMsg(message, w, l).ok().map(|_| LRESULT(if message == WM_INITMENUPOPUP { 0 } else { 1 }));
-        }
-    }
-    None
-}
+// ---------------------------------------------------------------- the menus
 
 pub enum Choice {
     Nothing,
@@ -354,6 +332,8 @@ pub struct Line {
     pub below: Vec<Line>,
     /// The name of one of our tools, whose logo stands in front.
     pub logo: String,
+    /// A colour the line stands for.
+    pub dot: Option<u32>,
 }
 pub fn line(id: u32, text: &str) -> Line {
     Line { id, text: text.into(), ..Default::default() }
@@ -369,39 +349,14 @@ impl Line {
         self.off = !on;
         self
     }
-}
-
-pub fn build(lines: &[Line]) -> HMENU {
-    unsafe {
-        let menu = CreatePopupMenu().unwrap_or_default();
-        for l in lines {
-            let mut flags = MF_STRING;
-            if l.checked {
-                flags |= MF_CHECKED;
-            }
-            if l.off {
-                flags |= MF_GRAYED;
-            }
-            if l.text.is_empty() {
-                _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            } else if l.below.is_empty() {
-                _ = AppendMenuW(menu, flags, l.id as usize, &h(&l.text.replace('&', "&&")));
-            } else {
-                _ = AppendMenuW(menu, flags | MF_POPUP, build(&l.below).0 as usize, &h(&l.text));
-            }
-            if !l.logo.is_empty()
-                && let Some(bitmap) = crate::logos::for_menu(&l.logo)
-            {
-                let about = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_BITMAP, hbmpItem: bitmap, ..Default::default() };
-                _ = SetMenuItemInfoW(menu, GetMenuItemCount(Some(menu)) as u32 - 1, true, &about);
-            }
-        }
-        menu
+    pub fn dot(mut self, color: u32) -> Line {
+        self.dot = Some(color);
+        self
     }
 }
 
-/// The menus of Windows (ours are built from them, and the right-click menu of files is Windows' own) are dark when
-/// Kept is dark and light when it is light, whatever Windows itself is set to. Windows keeps this door without a
+/// The menus that Windows itself shows over Kept, such as the one of a text field, are dark when Kept is dark and
+/// light when it is light, whatever Windows itself is set to. Windows keeps this door without a
 /// name: numbers 135 and 136 of uxtheme.dll, there since Windows 10 of 2019. Where they are missing, nothing happens.
 pub fn menus_dark(dark: bool) {
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -415,72 +370,26 @@ pub fn menus_dark(dark: bool) {
     }
 }
 
+/// Shows a menu and answers with the line that was chosen, 0 for none.
 pub fn popup(window: HWND, lines: &[Line], at: POINT) -> u32 {
-    unsafe {
-        let menu = build(lines);
-        let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0 | if crate::words::arabic() { (TPM_LAYOUTRTL | TPM_RIGHTALIGN).0 } else { 0 }, at.x, at.y, window, None);
-        _ = DestroyMenu(menu);
-        id.0 as u32
-    }
+    crate::menu::track(window, lines.iter().map(Entry::of).collect(), at, None)
 }
 
-const FIRST: u32 = 5000;
-
-/// The right-click menu of Windows, with everything other programs add to it, below the lines of our own.
+/// The right-click menu of files, or of a folder: our own lines, and below them everything Windows and other programs
+/// offer.
 pub fn context_menu(window: HWND, at: POINT, folder: &str, paths: &[String], extras: &[Line]) -> Choice {
-    unsafe {
-        let theirs: Option<IContextMenu> =
-            if paths.is_empty() { folder_object(folder).and_then(|f| f.CreateViewObject(window).ok()) } else { items(paths).and_then(|i| i.BindToHandler(None, &BHID_SFUIObject).ok()) };
-        let menu = build(extras);
-        if let Some(theirs) = &theirs {
-            if !extras.is_empty() {
-                _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            }
-            let mut flags = CMF_NORMAL;
-            if GetKeyState(VK_SHIFT.0 as i32) < 0 {
-                flags |= CMF_EXTENDEDVERBS;
-            }
-            if !paths.is_empty() {
-                flags |= CMF_CANRENAME | CMF_ITEMMENU;
-            }
-            _ = theirs.QueryContextMenu(menu, GetMenuItemCount(Some(menu)) as u32, FIRST, 0x7FFF, flags);
-        }
-        OPEN.with_borrow_mut(|o| *o = theirs.clone());
-        _ = SetForegroundWindow(window);
-        let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0 | if crate::words::arabic() { (TPM_LAYOUTRTL | TPM_RIGHTALIGN).0 } else { 0 }, at.x, at.y, window, None).0 as u32;
-        let mut choice = if id > 0 && id < FIRST { Choice::Ours(id) } else { Choice::Nothing };
-        if id >= FIRST
-            && let Some(theirs) = theirs
-        {
-            let mut name = [0u16; 128];
-            let known = theirs.GetCommandString((id - FIRST) as usize, GCS_VERBW, None, PSTR(name.as_mut_ptr() as *mut u8), 128).is_ok();
-            let verb = if known { text(&name).to_lowercase() } else { String::new() };
-            if ["rename", "delete", "cut", "copy", "paste", "open", "properties", "undo", "redo"].contains(&verb.as_str()) {
-                choice = Choice::Verb(verb);
-            } else {
-                let place = h(folder);
-                let mut call = CMINVOKECOMMANDINFOEX {
-                    cbSize: size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-                    fMask: SEE_MASK_UNICODE | CMIC_MASK_PTINVOKE | SEE_MASK_ASYNCOK,
-                    hwnd: window,
-                    lpVerb: PCSTR((id - FIRST) as usize as *const u8),
-                    lpVerbW: PCWSTR((id - FIRST) as usize as *const u16),
-                    lpDirectoryW: PCWSTR(place.as_ptr()),
-                    nShow: SW_SHOWNORMAL.0,
-                    ptInvoke: at,
-                    ..Default::default()
-                };
-                if GetKeyState(VK_CONTROL.0 as i32) < 0 {
-                    call.fMask |= CMIC_MASK_CONTROL_DOWN;
-                }
-                if GetKeyState(VK_SHIFT.0 as i32) < 0 {
-                    call.fMask |= CMIC_MASK_SHIFT_DOWN;
-                }
-                _ = theirs.InvokeCommand(&call as *const _ as *const CMINVOKECOMMANDINFO);
-            }
-        }
-        OPEN.with_borrow_mut(|o| *o = None);
-        _ = DestroyMenu(menu);
-        choice
+    let about = About { folder: folder.into(), paths: paths.to_vec() };
+    let id = crate::menu::track(window, extras.iter().map(Entry::of).collect(), at, Some(about));
+    if id == 0 {
+        return Choice::Nothing;
     }
+    if id < entries::FIRST {
+        return Choice::Ours(id);
+    }
+    let verb = entries::verb(id);
+    if ["rename", "delete", "cut", "copy", "paste", "open", "properties", "undo", "redo"].contains(&verb.as_str()) {
+        return Choice::Verb(verb);
+    }
+    entries::carry_out(id, window, folder, at);
+    Choice::Nothing
 }

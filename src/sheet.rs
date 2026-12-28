@@ -25,6 +25,8 @@ const WIDE: f32 = 420.;
 pub(crate) const SLIDE_SHEET: usize = 9000;
 const SLIDE_SWITCH: usize = 9100;
 const HEAD: f32 = 96.;
+/// The room of the version and its button, under every page.
+const FOOT: f32 = 56.;
 
 // What can be pressed, by number.
 const CLOSE: usize = 1;
@@ -205,25 +207,6 @@ impl Pen<'_> {
         self.y += 30. + 16.;
     }
 
-    /// How far something is. With no number it only shows that work is going on.
-    fn bar(&mut self, done: Option<f32>, words: &str) {
-        let (c, look) = (&self.w.canvas, &self.w.look);
-        self.y -= 6.;
-        c.text(words, rect(self.l, self.y, self.r, self.y + 20.), Font::Small, look.dim);
-        let track = rect(self.l, self.y + 24., self.r, self.y + 30.);
-        c.fill(track, look.field, 3.);
-        let filled = match done {
-            Some(part) => rect(track.l, track.t, track.l + track.w() * part.clamp(0.02, 1.), track.b),
-            None => {
-                // A piece that wanders from one end to the other.
-                let at = (crate::base::ticks() % 1400) as f32 / 1400. * (track.w() + 90.) - 90.;
-                rect((track.l + at).max(track.l), track.t, (track.l + at + 90.).min(track.r), track.b)
-            }
-        };
-        c.fill(filled, look.accent, 3.);
-        self.y += 30. + 18.;
-    }
-
     /// Words only, for what cannot be set but should be known.
     fn note(&mut self, title: &str, about: &str) {
         self.y += self.words(title, about, self.r) + 10.;
@@ -295,7 +278,7 @@ impl Window {
     }
 
     pub fn scroll_sheet(&mut self, by: f32) {
-        let room = self.height - TITLE - HEAD - self.sheet_gap();
+        let room = self.height - TITLE - HEAD - FOOT - self.sheet_gap();
         if let Some(s) = &mut self.sheet {
             s.scroll = (s.scroll + by).clamp(0., (s.tall.get() - room).max(0.));
         }
@@ -341,6 +324,7 @@ impl Window {
             c.line(dot(all.l + 0.5, all.t), dot(all.l + 0.5, all.b), look.panel_line, 1.);
         }
         let (l, r) = (all.l + 20., all.r - 20.);
+        let all = rect(all.l, all.t, all.r, all.b - FOOT);
 
         let (settings, on) = {
             let a = app();
@@ -438,18 +422,7 @@ impl Window {
                 p.action(KEYS, tr("Your own shortcuts"), tr("A text file with one line for each shortcut, such as F9 = Open: C:\\Work."), tr("Open the list"));
             }
             _ => {
-                p.heading(&format!("{} {}", crate::NAME, crate::VERSION));
-                p.action(UPDATE, tr("Updates"), tr("Kept looks for a new version by itself. This looks right now."), if self.updating { tr("Checking…") } else if !self.update_said.is_empty() { tr(self.update_said) } else { tr("Check for updates") });
-                if self.updating {
-                    use std::sync::atomic::Ordering::Relaxed;
-                    let (got, size) = (crate::update::GOT.load(Relaxed) as f32, crate::update::SIZE.load(Relaxed) as f32);
-                    match crate::update::STAGE.load(Relaxed) {
-                        2 if size > 0. => p.bar(Some(got / size), &trf("Downloading the new version… {}%", &[&((got / size * 100.) as u32).to_string()])),
-                        2 => p.bar(None, tr("Downloading the new version…")),
-                        3 => p.bar(Some(1.), tr("Putting it in place…")),
-                        _ => p.bar(None, tr("Looking for a new version…")),
-                    }
-                }
+                p.y += 8.;
                 p.toggle(TESTS, tr("Test versions"), tr("Get changes early, before they are released to everyone. They can have rough edges."), settings.tests);
                 p.note(tr("Privacy"), tr("Kept is free. It collects nothing about you, and only asks GitHub whether there is a new version."));
                 // The one place where giving is mentioned: last on the last page, and nowhere else.
@@ -468,8 +441,54 @@ impl Window {
             x = self.pill(Hot::Set, PAGE + i, tr(name), x, all.t + 56., sheet.page == i, "") + 6.;
         }
         c.line(dot(all.l, top - 0.5), dot(all.r, top - 0.5), look.split, 1.);
+        self.paint_version(l, r, rect(all.l, all.b, all.r, all.b + FOOT));
         if shown < 1. && !self.lively {
             c.unveil();
+        }
+    }
+
+    /// Under every page: the version, what is known about a newer one, and the button that looks.
+    fn paint_version(&self, l: f32, r: f32, all: Rect) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (c, look, busy, middle) = (&self.canvas, &self.look, self.updating, (all.t + all.b) / 2.);
+        c.line(dot(all.l, all.t + 0.5), dot(all.r, all.t + 0.5), look.line, 1.);
+        let label = if app().update.is_some() { tr("Restart to update") } else { tr("Check for updates") };
+        let button = rect(r - c.measure(label, Font::Body) - 28., middle - 15., r, middle + 15.);
+        let version = format!("{} {}", crate::NAME, crate::VERSION);
+        let words = button.l - 12.;
+        let (got, size) = (crate::update::GOT.load(Relaxed) as f32, crate::update::SIZE.load(Relaxed) as f32);
+        let said = match (busy, crate::update::STAGE.load(Relaxed)) {
+            (true, 2) if size > 0. => trf("Downloading the new version\u{2026} {}%", &[&((got / size * 100.) as u32).to_string()]),
+            (true, 2) => tr("Downloading the new version\u{2026}").into(),
+            (true, 3) => tr("Putting it in place\u{2026}").into(),
+            (true, _) => tr("Checking\u{2026}").into(),
+            _ if app().update.is_some() => tr("A new version is ready").into(),
+            _ => tr(self.update_said).to_string(),
+        };
+        if said.is_empty() {
+            c.text(&version, rect(l, all.t, words, all.b), Font::Body, look.text);
+        } else {
+            c.text(&version, rect(l, middle - 19., words, middle + 1.), Font::Body, look.text);
+            let mut x = l;
+            if busy {
+                // Eight dots in a ring, each brighter in its turn, for as long as the look goes on.
+                let (at, turn) = (dot(c.flip_x(l + 7.), middle + 10.), crate::base::ticks() % 1000);
+                for i in 0..8 {
+                    let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                    let bright = (i as f32 / 8. - turn as f32 / 1000.).rem_euclid(1.);
+                    c.circle(dot(at.x + a.sin() * 5.5, at.y - a.cos() * 5.5), 1.2, alpha(look.text, 0.15 + 0.75 * bright));
+                }
+                x += 20.;
+            }
+            c.text(&said, rect(x, middle + 2., words, middle + 18.), Font::Small, look.dim);
+        }
+        let held = !busy && self.held(Hot::Set, UPDATE);
+        let shape = if held { crate::paint::pressed(button) } else { button };
+        c.fill(shape, if held { look.press } else if self.is(Hot::Set, UPDATE) && !busy { look.hover } else { look.field }, look.radius);
+        c.stroke(shape, look.field_line, look.radius, 1.);
+        c.text_in(label, button, Font::Body, if busy { look.faint } else { look.text }, Align::Center, false);
+        if !busy {
+            self.add(Hot::Set, button, UPDATE, "");
         }
     }
 
@@ -627,6 +646,7 @@ impl Window {
                 self.go(&folder);
             }
             KEYS => self.command(menus::KEYS),
+            UPDATE if app().update.is_some() => self.later(|_| crate::app::restart(false)),
             UPDATE => self.command(menus::UPDATE),
             DONATE => _ = crate::shell::open_with(Some(self.hwnd), None, "https://github.com/sponsors/zBashar", "", ""),
             TESTS => self.command(menus::TESTS),

@@ -13,6 +13,11 @@ public static class W {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string c, string t);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
+  // How many levels of Kept's own menu can be seen. It keeps a few of its windows ready, unseen.
+  public static int Menus() { int n = 0; IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "KeptMenu", null)) != IntPtr.Zero) if (IsWindowVisible(h)) n++; return n; }
 }
 "@
 [W]::SetProcessDPIAware() | Out-Null
@@ -66,7 +71,7 @@ $p.Refresh(); $h = $p.MainWindowHandle
 Check ($h -ne 0) "the window opens"
 [W]::MoveWindow($h, 10, 10, 1000, 690, $true) | Out-Null; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2
 Check ($p.MainWindowTitle -eq "Work - Kept") "it shows the folder: $($p.MainWindowTitle)"
-function MenuUp { for ($i = 0; $i -lt 60; $i++) { if ([W]::FindWindow("#32768", $null) -ne [IntPtr]::Zero) { Start-Sleep -Milliseconds 400; return $true }; Start-Sleep -Milliseconds 300 }; $false }
+function MenuUp { for ($i = 0; $i -lt 60; $i++) { if ([W]::Menus() -gt 0) { Start-Sleep -Milliseconds 400; return $true }; Start-Sleep -Milliseconds 300 }; $false }
 $set = "$env:LOCALAPPDATA\Kept\settings.txt"
 if ($Part -in "all", "use") {
 Shot "details"
@@ -91,6 +96,13 @@ Keys "poster 1" 800; Shot "bin"; Click 80 122 2500; Check (Test-Path "$work\Post
 Check (@(Get-Process explorer | Where-Object { $_.MainWindowTitle -like "Recycle*" }).Count -eq 0) "and no window of File Explorer opened for it"
 Keys "%{LEFT}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the Recycle Bin: $($p.MainWindowTitle)"
 Click 97 535 4000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Network - Kept") "the network opens in Kept: $($p.MainWindowTitle)"; Shot "network"; Keys "%{LEFT}" 2000; Keys "%{LEFT}" 2000
+# The first right-click on a file loads what other programs add. The menu comes at once, and the window never hangs.
+$watch = [Diagnostics.Stopwatch]::StartNew(); [W]::SetCursorPos(300, 421) | Out-Null; Start-Sleep -Milliseconds 80; [W]::mouse_event(8,0,0,0,0); [W]::mouse_event(16,0,0,0,0); $watch.Restart()
+while ([W]::Menus() -eq 0 -and $watch.ElapsedMilliseconds -lt 15000) { Start-Sleep -Milliseconds 10 }; $came = $watch.ElapsedMilliseconds; Shot "first-menu"
+$hung = $false; foreach ($n in 1..80) { if ([W]::IsHungAppWindow($h)) { $hung = $true }; Start-Sleep -Milliseconds 100 }
+Check ($came -lt 1500) "the first right-click on a file shows a menu at once ($came ms)"; Check (-not $hung) "and Kept never stops answering"; Shot "first-menu-full"
+Keys "{ESC}" 600; Check ([W]::Menus() -eq 0) "Esc closes it"
+RightClick 300 421 1200; Check ([W]::Menus() -eq 1) "it opens again"; Click 700 640 600; Check ([W]::Menus() -eq 0) "a click beside it closes it"
 # A place is taken out of the sidebar by its menu.
 RightClick 97 341 300; Check (MenuUp) "a right-click on a place of the sidebar opens its menu"; Shot "place-menu"
 # Its last line leads on to everything Windows and other programs offer for the folder.
@@ -209,9 +221,15 @@ $p.Refresh(); Check (-not $p.HasExited) "a voice message (Opus) in the big previ
 Keys "{ESC}"; Keys "poster 3" 800
 # The settings behind the gear: the sheet opens beside the files, its pages turn, Esc closes it.
 Click 934 122 0; Burst "sheet-in" 14; Start-Sleep 1; Shot "settings"; Click 690 121 1200; Shot "settings-files"; Click 750 121 1200; Shot "settings-windows"; Click 815 121 1200; Shot "settings-tools"; Click 870 121 1200; Shot "settings-about"
+# Under every page: the version and the button that looks for a newer one, which says how it went in its place.
+Click 930 660 150; Shot "update-looking"; Start-Sleep 12; Shot "update-looked"
 Click 630 121 800; [W]::mouse_event(0x0800, 0, 0, -600, 0); Start-Sleep 1; Shot "settings-down"; Keys "{ESC}" 0; Burst "sheet-out" 5; Start-Sleep 1; Shot "settings-closed"
 $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "the settings open and close"
-RightClick 420 549 4000; Shot "filemenu"; Keys "{ESC}" 500; Keys "{ESC}" 500
+RightClick 420 549 4000; Shot "filemenu"
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\menu.ps1" "$work\Poster 3.png" | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
+# Its second level, by the keys: first Kept's own, then those that Windows fills only when they open.
+Keys "t" 800; Shot "filemenu-tags"; Check ([W]::Menus() -eq 2) "a letter opens the menu below its line ($([W]::Menus()))"; Keys "{ESC}" 500
+Keys "h" 2500; Shot "filemenu-openwith"; "levels after Open with: $([W]::Menus())"; Keys "{LEFT}" 500; Keys "n" 2500; Shot "filemenu-sendto"; "levels after Send to: $([W]::Menus())"; Keys "{ESC}" 500; Keys "{ESC}" 500; Keys "{ESC}" 500
 $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 
 } else {

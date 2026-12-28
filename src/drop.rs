@@ -43,6 +43,8 @@ pub struct Target {
     paths: RefCell<Vec<String>>,
     /// The folder last looked at, and whether it is on the disk the files are on.
     checked: RefCell<(String, bool)>,
+    /// Whether only folders are held.
+    folders: std::cell::Cell<bool>,
 }
 
 // SAFETY: Windows calls a drop target only on the thread that registered it.
@@ -52,7 +54,7 @@ unsafe impl Sync for Target {}
 impl Target {
     pub fn new(window: HWND) -> Target {
         let helper = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok() };
-        Target { window, helper, paths: RefCell::default(), checked: RefCell::default() }
+        Target { window, helper, paths: RefCell::default(), checked: RefCell::default(), folders: Default::default() }
     }
 
     fn finish(&self) {
@@ -79,7 +81,7 @@ impl Target {
                 w.timer(T_HOVER, 600);
             }
             // Folders held between two rows of the sidebar are pinned there. On a row they go into that folder.
-            let slot = if at.x < w.sidebar && !paths.is_empty() && paths.iter().all(|p| is_folder(p)) { w.slot_at(at.y, z.hot == Hot::Place) } else { None };
+            let slot = if at.x < w.sidebar && !paths.is_empty() && self.folders.get() { w.slot_at(at.y, z.hot == Hot::Place) } else { None };
             if slot != w.slot {
                 w.slot = slot;
                 w.redraw();
@@ -155,7 +157,9 @@ impl Target {
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         let data = data.ok()?;
-        *self.paths.borrow_mut() = shell::paths_from(data);
+        let paths = shell::paths_from(data);
+        self.folders.set(paths.iter().all(|p| !far(p) && is_folder(p)));
+        *self.paths.borrow_mut() = paths;
         *self.checked.borrow_mut() = Default::default();
         with(self.window, |w| w.dropping = true);
         unsafe {

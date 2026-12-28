@@ -159,6 +159,31 @@ impl Window {
         self.redraw();
     }
 
+    /// The answer to an address that was typed.
+    pub fn address_found(&mut self, typed: &str, path: Option<(String, bool)>) {
+        // Something else was done in the meantime: then it stays that way.
+        if self.field != Some(Which::Address) || self.address.text() != typed {
+            return;
+        }
+        match path {
+            None => {
+                self.say(&trf("Can't find \"{}\"", &[typed]), false);
+                self.address.select_all();
+            }
+            Some((path, folder)) => {
+                self.notice.clear();
+                self.focus(None);
+                if folder {
+                    self.go(&path);
+                } else {
+                    self.go(parent(&path));
+                    self.tab_mut().pick = vec![path];
+                }
+            }
+        }
+        self.redraw();
+    }
+
     pub fn clear_search(&mut self) {
         self.search.set("", false);
         self.search_changed();
@@ -369,20 +394,20 @@ impl Window {
                             self.go(&server);
                             return true;
                         }
-                        match shell::resolve(&typed, &self.tab().path) {
-                            None => {
-                                self.say(&trf("Can't find \"{}\"", &[&typed]), false);
-                                self.address.select_all();
-                            }
-                            Some(path) => {
-                                self.focus(None);
-                                if is_folder(&path) {
-                                    self.go(&path);
-                                } else {
-                                    self.go(parent(&path));
-                                    self.tab_mut().pick = vec![path];
-                                }
-                            }
+                        let here = self.tab().path.clone();
+                        let find = move |typed: &str| shell::resolve(typed, &here).map(|p| (p.clone(), is_folder(&p)));
+                        if far(typed.trim_matches([' ', '"'])) || far(&self.tab().path) {
+                            // Another computer can take long to say whether that is there. The window goes on meanwhile.
+                            self.say(&trf("Looking for \"{}\"\u{2026}", &[&typed]), true);
+                            let window = self.win();
+                            std::thread::spawn(move || {
+                                unsafe { _ = windows::Win32::System::Ole::OleInitialize(None) }
+                                let path = find(&typed);
+                                window.send(WM_FOUND, 0, Found { typed, path });
+                            });
+                        } else {
+                            let path = find(&typed);
+                            self.address_found(&typed, path);
                         }
                     }
                 }

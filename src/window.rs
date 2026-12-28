@@ -384,6 +384,12 @@ pub struct Window {
     after: Vec<Later>,
 }
 
+/// What stands behind an address on another computer: the path, and whether it is a folder. None: nothing.
+pub struct Found {
+    pub typed: String,
+    pub path: Option<(String, bool)>,
+}
+
 /// What the window handle points to.
 struct Holder {
     window: RefCell<Option<Window>>,
@@ -492,9 +498,6 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             }
             _ => {}
         }
-        if let Some(answer) = shell::menu_message(message, w, l) {
-            return answer;
-        }
         if message == WM_GETOBJECT {
             // Works while the window is busy too, from what the last painting noted.
             return crate::describe::answer(h, w, l).unwrap_or_else(usual);
@@ -508,7 +511,7 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 }
                 WM_SIZE => holder.size.set(true),
                 WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
-                WM_LISTED | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED => _ = PostMessageW(Some(h), message, w, l),
+                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED => _ = PostMessageW(Some(h), message, w, l),
                 _ => return usual(),
             }
             return LRESULT(0);
@@ -1083,6 +1086,11 @@ impl Window {
                     self.listed(*take::<Listing>(l));
                     Some(0)
                 }
+                WM_FOUND => {
+                    let f = *take::<Found>(l);
+                    self.address_found(&f.typed, f.path);
+                    Some(0)
+                }
                 WM_SIZED => {
                     self.sized(*take::<Sizes>(l));
                     Some(0)
@@ -1191,6 +1199,7 @@ impl Window {
                     self.redraw();
                 }
                 thread_local! { static AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+                self.later(|_| crate::menu::warm());
                 let now = crate::kit::written();
                 if AT.replace(now) != now && now != 0 {
                     self.later(|_| crate::menus::restyle(|_| {}));
@@ -1307,7 +1316,8 @@ impl Window {
         if a.asked {
             self.update_said = match a.what {
                 update::What::Latest => "Up to date",
-                update::What::Unreachable | update::What::Refused | update::What::Blocked => "Try again",
+                update::What::Unreachable => "No connection to the updates. Try again later.",
+                update::What::Refused | update::What::Blocked => "It did not work. Try again later.",
                 update::What::Ready => "",
             };
             match a.what {

@@ -3,9 +3,7 @@
 use crate::pictures::Picture;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 use windows::core::Result;
 
 macro_rules! sizes {
@@ -46,19 +44,4 @@ fn decode(file: &[u8]) -> Result<Picture> {
         source.CopyPixels(std::ptr::null(), width * 4, &mut pixels)?;
         Ok(Picture { width: width as i32, height: height as i32, pixels, ..Default::default() })
     }
-}
-
-/// The same for a line of a menu. Made once and kept, because a menu does not free its pictures.
-pub fn for_menu(name: &str) -> Option<HBITMAP> {
-    static MADE: Mutex<Option<HashMap<usize, isize>>> = Mutex::new(None);
-    let p = of(name, unsafe { GetSystemMetrics(SM_CXSMICON) } * 5 / 4)?;
-    let mut made = MADE.lock().unwrap();
-    let made = made.get_or_insert_default().entry(p as *const Picture as usize).or_insert_with(|| unsafe {
-        let about = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: p.width, biHeight: -p.height, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
-        let mut bits = std::ptr::null_mut();
-        let Ok(bitmap) = CreateDIBSection(None, &about, DIB_RGB_COLORS, &mut bits, None, 0) else { return 0 };
-        std::ptr::copy_nonoverlapping(p.pixels.as_ptr(), bits as *mut u8, p.pixels.len());
-        bitmap.0 as isize
-    });
-    (*made != 0).then_some(HBITMAP(*made as *mut _))
 }

@@ -23,7 +23,7 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayPutElement};
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, PostMessageW};
+use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_MENUPOPUPSTART, GetClientRect, OBJID_CLIENT, PostMessageW};
 use windows::core::*;
 
 /// One of the large parts of a window.
@@ -51,6 +51,20 @@ pub struct Described {
     /// How far down the files are, from 0 to 100, and how much of them fits, also out of 100.
     pub scrolled: f64,
     pub fits: f64,
+    /// The lines, when the window is a menu.
+    pub lines: Vec<MenuLine>,
+}
+
+#[derive(Clone, Default)]
+pub struct MenuLine {
+    pub index: usize,
+    pub place: RECT,
+    pub name: String,
+    pub keys: String,
+    pub on: bool,
+    pub checked: bool,
+    /// Another menu opens from it.
+    pub more: bool,
 }
 
 static ASKED: AtomicBool = AtomicBool::new(false);
@@ -67,6 +81,33 @@ pub fn forget(h: HWND) {
 /// Somebody has asked, so from now on every painting notes where things are.
 pub fn asked() -> bool {
     ASKED.load(Ordering::Relaxed)
+}
+
+/// What a menu shows now and which line is chosen. None: it has closed.
+pub fn note_menu(h: HWND, what: Option<(Vec<MenuLine>, Option<usize>)>) {
+    if !asked() {
+        return;
+    }
+    if let Ok(mut known) = KNOWN.lock() {
+        let all = known.get_or_insert_default();
+        match what {
+            Some((lines, focus)) => _ = all.insert(h.0 as isize, Arc::new(Described { lines, focus, ..Default::default() })),
+            None => _ = all.remove(&(h.0 as isize)),
+        }
+    }
+}
+
+/// Tells whoever listens that a menu is there. The usual notice also reaches those who have not asked yet.
+pub fn menu_opened(h: HWND) {
+    unsafe { NotifyWinEvent(EVENT_SYSTEM_MENUPOPUPSTART, h, OBJID_CLIENT.0, 0) };
+}
+
+/// Another line is chosen: screen readers say it.
+pub fn menu_moved(h: HWND, line: Option<usize>) {
+    if let (Some(i), Some(doors)) = (line, doors()) {
+        let piece: IRawElementProviderSimple = Piece::new(h, What::Line(i)).into();
+        unsafe { _ = (doors.raise)(piece.as_raw(), UIA_AutomationFocusChangedEventId) };
+    }
 }
 
 impl Window {
@@ -136,11 +177,12 @@ impl Window {
     }
 }
 
-/// The two doors into the part of Windows that does the asking. Using them in the usual way
+/// The doors into the part of Windows that does the asking. Using them in the usual way
 /// would load it every time Kept starts.
 struct Doors {
     give: unsafe extern "system" fn(HWND, WPARAM, LPARAM, *mut c_void) -> LRESULT,
     host: unsafe extern "system" fn(HWND, *mut *mut c_void) -> HRESULT,
+    raise: unsafe extern "system" fn(*mut c_void, UIA_EVENT_ID) -> HRESULT,
 }
 
 fn doors() -> Option<&'static Doors> {
@@ -148,7 +190,7 @@ fn doors() -> Option<&'static Doors> {
     DOORS
         .get_or_init(|| unsafe {
             let core = LoadLibraryW(w!("uiautomationcore.dll")).ok()?;
-            Some(Doors { give: std::mem::transmute(GetProcAddress(core, s!("UiaReturnRawElementProvider"))?), host: std::mem::transmute(GetProcAddress(core, s!("UiaHostProviderFromHwnd"))?) })
+            Some(Doors { give: std::mem::transmute(GetProcAddress(core, s!("UiaReturnRawElementProvider"))?), host: std::mem::transmute(GetProcAddress(core, s!("UiaHostProviderFromHwnd"))?), raise: std::mem::transmute(GetProcAddress(core, s!("UiaRaiseAutomationEvent"))?) })
         })
         .as_ref()
 }
@@ -171,6 +213,8 @@ enum What {
     Area(Area),
     /// A file, by its place in the list.
     Row(usize),
+    /// A line of a menu.
+    Line(usize),
 }
 
 /// Asked on any thread, so it knows the window only by its number and never touches it.
@@ -212,6 +256,7 @@ impl Piece {
             }
             What::Area(a) => d.areas.iter().find(|x| x.0 == a).map(|x| x.1),
             What::Row(i) => d.rows.iter().find(|x| x.0 == i).map(|x| x.1),
+            What::Line(i) => d.lines.iter().find(|x| x.index == i).map(|x| x.place),
         }
     }
 
@@ -229,8 +274,14 @@ impl Piece {
                 Area::Settings => "Settings",
             })
             .to_string(),
+            What::Line(_) => self.line().map(|l| l.name).unwrap_or_default(),
             What::Row(i) => self.known().ok().and_then(|d| d.rows.iter().find(|r| r.0 == i).map(|r| r.2.clone())).unwrap_or_default(),
         }
+    }
+
+    fn line(&self) -> Option<MenuLine> {
+        let What::Line(i) = self.what else { return None };
+        self.known().ok()?.lines.iter().find(|l| l.index == i).cloned()
     }
 
     /// Asks the window to do it, when it gets to it.
@@ -267,7 +318,9 @@ impl IRawElementProviderSimple_Impl for Piece_Impl {
 
     fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
         let kind = match self.what {
+            What::Window if property == UIA_ControlTypePropertyId && self.known().is_ok_and(|d| !d.lines.is_empty()) => UIA_MenuControlTypeId,
             What::Window => return Ok(VARIANT::default()), // Windows knows about the window itself
+            What::Line(_) => UIA_MenuItemControlTypeId,
             What::Area(Area::Tabs) => UIA_TabControlTypeId,
             What::Area(Area::Navigation | Area::Tools) => UIA_ToolBarControlTypeId,
             What::Area(Area::Places | Area::Files) => UIA_ListControlTypeId,
@@ -278,10 +331,13 @@ impl IRawElementProviderSimple_Impl for Piece_Impl {
         Ok(match property {
             UIA_ControlTypePropertyId => VARIANT::from(kind.0),
             UIA_NamePropertyId => VARIANT::from(BSTR::from(self.name())),
+            UIA_IsEnabledPropertyId if matches!(self.what, What::Line(_)) => VARIANT::from(self.line().is_some_and(|l| l.on)),
+            UIA_AcceleratorKeyPropertyId => VARIANT::from(BSTR::from(self.line().map(|l| l.keys).unwrap_or_default())),
+            UIA_ItemStatusPropertyId => VARIANT::from(BSTR::from(self.line().map_or("", |l| if l.checked { tr("Chosen") } else if l.more { tr("Has more") } else { "" }))),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId | UIA_IsEnabledPropertyId => VARIANT::from(true),
             UIA_IsOffscreenPropertyId => VARIANT::from(self.known().is_ok_and(|d| self.place(&d).is_none())),
-            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(matches!(self.what, What::Row(_))),
-            UIA_HasKeyboardFocusPropertyId => VARIANT::from(matches!(self.what, What::Row(i) if self.known().is_ok_and(|d| d.focus == Some(i)))),
+            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(matches!(self.what, What::Row(_) | What::Line(_))),
+            UIA_HasKeyboardFocusPropertyId => VARIANT::from(matches!(self.what, What::Row(i) | What::Line(i) if self.known().is_ok_and(|d| d.focus == Some(i)))),
             UIA_FrameworkIdPropertyId => VARIANT::from(BSTR::from("Kept")),
             _ => VARIANT::default(),
         })
@@ -310,7 +366,13 @@ impl IRawElementProviderFragment_Impl for Piece_Impl {
         };
         let areas = || d.areas.iter().map(|a| What::Area(a.0)).collect::<Vec<_>>();
         let rows = || d.rows.iter().map(|r| What::Row(r.0)).collect::<Vec<_>>();
+        let lines = || d.lines.iter().map(|l| What::Line(l.index)).collect::<Vec<_>>();
         let to = match (self.what, direction) {
+            (What::Window, NavigateDirection_FirstChild) if !d.lines.is_empty() => lines().first().copied(),
+            (What::Window, NavigateDirection_LastChild) if !d.lines.is_empty() => lines().last().copied(),
+            (What::Line(_), NavigateDirection_Parent) => Some(What::Window),
+            (What::Line(_), NavigateDirection_NextSibling) => beside(lines(), true),
+            (What::Line(_), NavigateDirection_PreviousSibling) => beside(lines(), false),
             (What::Window, NavigateDirection_FirstChild) => areas().first().copied(),
             (What::Window, NavigateDirection_LastChild) => areas().last().copied(),
             (What::Area(_), NavigateDirection_Parent) => Some(What::Window),
@@ -334,6 +396,7 @@ impl IRawElementProviderFragment_Impl for Piece_Impl {
             What::Window => return nothing(), // the window's own is used
             What::Area(a) => (1, a as i32),
             What::Row(i) => (2, i as i32),
+            What::Line(i) => (3, i as i32),
         };
         unsafe {
             let list = SafeArrayCreateVector(VT_I4, 0, 3);
@@ -375,6 +438,9 @@ impl IRawElementProviderFragmentRoot_Impl for Piece_Impl {
         unsafe { _ = ClientToScreen(self.hwnd(), &mut corner) }
         let (x, y) = (x as i32 - corner.x, y as i32 - corner.y);
         let has = |r: &RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        if let Some(line) = d.lines.iter().find(|l| has(&l.place)) {
+            return self.fragment(What::Line(line.index));
+        }
         // The settings lie over the rest, and are the last in the list.
         let Some(area) = d.areas.iter().rev().find(|a| has(&a.1)) else { return nothing() };
         if area.0 == Area::Files
@@ -386,7 +452,9 @@ impl IRawElementProviderFragmentRoot_Impl for Piece_Impl {
     }
 
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
-        match self.known()?.focus {
+        let d = self.known()?;
+        match d.focus {
+            Some(i) if !d.lines.is_empty() => self.fragment(What::Line(i)),
             Some(i) => self.fragment(What::Row(i)),
             None => nothing(),
         }

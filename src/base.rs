@@ -202,6 +202,12 @@ pub fn is_folder(path: &str) -> bool {
     attributes(path).is_some_and(|a| a & FILE_ATTRIBUTE_DIRECTORY.0 != 0)
 }
 
+/// Lives on another computer, which can take many seconds to answer, or never does.
+pub fn far(path: &str) -> bool {
+    let root = path.get(..2).filter(|r| r.ends_with(':'));
+    path.starts_with("\\\\") && !path.starts_with("\\\\?\\") || root.is_some_and(|r| unsafe { GetDriveTypeW(&h(&format!("{r}\\"))) } == 4)
+}
+
 pub fn same_volume(a: &str, b: &str) -> bool {
     let (mut x, mut y) = ([0u16; 512], [0u16; 512]);
     unsafe { GetVolumePathNameW(&h(a), &mut x).is_ok() && GetVolumePathNameW(&h(b), &mut y).is_ok() && alike(&text(&x), &text(&y)) }

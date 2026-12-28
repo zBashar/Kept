@@ -757,6 +757,9 @@ impl Watcher {
     pub fn start(&mut self, window: Win, message: u32, tab: usize, path: &str) {
         self.stop();
         unsafe {
+            if far(path) {
+                return self.start_far(window, message, tab, path);
+            }
             let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
             let Ok(folder) = CreateFileW(&long(path), FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, None) else { return };
             let filter = DEV_BROADCAST_HANDLE { dbch_size: size_of::<DEV_BROADCAST_HANDLE>() as u32, dbch_devicetype: DBT_DEVTYP_HANDLE.0, dbch_handle: folder, ..Default::default() };
@@ -767,30 +770,27 @@ impl Watcher {
             };
             self.stop = Win(stop.0 as isize);
             let (folder, stop) = (folder.0 as isize, stop.0 as isize);
-            self.thread = Some(std::thread::spawn(move || {
-                let (folder, stop) = (Held(HANDLE(folder as *mut _)), HANDLE(stop as *mut _));
-                let Ok(event) = CreateEventW(None, true, false, None).map(Held) else { return };
-                let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
-                let mut buffer = [0u32; 1024]; // the details do not matter, only that something changed
-                loop {
-                    let mut wait = OVERLAPPED { hEvent: event.0, ..Default::default() };
-                    let mut got = 0;
-                    _ = ResetEvent(event.0);
-                    if ReadDirectoryChangesW(folder.0, buffer.as_mut_ptr() as *mut _, 4096, false, what, None, Some(&mut wait), None).is_err() {
-                        break;
-                    }
-                    if WaitForMultipleObjects(&[stop, event.0], false, INFINITE) == WAIT_OBJECT_0 {
-                        _ = CancelIoEx(folder.0, Some(&wait));
-                        _ = GetOverlappedResult(folder.0, &wait, &mut got, true);
-                        break;
-                    }
-                    let ok = GetOverlappedResult(folder.0, &wait, &mut got, false).is_ok();
-                    window.tell(message, tab);
-                    if !ok {
-                        break; // the folder itself is gone
-                    }
-                }
-            }));
+            self.thread = Some(std::thread::spawn(move || watch(Held(HANDLE(folder as *mut _)), HANDLE(stop as *mut _), window, message, tab)));
+        }
+    }
+
+    /// Opening a folder of another computer can take long, so the thread does that as well, and nobody waits for it.
+    fn start_far(&mut self, window: Win, message: u32, tab: usize, path: &str) {
+        unsafe {
+            let Ok(stop) = CreateEventW(None, true, false, None) else { return };
+            let mut theirs = HANDLE::default();
+            if DuplicateHandle(GetCurrentProcess(), stop, GetCurrentProcess(), &mut theirs, 0, false, DUPLICATE_SAME_ACCESS).is_err() {
+                _ = CloseHandle(stop);
+                return;
+            }
+            self.stop = Win(stop.0 as isize);
+            let (path, theirs) = (path.to_string(), theirs.0 as isize);
+            std::thread::spawn(move || {
+                let stop = Held(HANDLE(theirs as *mut _));
+                let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+                let Ok(folder) = CreateFileW(&long(&path), FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, None) else { return };
+                watch(Held(folder), stop.0, window, message, tab);
+            });
         }
     }
 
@@ -800,11 +800,40 @@ impl Watcher {
                 _ = UnregisterDeviceNotification(HDEVNOTIFY(self.notify as *mut _));
                 self.notify = 0;
             }
-            if let Some(thread) = self.thread.take() {
-                let stop = HANDLE(self.stop.0 as *mut _);
+            if self.stop != Win(0) {
+                let stop = HANDLE(std::mem::take(&mut self.stop).0 as *mut _);
                 _ = SetEvent(stop);
-                _ = thread.join();
+                if let Some(thread) = self.thread.take() {
+                    _ = thread.join();
+                }
                 _ = CloseHandle(stop);
+            }
+        }
+    }
+}
+
+/// Runs until the folder is gone or `stop` is set.
+fn watch(folder: Held, stop: HANDLE, window: Win, message: u32, tab: usize) {
+    unsafe {
+        let Ok(event) = CreateEventW(None, true, false, None).map(Held) else { return };
+        let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+        let mut buffer = [0u32; 1024]; // the details do not matter, only that something changed
+        loop {
+            let mut wait = OVERLAPPED { hEvent: event.0, ..Default::default() };
+            let mut got = 0;
+            _ = ResetEvent(event.0);
+            if ReadDirectoryChangesW(folder.0, buffer.as_mut_ptr() as *mut _, 4096, false, what, None, Some(&mut wait), None).is_err() {
+                break;
+            }
+            if WaitForMultipleObjects(&[stop, event.0], false, INFINITE) == WAIT_OBJECT_0 {
+                _ = CancelIoEx(folder.0, Some(&wait));
+                _ = GetOverlappedResult(folder.0, &wait, &mut got, true);
+                break;
+            }
+            let ok = GetOverlappedResult(folder.0, &wait, &mut got, false).is_ok();
+            window.tell(message, tab);
+            if !ok {
+                break; // the folder itself is gone
             }
         }
     }

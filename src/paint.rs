@@ -208,6 +208,9 @@ fn plain_folder(path: &str) -> bool {
     if path.len() <= 3 || path.starts_with("::") {
         return false;
     }
+    if far(path) {
+        return true; // not asked: drawing must not wait for another computer
+    }
     PLAIN.with(|p| {
         let mut p = p.borrow_mut();
         if p.len() > 4000 {
