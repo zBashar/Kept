@@ -1043,7 +1043,7 @@ fn heard(file: &str, class: &str) {
             GetWindowThreadProcessId(h, Some(&mut process));
             use std::io::Write;
             if let Ok(mut to) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
-                _ = writeln!(to, "{when} heard {} event {event:#x} {:?} of {process} shown {} parent {:?}", base::ticks(), h.0, IsWindowVisible(h).as_bool(), GetAncestor(h, GA_PARENT).0);
+                _ = writeln!(to, "{when} heard {} event {event:#x} {:?} of {process} shown {} parent {:?}", ticks(), h.0, IsWindowVisible(h).as_bool(), GetAncestor(h, GA_PARENT).0);
             }
         }
     }
