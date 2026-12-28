@@ -458,23 +458,31 @@ fn fetch(want: &Wanted, p: &mut Picture) {
                     // Names show without their ending, so the page says what it is: a small mark in its lower corner.
                     // The icon of the program that opens it stands there; where Windows knows none, a mark drawn here.
                     if program_icon(&kind, 32).is_none() {
-                        let (tall, red) = (page.height, kind == ".pdf");
-                        let high = (tall * 15 / 100).max(13);
-                        mark(&mut page, 0, tall.saturating_sub(high + tall * 7 / 100), high, if red { [0x35, 0x3B, 0xD9] } else { [0x00, 0x8A, 0xF0] }, if red { "PDF" } else { "AI" });
+                        // Small and quiet, in the corner: no band of colour over the page.
+                        let (wide, tall) = (page.width, page.height);
+                        let high = (tall * 11 / 100).max(11);
+                        mark(&mut page, wide * 5 / 100, tall.saturating_sub(high + tall * 5 / 100), high, [0x40, 0x40, 0x40], if kind == ".pdf" { "PDF" } else { "AI" });
                     }
                     paper(page, p);
                     badge(p, &kind)
                 }
-                // Locked or broken: a plain sheet with a red band, not the sign of whatever program opens PDFs.
+                // Locked or broken: a plain sheet, with a padlock when it is locked, and the same small mark in the corner.
                 Err(_) if kind == ".pdf" => {
                     let t = (want.size as u32).clamp(64, 512);
                     let w = t * 3 / 4;
                     let mut sheet = crate::convert::Pixels { width: w, height: t, data: vec![255u8; (w * t * 4) as usize], dpi: 96. };
-                    mark(&mut sheet, 0, t * 62 / 100, (t * 20 / 100).max(13), [0x35, 0x3B, 0xD9], "PDF");
+                    let known = program_icon(&kind, 32).is_some();
+                    if !known {
+                        let high = (t * 11 / 100).max(11);
+                        mark(&mut sheet, w * 5 / 100, t.saturating_sub(high + t * 5 / 100), high, [0x40, 0x40, 0x40], "PDF");
+                    }
                     if crate::peek::says_locked(&want.path) {
-                        lock(&mut sheet, w as f32 / 2., t as f32 * 0.34, t as f32 * 0.3);
+                        lock(&mut sheet, w as f32 / 2., t as f32 * 0.4, t as f32 * 0.3);
                     }
                     paper(sheet, p);
+                    if known {
+                        badge(p, &kind);
+                    }
                 }
                 Err(_) => {}
             }
