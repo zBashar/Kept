@@ -9,7 +9,7 @@ use crate::window::*;
 use crate::words::tr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::*;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::BOOL;
@@ -47,6 +47,7 @@ fn put_away(dialog: HWND) {
 
 /// Puts it back where it stood, in front.
 pub fn bring_back(dialog: HWND) {
+    show_again(dialog);
     let mut places = PLACES.lock().unwrap();
     let Some(at) = places.iter().position(|p| p.0 == dialog.0 as isize) else { return };
     let (_, x, y) = places.remove(at);
@@ -170,26 +171,67 @@ fn folder_shown(dialog: HWND) -> Option<String> {
     None
 }
 
+/// Gives the window its look back.
+fn show_again(dialog: HWND) {
+    crate::veil::off(dialog);
+}
+
+/// Whether it can become a window that asks for a file: those can be made larger and smaller, messages cannot.
+fn may_ask(h: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(h, GWL_STYLE) & WS_THICKFRAME.0 as isize != 0 }
+}
+
+/// The view of a folder is inside: a window that asks for a file, though its name field may not be there yet.
+fn has_view(h: HWND) -> bool {
+    extern "system" fn look(h: HWND, found: LPARAM) -> BOOL {
+        if matches!(class_of(h).as_str(), "DUIViewWndClassName" | "SHELLDLL_DefView" | "FloatNotifySink") {
+            unsafe { *(found.0 as *mut bool) = true };
+            return false.into();
+        }
+        true.into()
+    }
+    let mut found = false;
+    unsafe { _ = EnumChildWindows(Some(h), Some(look), LPARAM(&mut found as *mut _ as isize)) }
+    found
+}
+
 pub fn is_file_window(h: HWND) -> bool {
     unsafe { IsWindowVisible(h).as_bool() && class_of(h) == "#32770" && GetDlgItem(Some(h), 1).is_ok() && name_field(h).is_some() }
 }
 
-extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
+extern "system" fn shown(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
     if object != 0 || h.is_invalid() || !ON.load(Ordering::Relaxed) || class_of(h) != "#32770" {
         return;
     }
-    trace(&format!("a dialog shows: {:?}", h.0));
+    if event == EVENT_OBJECT_CREATE {
+        // Only just made and not on the screen yet: from here on it is not to be seen, until it is clear whose it is.
+        trace(&format!("a dialog is made: {:?}, may ask for a file: {}", h.0, may_ask(h)));
+        if may_ask(h) {
+            let h = h.0 as isize;
+            std::thread::spawn(move || {
+                crate::veil::on(HWND(h as *mut _));
+                trace(&format!("veiled {h:#x}"));
+            });
+        }
+        return;
+    }
+    if event != EVENT_OBJECT_SHOW {
+        return;
+    }
+    trace(&format!("a dialog shows: {:?}, may ask for a file: {}, veiled: {}, has a view: {}", h.0, may_ask(h), crate::veil::is_on(h), has_view(h)));
     // Its parts are put in after it shows, and the first such window of a program takes seconds for that. A thread
     // of its own waits, so that the next window is not kept waiting.
     let h = h.0 as isize;
     std::thread::spawn(move || unsafe {
         let h = HWND(h as *mut _);
-        for _ in 0..60 {
+        let since = ticks();
+        while ticks() - since < 4800 {
             if is_file_window(h) {
                 // What the program added (a kind of file, tick boxes, a field) Kept shows too. Only a part it does
                 // not understand keeps the window with Windows.
                 if !crate::extras::understood(h) {
                     trace("the program has options in it that Kept cannot show: left to Windows");
+                    show_again(h);
                     return;
                 }
                 put_away(h);
@@ -207,8 +249,14 @@ extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32,
             if !IsWindow(Some(h)).as_bool() {
                 return;
             }
-            windows::Win32::System::Threading::Sleep(80);
+            // Another kind of window, such as the settings of a program: it is given its look back right away.
+            if ticks() - since > 60 && crate::veil::is_on(h) && !has_view(h) {
+                trace("not a window that asks for a file");
+                show_again(h);
+            }
+            windows::Win32::System::Threading::Sleep(if ticks() - since < 600 { 10 } else { 80 });
         }
+        show_again(h);
     });
 }
 
@@ -223,7 +271,8 @@ pub fn sync(on: bool) {
     HOME.store(app().home.hwnd().0 as isize, Ordering::Relaxed);
     ONCE.call_once(|| {
         std::thread::spawn(|| unsafe {
-            SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST).ok();
+            SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, None, Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             let mut m = MSG::default();
             while GetMessageW(&mut m, None, 0, 0).0 > 0 {
                 DispatchMessageW(&m);

@@ -64,6 +64,8 @@ Flip on
 $verb = { (Get-ItemProperty "HKCU:\Software\Classes\Directory\shell" -ErrorAction SilentlyContinue)."(default)" }
 Check ((& $verb) -eq "kept") "the menu turns it on"
 Start-Sleep 3; Check (@(Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | Where-Object { $_.CommandLine -like "*--start*" }).Count -eq 1) "and the helper that catches Windows + E runs with it"
+# Looks the whole time at what can be seen of File Explorer's windows while Kept is in its place: nothing.
+$eye = "$env:TEMP\kept-seen.txt"; $looks = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "seen `"$eye`" CabinetWClass" -PassThru -WindowStyle Hidden; Start-Sleep 1
 Start-Process "$work\One"; In-Kept "One" "a folder opened by a program"
 explorer.exe "$work\Three"; In-Kept "Three" "explorer.exe with a folder"
 [S]::Reveal("$work\Two\find me.txt"); In-Kept "Two" "show in folder"; Shot "reveal"
@@ -71,6 +73,8 @@ explorer.exe /select,"$work\Two\another.txt"; Start-Sleep 3; Shot "select"
 $before = @(Titles "KeptWindow").Count
 [S]::keybd_event(0x5B,0,0,0); [S]::keybd_event(0x45,0,0,0); [S]::keybd_event(0x45,0,2,0); [S]::keybd_event(0x5B,0,2,0); Start-Sleep 3
 Check (@(Titles "KeptWindow").Count -eq $before + 1 -and @(Titles "CabinetWClass").Count -eq 0) "Windows + E opens another window of Kept ($((Titles 'KeptWindow') -join ', '); explorer $((Titles 'CabinetWClass') -join ', '))"
+"SEEN of File Explorer"; Get-Content $eye | ForEach-Object { "SEEN $_" }; $looks | Stop-Process -Force -ErrorAction SilentlyContinue
+Check (@(Get-Content $eye | Where-Object { $_ -like "*SHOWS*" }).Count -eq 0) "no window of File Explorer is to be seen, not even for a moment"
 foreach ($w in [S]::Of("KeptWindow")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }; Start-Sleep 2
 $main = @(Get-CimInstance Win32_Process -Filter "Name='Kept.exe'" | Where-Object { $_.CommandLine -notlike "*--start*" })
 Check ($main.Count -eq 1) "Kept stays ready after its last window closes"

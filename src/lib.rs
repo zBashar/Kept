@@ -39,6 +39,7 @@ pub mod start;
 pub mod switch;
 pub mod tools;
 pub mod update;
+pub mod veil;
 pub mod window;
 pub mod words;
 

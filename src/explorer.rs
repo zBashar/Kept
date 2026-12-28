@@ -57,7 +57,7 @@ pub fn by_installer(on: bool) {
         }
     }
     let mut settings = crate::settings::Settings::load();
-    if on { write_down() } else { switch::off() };
+    if on { write_down() } else { turn_off() };
     decided(&mut settings, on);
     settings.save();
     let dialogs = if settings.dialogs_chosen { settings.dialogs } else { is_on() };
@@ -76,7 +76,9 @@ pub fn decided(settings: &mut crate::settings::Settings, on: bool) {
 }
 
 pub fn turn_off() -> bool {
-    switch::off()
+    let done = switch::off();
+    crate::veil::off_everywhere();
+    done
 }
 
 /// When the program starts. It may have been moved or updated since.
@@ -120,11 +122,20 @@ extern "system" fn shown(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, _: 
         SEEN.with_borrow_mut(|s| s.remove(&id));
         return;
     }
+    // Only just made: not to be seen from here on, until it is clear whose it is. It may be shown much later, or
+    // never: the look is given back below when it is shown and not Kept's.
+    if event == EVENT_OBJECT_CREATE {
+        if is_explorer(h) && is_on() && LET_THROUGH.load(Ordering::Relaxed) <= ticks() {
+            std::thread::spawn(move || crate::veil::on(HWND(id as *mut _)));
+        }
+        return;
+    }
     if event != EVENT_OBJECT_SHOW || SEEN.with_borrow(|s| s.contains_key(&id)) || !is_explorer(h) {
         return;
     }
     if !is_on() || LET_THROUGH.swap(0, Ordering::Relaxed) > ticks() {
         SEEN.with_borrow_mut(|s| s.insert(id, None));
+        crate::veil::off(h);
         return;
     }
     unsafe { _ = ShowWindowAsync(h, SW_HIDE) }
@@ -239,6 +250,7 @@ fn step(all: &IShellWindows, home: Win) {
             match verdict {
                 Some(true) => _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)),
                 Some(false) => {
+                    crate::veil::off(window);
                     _ = ShowWindowAsync(window, SW_SHOW);
                     _ = SetForegroundWindow(window);
                 }
@@ -254,15 +266,17 @@ fn watch() {
     ONCE.call_once(|| {
         std::thread::spawn(move || unsafe {
             _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            // What a Kept that was ended in the middle of it left see-through.
+            crate::veil::off_everywhere();
             // The ones that are open already stay as they are.
             extern "system" fn note(h: HWND, _: LPARAM) -> BOOL {
-                if is_explorer(h) {
+                if is_explorer(h) && unsafe { IsWindowVisible(h) }.as_bool() {
                     SEEN.with_borrow_mut(|s| s.insert(h.0 as isize, None));
                 }
                 true.into()
             }
             _ = EnumWindows(Some(note), LPARAM(0));
-            SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, None, Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, None, Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             let mut all: Option<IShellWindows> = None;
             loop {
                 let busy = SEEN.with_borrow(|s| s.values().any(|t| t.is_some()));
@@ -290,6 +304,7 @@ fn watch() {
 fn give_back() {
     SEEN.with_borrow_mut(|s| {
         for (&id, taken) in s.iter_mut().filter(|(_, t)| t.is_some()) {
+            crate::veil::off(HWND(id as *mut _));
             unsafe { _ = ShowWindowAsync(HWND(id as *mut _), SW_SHOW) }
             *taken = None;
         }

@@ -1,5 +1,6 @@
 # Starts the app on a real Windows desktop, uses it as a person would, and prints pictures of it into the log as text.
-param([string]$Exe = ".\Kept.exe")
+# Its three parts can run on machines of their own at the same time: "use", "looks" and "programs". Without a word: all.
+param([string]$Exe = ".\Kept.exe", [string]$Part = "all")
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -65,6 +66,9 @@ $p.Refresh(); $h = $p.MainWindowHandle
 Check ($h -ne 0) "the window opens"
 [W]::MoveWindow($h, 10, 10, 1000, 690, $true) | Out-Null; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2
 Check ($p.MainWindowTitle -eq "Work - Kept") "it shows the folder: $($p.MainWindowTitle)"
+function MenuUp { for ($i = 0; $i -lt 60; $i++) { if ([W]::FindWindow("#32768", $null) -ne [IntPtr]::Zero) { Start-Sleep -Milliseconds 400; return $true }; Start-Sleep -Milliseconds 300 }; $false }
+$set = "$env:LOCALAPPDATA\Kept\settings.txt"
+if ($Part -in "all", "use") {
 Shot "details"
 # Other programs can ask what the window is made of: a screen reader, or Snipt when it captures one panel.
 & pwsh -NoProfile -File "$PSScriptRoot\describe.ps1" ([long]$h) | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
@@ -88,8 +92,6 @@ Check (@(Get-Process explorer | Where-Object { $_.MainWindowTitle -like "Recycle
 Keys "%{LEFT}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the Recycle Bin: $($p.MainWindowTitle)"
 Click 97 535 4000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Network - Kept") "the network opens in Kept: $($p.MainWindowTitle)"; Shot "network"; Keys "%{LEFT}" 2000; Keys "%{LEFT}" 2000
 # A place is taken out of the sidebar by its menu.
-function MenuUp { for ($i = 0; $i -lt 60; $i++) { if ([W]::FindWindow("#32768", $null) -ne [IntPtr]::Zero) { Start-Sleep -Milliseconds 400; return $true }; Start-Sleep -Milliseconds 300 }; $false }
-$set = "$env:LOCALAPPDATA\Kept\settings.txt"
 RightClick 97 341 300; Check (MenuUp) "a right-click on a place of the sidebar opens its menu"; Shot "place-menu"
 # Its last line leads on to everything Windows and other programs offer for the folder.
 Keys "{UP}{ENTER}" 2500; Check (MenuUp) "More options opens the full menu of Windows for the place"; Shot "place-more"; Keys "{ESC}" 500; Keys "{ESC}" 500
@@ -212,6 +214,13 @@ $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "the settings open an
 RightClick 420 549 4000; Shot "filemenu"; Keys "{ESC}" 500; Keys "{ESC}" 500
 $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 
+} else {
+  # The other parts begin from a folder that was open before, in a dark Windows, as they do after the first part.
+  Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0
+  $p.CloseMainWindow() | Out-Null; Start-Sleep 2
+}
+
+if ($Part -in "all", "looks") {
 # Looks of one's own, set the way the Look menu saves them.
 function Look($name, $lines) {
   Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -258,6 +267,9 @@ Look "groups-icons" "style=0", "dark=0", "view=96`t0`t0`t1"
 Look "groups-dark" "style=0", "dark=1", "view=0`t1`t1`t2"
 Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
 
+}
+
+if ($Part -in "all", "programs") {
 # The helper for the keys: Windows + E, and keys of one's own.
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -325,6 +337,9 @@ function Front($h) { $shell = New-Object -ComObject WScript.Shell; $id = (Get-Pr
 Get-Process Kept, notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 [IO.File]::WriteAllLines($f, @($keep) + @("dialogs=1"))
 Set-Content "$work\chosen in kept.txt" "this came through Kept"
+# Looks the whole time at what can be seen of Windows' own Open and Save windows: nothing, not for a moment.
+$eye = "$env:TEMP\kept-seen.txt"; Copy-Item (Join-Path (Split-Path $Exe) "tests.exe") "$env:TEMP\looks-on.exe"
+$looks = Start-Process "$env:TEMP\looks-on.exe" "seen `"$eye`" #32770" -PassThru -WindowStyle Hidden
 function Small { $h = [St]::GetForegroundWindow(); $r = New-Object St+RECT; [St]::GetWindowRect($h, [ref]$r) | Out-Null; $t = New-Object Text.StringBuilder 300; [St]::GetWindowText($h, $t, 300) | Out-Null; "$t" -like "* - Kept" -and ($r.Right - $r.Left) -le 980 -and ($r.Bottom - $r.Top) -le 660 -and $r.Left -gt 0 -and $r.Top -gt 0 }
 $env:KEPT_TRACE = "1"
 $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
@@ -425,5 +440,9 @@ $front = [St]::FindWindow("#32770", "Confirm Save As"); $place = New-Object St+R
 Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen, at $($place.Left), $($place.Top)"
 Keys "{ESC}" 1500; Keys "{ESC}" 1500
 Get-Process Kept, notepad, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+"SEEN of the windows of Windows"; Get-Content $eye | ForEach-Object { "SEEN $_" }; $looks | Stop-Process -Force -ErrorAction SilentlyContinue
+$flashed = @(Get-Content $eye | Where-Object { $_ -match "SHOWS (\d+)x(\d+)" -and [int]$Matches[2] -ge 350 })
+Check ($flashed.Count -eq 0) "the window of Windows is never to be seen, not even before Kept comes ($($flashed.Count) times)"
+}
 "$fails failed"
 if ($fails) { exit 1 }

@@ -67,13 +67,18 @@ jobs:
               Get-Content tests.txt, errors.txt
               if ($p.ExitCode -ne 0) { throw "Some tests failed" }
               ./tools/update.ps1
+          # The window in three parts side by side, to be done sooner.
           - what: window
-            run: ./tools/try.ps1 build\Kept.exe
+            run: ./tools/try.ps1 build\Kept.exe -Part use
+          - what: looks
+            run: ./tools/try.ps1 build\Kept.exe -Part looks
+          - what: programs
+            run: ./tools/try.ps1 build\Kept.exe -Part programs
           - what: switch # Kept in place of File Explorer
             run: ./tools/switch.ps1 build\Kept.exe
     name: ${{ matrix.what }}
     runs-on: windows-latest
-    timeout-minutes: 15 # the window job alone takes about nine
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v7
         with:

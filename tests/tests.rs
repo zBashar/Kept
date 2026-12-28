@@ -1024,6 +1024,54 @@ fn packing_speed(root: &str) {
     _ = std::fs::remove_dir_all(&f);
 }
 
+fn seen(file: &str, class: &str) {
+    use windows::Win32::Foundation::*;
+    use windows::Win32::Graphics::Dwm::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    extern "system" fn each(h: HWND, all: LPARAM) -> BOOL {
+        unsafe { (*(all.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let mut known = std::collections::HashMap::<isize, (std::time::Instant, bool, f32)>::new();
+    let begun = std::time::Instant::now();
+    let mut said = String::from("looking\n");
+    std::fs::write(file, &said).unwrap();
+    loop {
+        let mut all: Vec<HWND> = Vec::new();
+        unsafe { _ = EnumWindows(Some(each), LPARAM(&mut all as *mut _ as isize)) };
+        let before = said.len();
+        for h in all {
+            unsafe {
+                let mut name = [0u16; 64];
+                let n = GetClassNameW(h, &mut name) as usize;
+                if String::from_utf16_lossy(&name[..n]) != class {
+                    continue;
+                }
+                let (mut r, mut alpha, mut how, mut cloaked) = (RECT::default(), 255u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0), 0u32);
+                _ = GetWindowRect(h, &mut r);
+                if GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize != 0 {
+                    _ = GetLayeredWindowAttributes(h, None, Some(&mut alpha), Some(&mut how));
+                }
+                _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+                let there = IsWindowVisible(h).as_bool() && r.left > -20000 && r.right > r.left && alpha != 0 && cloaked == 0;
+                let now = std::time::Instant::now();
+                let one = known.entry(h.0 as isize).or_insert((now, false, 0.));
+                if there != one.1 {
+                    if !there {
+                        one.2 += now.duration_since(one.0).as_secs_f32() * 1000.;
+                    }
+                    said += &format!("{} {:?} {} {}x{} seen {:.1} ms so far\n", begun.elapsed().as_millis(), h.0, if there { "SHOWS" } else { "gone" }, r.right - r.left, r.bottom - r.top, one.2);
+                    *one = (now, there, one.2);
+                }
+            }
+        }
+        if said.len() != before {
+            std::fs::write(file, &said).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// A Save window with a tick box, two round buttons, a field and a list of its own. What comes back is what the
 /// program would save with: read at the moment Save is pressed, as programs do, and once more afterwards.
 /// `beside`: the folder of the file being saved, as a program gives it to its Save window.
@@ -1118,6 +1166,11 @@ fn main() {
     if given.first().is_some_and(|w| w == "asks") {
         std::fs::write(&given[1], asks(given.get(2).map(|f| f.as_str()))).unwrap();
         return;
+    }
+    // What a person can see of Windows' own file windows: `tests.exe seen <file> <class>` writes a line for every
+    // window of that kind, with how long it stood on the screen. It looks until it is ended.
+    if given.first().is_some_and(|w| w == "seen") {
+        return seen(&given[1], &given[2]);
     }
     // The small server alone, for the checks that look at the window: `tests.exe ftp 2121`.
     if given.first().is_some_and(|w| w == "ftp") {
