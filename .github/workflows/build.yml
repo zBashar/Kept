@@ -54,6 +54,7 @@ jobs:
             tools/*.ps1
             tools/*.py
             tests/samples/*
+            tests/portfolio/*
   test:
     needs: build
     strategy:
@@ -82,6 +83,20 @@ jobs:
         env:
           KEPT_QUIET: 1 # the settings do not open by themselves on the first start
         run: ${{ matrix.run }}
+  # Pictures for the front pages, only on the branch "pictures". Publishes nothing.
+  pictures:
+    if: github.ref == 'refs/heads/pictures'
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: pwsh
+        env:
+          KEPT_QUIET: 1
+        run: ./tools/pictures.ps1 build\Kept.exe
   publish:
     needs: [build, test, setup-test]
     if: needs.build.outputs.publish == 'true'

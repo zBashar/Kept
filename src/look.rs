@@ -511,6 +511,12 @@ fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
     "Segoe UI".into()
 }
 
+/// How fine the screen is, as Windows says. Only on the branch for pictures: KEPT_DPI draws everything larger,
+/// as a finer screen would, where the machine that takes the pictures cannot be set so.
+fn dots(window: HWND) -> f32 {
+    std::env::var("KEPT_DPI").ok().and_then(|d| d.parse::<f32>().ok()).filter(|d| (96. ..=288.).contains(d)).unwrap_or(unsafe { GetDpiForWindow(window) } as f32)
+}
+
 impl Canvas {
     pub fn new(window: HWND, theme: &Theme) -> Result<Canvas> {
         unsafe {
@@ -519,7 +525,7 @@ impl Canvas {
             let icon_font = installed(&write, &["Segoe Fluent Icons", "Segoe MDL2 Assets"]);
             let canvas = Canvas {
                 window,
-                dpi: Cell::new(GetDpiForWindow(window) as f32),
+                dpi: Cell::new(dots(window)),
                 composed: Cell::new(true),
                 factory,
                 write,
@@ -673,7 +679,7 @@ impl Canvas {
     }
 
     pub fn resize(&self) {
-        self.dpi.set(unsafe { GetDpiForWindow(self.window) } as f32);
+        self.dpi.set(dots(self.window));
         let (width, height) = self.size();
         let ok = unsafe {
             match &*self.surface.borrow() {
