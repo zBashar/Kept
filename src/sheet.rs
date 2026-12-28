@@ -129,6 +129,9 @@ impl Pen<'_> {
     fn spots(&mut self, first: usize, title: &str, about: &str, colors: &[(u32, u32)], now: Option<usize>) {
         let (c, look) = (&self.w.canvas, &self.w.look);
         self.y += self.words(title, about, self.r) + 6.;
+        // A little closer together when that keeps them all on one line, so that none is left alone on a second.
+        let near = ((self.r - self.l - 30.) / (colors.len().max(2) - 1) as f32).floor();
+        let step = if (32. ..36.).contains(&near) { near } else { 36. };
         let mut x = self.l;
         for (i, &(inner, ring)) in colors.iter().enumerate() {
             if x + 30. > self.r {
@@ -144,7 +147,7 @@ impl Pen<'_> {
             c.circle(at, if over && !on { 12. } else { 11. }, rgb(ring, 1.));
             c.circle(at, 7., rgb(inner, 1.));
             self.w.add(Hot::Set, rect(x, self.y, x + 30., self.y + 30.), first + i, "");
-            x += 36.;
+            x += step;
         }
         self.y += 30. + 16.;
     }
@@ -524,11 +527,12 @@ impl Window {
                 }
             }
             _ if (PRESET..PRESET + crate::kit::STYLES.len()).contains(&id) => {
-                // A new style comes with its own colours; light or dark stays as chosen.
+                // A new style comes with its own colours. Light or dark stays as chosen, except where the style is one
+                // of the two by its nature: Pure white after "Dark" would otherwise be a black window.
                 self.later(move |_| {
                     menus::restyle(|t| {
                         t.accent = None;
-                        t.choose(Some(crate::kit::STYLES[id - PRESET].name), Some(0), None);
+                        t.choose(Some(crate::kit::STYLES[id - PRESET].name), Some(0), crate::kit::STYLES[id - PRESET].dark.map(|_| None));
                     })
                 });
             }
