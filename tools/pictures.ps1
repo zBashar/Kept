@@ -85,5 +85,22 @@ foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "
     if ($dark) { Click 934 122 2500; Aside; Shot "$tag-settings"; Keys "{ESC}" 800 }
   }
 }
+# For the front page on GitHub: what Kept can do, in Liquid Glass.
+$look = @("kit_style=Liquid Glass", "kit_style_dark=1")
+Open ($look + "view=0`t0`t0`t0"); [Windows.Forms.Application]::DoEvents()
+Keys "products" 2500; Aside; Shot "page-details"
+Click 410 122 1200; Keys "{UP}{UP}{UP}{ENTER}" 2500; Keys "{HOME}" 800; Aside; Shot "page-groups"
+Click 410 122 1200; Keys "{UP}{UP}{UP}{UP}{ENTER}" 1500
+Keys "^f" 600; Keys "poster" 3500; Aside; Shot "page-search"; Keys "{ESC}" 1000
+Click 85 576 2500; Aside; Shot "page-tags"; Keys "%{LEFT}" 1500
+Keys "exports for" 1000; Keys "{ENTER}" 3000; Keys "print" 1000; Keys "{ENTER}" 2500; Keys "poster" 1500; Aside; Shot "page-zip"
+Open ($look + "view=176`t0`t0`t0" + "preview=1"); [Windows.Forms.Application]::DoEvents()
+Keys "products" 4000; Keys " " 3500; Aside; Shot "page-look"; Keys "{ESC}" 1500
+Keys "brand g" 2500; Keys " " 5000; Aside; Shot "page-pdf"; Keys "{ESC}" 1500
+Keys "^+8" 2500; Keys "products" 4000; Aside; Shot "page-gallery"
+Open ($look + "view=176`t0`t0`t0" + "preview=1" + "language=ar"); [Windows.Forms.Application]::DoEvents(); Keys "products" 4000; Aside; Shot "page-arabic"
+$other = "D:\Studio"; Remove-Item $other -Recurse -Force -ErrorAction SilentlyContinue; Copy-Item $work $other -Recurse; Get-ChildItem D:\ -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "Studio" } | ForEach-Object { $_.Attributes = $_.Attributes -bor [IO.FileAttributes]::Hidden }
+$work = $other
+Open ($look + "view=-1`t0`t0`t0"); [Windows.Forms.Application]::DoEvents(); Keys "clients" 1500; Keys "{RIGHT}" 1500; Keys "{RIGHT}" 1500; Keys "cups" 2500; Aside; Shot "page-columns"
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
 "pictures done"

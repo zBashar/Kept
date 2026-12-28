@@ -33,7 +33,7 @@ Prefer no installer? **Kept.exe** from the same release runs from any folder.
 | --- | --- |
 | <img src="docs/preview.jpg" alt="A PDF opened large over the window, with its pages in a strip at the side"><br>**See it before you open it.** Press Space for pictures, whole PDFs, text files, sound and video. It grows out of the file and goes back into it. | <img src="docs/search.jpg" alt="Search results for poster, with buttons for this folder and the whole PC"><br>**Search that answers while you type.** This folder or the whole PC, without waiting for Windows to index anything. |
 | <img src="docs/icons.jpg" alt="Files shown as large icons with their own pictures, and the preview pane at the side"><br>**Files show what is in them.** PDF, Illustrator and Photoshop files wear their first page as the icon. | <img src="docs/tags.jpg" alt="Files with coloured tag dots, and the tags listed at the side"><br>**Tags.** Give files and folders a colour, then find them all with one click, wherever they are. |
-| <img src="docs/columns.jpg" alt="Column view: each folder opens in the next column"><br>**Tabs, details, icons and column view,** and two windows side by side with one shortcut. | <img src="docs/zip.jpg" alt="The inside of a ZIP file, shown like any other folder"><br>**A ZIP, 7z or RAR opens like a folder.** Pack into ZIP and 7z, and unpack ZIP, 7z, RAR and tar. |
+| <img src="docs/columns.jpg" alt="Column view: each folder opens in the next column"><br>**Tabs, details, icons, gallery and column view,** and two windows side by side with one shortcut. | <img src="docs/zip.jpg" alt="The inside of a ZIP file, shown like any other folder"><br>**A ZIP, 7z or RAR opens like a folder.** Pack into ZIP and 7z, and unpack ZIP, 7z, RAR and tar. |
 | <img src="docs/groups.jpg" alt="A folder grouped by type, with a heading and a count over each group"><br>**Group by** type, date or size, and sort inside each group. | <img src="docs/save.png" alt="Kept as the Save window of Notepad, with Notepad's own choice of encoding"><br>**Open and Save in other programs.** When a program asks for a file, Kept can be the window that comes, with the program's own options in it. |
 | <img src="docs/settings.jpg" alt="The settings panel with the looks, colours and accent colours"><br>**Settings you can see.** Every change shows at once, and every line says in plain words what it does. | <img src="docs/arabic.jpg" alt="Kept in Arabic, laid out from right to left"><br>**English and Arabic,** laid out from right to left where it should be. |
 
@@ -45,7 +45,7 @@ Prefer no installer? **Kept.exe** from the same release runs from any folder.
 ## Everything it does
 
 **Find your way**
-- Tabs that you can drag along the row, out into a window of their own and into another window, two windows side by side, and details, icons and column view
+- Tabs that you can drag along the row, out into a window of their own and into another window, two windows side by side, and details, icons, column view and a gallery with one file large
 - Group by type, date or size
 - Search of the whole PC while you type, from a list of names Kept keeps on your PC
 - Tags in colours, folder sizes, finding duplicates and comparing two folders
@@ -56,12 +56,12 @@ Prefer no installer? **Kept.exe** from the same release runs from any folder.
 - Its own fast copying. Ctrl+Z takes every step back, and Ctrl+Y does it again
 - Deleted files go to the Recycle Bin, and Windows asks before anything is replaced
 - Rename many files at once, with numbers
-- Pack into ZIP and 7z. Unpack ZIP, 7z, RAR and tar. A ZIP, 7z or RAR opens like a folder
+- Pack into ZIP and 7z. Unpack ZIP, 7z, RAR and tar. A ZIP, 7z or RAR opens like a folder, and a locked one asks for its password
 - Convert pictures to PNG, JPG, WebP or PDF, and save the sound of a video. The original is never written over
 - Send files to a phone and back over the Wi-Fi, and download a link straight into a folder
 
 **See before you open**
-- Space shows pictures, whole PDFs, text files, the words of Word, Excel and PowerPoint files, sound and video. PDFs turn page by page, with a strip of small pages at the side
+- Space shows pictures, whole PDFs, text files, Word, Excel and PowerPoint files, sound and video. With Office on the PC they look as they do on paper, without it you read their words. PDFs turn page by page, with a strip of small pages at the side
 - PDF, Illustrator and Photoshop files show their first page as the icon. A locked PDF shows a lock, and opens in the preview with its password
 - Only what you are looking at is shown. The small **i** adds the details
 
