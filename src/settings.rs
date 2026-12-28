@@ -209,17 +209,17 @@ impl Settings {
                 // Lines of before the shared styles: the closest of today's styles takes their place. Glass and
                 // Clear glass are Frosted now.
                 "style" => s.theme.kit.look = ["Windows", "Mac", "Kashkool", "Aero", "Frosted"][n.clamp(0, 4) as usize].into(),
-                "back" if n == 3 && s.theme.kit.look == "Mac" => s.theme.kit.look = "Liquid".into(),
+                "back" if n == 3 && s.theme.kit.look == "Mac" => s.theme.kit.look = "Liquid Glass".into(),
                 "back" => {}
                 "dark" => s.theme.kit.dark = Some(n != 0),
-                "palette" if n == 7 && s.theme.kit.look == "Mac" => s.theme.kit.look = "Midnight".into(),
+                "palette" if n == 7 && s.theme.kit.look == "Mac" => _ = s.theme.kit.line("kit_style", "Midnight"),
                 "palette" => {
-                    let n = n.clamp(0, 11) as usize;
-                    if n != s.theme.kit.style().palette && !matches!(s.theme.kit.look.as_str(), "Frosted" | "Liquid") {
-                        s.theme.kit.tone = n;
+                    if !matches!(s.theme.kit.look.as_str(), "Frosted" | "Liquid Glass") {
+                        s.theme.kit.line("kit_style_tone", &n.clamp(0, 11).to_string());
                     }
                 }
-                "accent" => s.theme.accent = u32::from_str_radix(value, 16).ok(),
+                // The accent colour once stood beside the colours of the style. There is one colour now, and what was chosen stays.
+                "accent" => s.theme.kit.colour = u32::from_str_radix(value, 16).ok().filter(|c| *c <= 0xFFFFFF).or(s.theme.kit.colour),
                 "font" => s.theme.font = value.into(),
                 "text" => s.theme.text = n.clamp(85, 150) as f32 / 100.,
                 "room" => s.theme.room = n.clamp(0, 2) as usize,
@@ -327,9 +327,6 @@ impl Settings {
             if let Some((key, value)) = line.split_once('=') {
                 put(key, value);
             }
-        }
-        if let Some(a) = t.accent {
-            put("accent", &format!("{a:06X}"));
         }
         if !t.font.is_empty() {
             put("font", &t.font);

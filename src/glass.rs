@@ -85,11 +85,9 @@ fn bytes(values: &[f32]) -> Vec<u8> {
 }
 
 impl Canvas {
-    /// The colours of liquid glass, or none in every other style. Answers whether words and icons change their weight.
-    pub fn set_glass(&self, tints: Option<Tints>) -> bool {
-        let changed = self.liquid.borrow().tints.is_some() != tints.is_some();
+    /// The colours of liquid glass, or none in every other style.
+    pub fn set_glass(&self, tints: Option<Tints>) {
         *self.liquid.borrow_mut() = Glass { tints, ..Default::default() };
-        changed
     }
     pub(super) fn soft(&self) -> bool {
         self.liquid.borrow().tints.is_some()

@@ -16,6 +16,11 @@ pub struct Field {
     scroll: std::cell::Cell<f32>,
     touched: u64,
     shown: std::cell::Cell<Rect>,
+    /// The words before each change, for Ctrl+Z, and those taken back, for Ctrl+Y. With each: caret and anchor.
+    past: Vec<(Vec<u16>, usize, usize)>,
+    undone: Vec<(Vec<u16>, usize, usize)>,
+    /// Letters typed one after the other are taken back together.
+    typing: bool,
 }
 
 pub fn down(k: VIRTUAL_KEY) -> bool {
@@ -45,6 +50,46 @@ impl Field {
         self.caret = self.units.len();
         self.anchor = if select_all { 0 } else { self.caret };
         self.scroll.set(0.);
+        self.past.clear();
+        self.undone.clear();
+        self.typing = false;
+    }
+    fn note(&mut self, typing: bool) {
+        if !(typing && self.typing) {
+            self.past.push((self.units.clone(), self.caret, self.anchor));
+            if self.past.len() > 100 {
+                self.past.remove(0);
+            }
+        }
+        self.undone.clear();
+        self.typing = typing;
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.past.is_empty()
+    }
+    pub fn undo(&mut self, back: bool) {
+        let now = (self.units.clone(), self.caret, self.anchor);
+        let (from, to) = if back { (&mut self.past, &mut self.undone) } else { (&mut self.undone, &mut self.past) };
+        if let Some((units, caret, anchor)) = from.pop() {
+            to.push(now);
+            (self.units, self.caret, self.anchor) = (units, caret, anchor);
+        }
+        self.typing = false;
+    }
+    /// Some of the words are selected.
+    pub fn chosen(&self) -> bool {
+        self.caret != self.anchor
+    }
+    pub fn copy(&mut self, cut: bool) {
+        let (from, to) = self.range();
+        if from != to && shell::put_text(&String::from_utf16_lossy(&self.units[from..to])) && cut {
+            self.note(false);
+            self.erase();
+        }
+    }
+    pub fn paste(&mut self) {
+        let text: Vec<u16> = shell::clipboard_text().encode_utf16().collect();
+        self.insert(&text);
     }
     pub fn select(&mut self, from: usize, to: usize) {
         self.anchor = from.min(self.len());
@@ -63,7 +108,11 @@ impl Field {
         self.anchor = from;
     }
     pub fn insert(&mut self, value: &[u16]) {
+        self.put(value, false);
+    }
+    fn put(&mut self, value: &[u16], typing: bool) {
         self.touched = ticks();
+        self.note(typing);
         self.erase();
         let clean: Vec<u16> = value.iter().copied().filter(|&c| c >= 32 && c != 127).collect(); // one line only
         let n = clean.len();
@@ -146,6 +195,7 @@ impl Field {
                 go(self, end)
             }
             VK_BACK | VK_DELETE => {
+                self.note(false);
                 if from == to {
                     self.anchor = self.step(self.caret, key == VK_DELETE, control);
                 }
@@ -157,14 +207,15 @@ impl Field {
                 true
             }
             VK_V if control => {
-                let text: Vec<u16> = shell::clipboard_text().encode_utf16().collect();
-                self.insert(&text);
+                self.paste();
+                true
+            }
+            VK_Z | VK_Y if control => {
+                self.undo(key == VK_Z && !shift);
                 true
             }
             VK_C | VK_X if control && !shift => {
-                if from != to && shell::put_text(&String::from_utf16_lossy(&self.units[from..to])) && key == VK_X {
-                    self.erase();
-                }
+                self.copy(key == VK_X);
                 true
             }
             _ => false,
@@ -175,7 +226,7 @@ impl Field {
         if c < 32 || c == 127 {
             return false;
         }
-        self.insert(&[c]);
+        self.put(&[c], c != 32);
         true
     }
 

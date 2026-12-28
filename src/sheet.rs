@@ -4,7 +4,7 @@ use crate::app::*;
 use crate::look::*;
 use crate::kit::Shape;
 use crate::menus;
-use crate::paint::{FOLDER_COLORS, FOLDER_LOOKS, FOLDER_YELLOW};
+use crate::paint::{FOLDER_LOOKS, FOLDER_YELLOW};
 use crate::window::*;
 use crate::words::{tr, trf};
 use crate::explorer;
@@ -32,8 +32,10 @@ const FOOT: f32 = 56.;
 const CLOSE: usize = 1;
 const PAGE: usize = 10;
 const LIGHT: usize = 34;
-const PALETTE: usize = 40;
-const ACCENT: usize = 60; // none, the nine, another
+const OWN_COLOUR: usize = 40;
+/// The colour wheel, and the slider beside it for lighter and darker. Both are held and drawn along.
+pub(crate) const WHEEL: usize = 60;
+pub(crate) const SHADE: usize = 61;
 const UNIVERSAL: usize = 80;
 const FOLDER: usize = 90;
 const FONT: usize = 100; // as Windows, another
@@ -72,7 +74,7 @@ struct Pen<'a> {
 impl Pen<'_> {
     fn heading(&mut self, text: &str) {
         self.y += 8.;
-        self.w.canvas.text(text, rect(self.l, self.y, self.r, self.y + 22.), Font::Strong, self.w.look.text);
+        self.w.canvas.text(&self.w.look.titled(text), rect(self.l, self.y, self.r, self.y + 22.), Font::Strong, self.w.look.text);
         self.y += 30.;
     }
 
@@ -95,13 +97,11 @@ impl Pen<'_> {
         let over = self.w.is(Hot::Set, id);
         // The knob slides across and stretches a little on the way, and the colour comes with it.
         let to = if on { 1. } else { 0. };
-        let far = if look.lens { self.w.settle(SLIDE_SWITCH + id, to) } else { self.w.glide(SLIDE_SWITCH + id, to, to, 0.14) };
+        let far = if look.damping < 1. { self.w.settle(SLIDE_SWITCH + id, to) } else { self.w.glide(SLIDE_SWITCH + id, to, to, 0.14) };
         let round = if look.radius == 0. { 0. } else { 11. };
         c.fill(s, if over { look.hover } else { look.field }, round);
         c.fill(s, fade(look.accent, far.clamp(0., 1.)), round);
-        if far < 0.5 {
-            c.stroke(s, fade(look.field_line, 1. - far * 2.), round, 1.);
-        }
+        c.stroke(s, if far < 0.5 { fade(look.field_line, 1. - far * 2.) } else { fade(look.accent_edge, far.min(1.) * 2. - 1.) }, round, 1.);
         let knob = dot(s.l + 11. + (s.r - s.l - 22.) * far, s.t + 11.);
         let (size, stretch) = (if over { 7. } else { 6. }, (far * (1. - far)).max(0.) * if look.lens { 2. * crate::lens::STRETCH * 12. } else { 10. });
         let ink = if far > 0.5 { look.on_accent } else { look.dim };
@@ -127,31 +127,50 @@ impl Pen<'_> {
         self.y += 26. + 16.;
     }
 
-    /// Round spots of colour. `none` is a first one that stands for "as it comes".
-    fn spots(&mut self, first: usize, title: &str, about: &str, colors: &[(u32, u32)], now: Option<usize>) {
+    /// One colour for everything, from a wheel. What it needs to be read on this style is worked out from it.
+    fn wheel(&mut self, own: Option<u32>) {
         let (c, look) = (&self.w.canvas, &self.w.look);
-        self.y += self.words(title, about, self.r) + 6.;
-        // A little closer together when that keeps them all on one line, so that none is left alone on a second.
-        let near = ((self.r - self.l - 30.) / (colors.len().max(2) - 1) as f32).floor();
-        let step = if (32. ..36.).contains(&near) { near } else { 36. };
-        let mut x = self.l;
-        for (i, &(inner, ring)) in colors.iter().enumerate() {
-            if x + 30. > self.r {
-                x = self.l;
-                self.y += 36.;
-            }
-            let at = dot(x + 15., self.y + 15.);
-            let (on, over) = (now == Some(i), self.w.is(Hot::Set, first + i));
-            if on {
-                c.circle(at, 15., look.accent);
-                c.circle(at, 13., look.card);
-            }
-            c.circle(at, if over && !on { 12. } else { 11. }, rgb(ring, 1.));
-            c.circle(at, 7., rgb(inner, 1.));
-            self.w.add(Hot::Set, rect(x, self.y, x + 30., self.y + 30.), first + i, "");
-            x += step;
+        self.y += self.words(tr("Colour"), tr("For buttons, switches and what is chosen. Words on it and beside it are made light or dark by themselves, so that they always read."), self.r) + 8.;
+        let size = 148.;
+        let round = rect(self.l, self.y, self.l + size, self.y + size);
+        let now = own.unwrap_or(crate::look::number(look.accent));
+        let (turn, out, light) = self.w.wheel_at.unwrap_or_else(|| crate::colour::place(now));
+        let middle = dot((round.l + round.r) / 2., (round.t + round.b) / 2.);
+        if let Some(b) = self.w.wheel_picture(light) {
+            c.image(&b, round, 1.);
         }
-        self.y += 30. + 16.;
+        c.ring(middle, size / 2. - 0.5, look.field_line, 1.);
+        let a = turn * std::f32::consts::TAU;
+        let at = dot(middle.x + a.cos() * out * (size / 2. - 8.), middle.y + a.sin() * out * (size / 2. - 8.));
+        let big = if self.w.hold == Hold::Wheel || self.w.is(Hot::Set, WHEEL) { 9.5 } else { 8. };
+        c.circle(at, big + 1.5, rgb(0, 0.45));
+        c.circle(at, big, rgb(0xFFFFFF, 1.));
+        c.circle(at, big - 2.5, rgb(now, 1.));
+        self.w.add(Hot::Set, round, WHEEL, "");
+
+        // Beside it: what the colour is now, how it reads, and the way back.
+        let x = round.r + 20.;
+        let sample = rect(x, round.t, self.r, round.t + 32.);
+        c.fill(sample, look.accent, look.radius);
+        c.stroke(sample, look.accent_edge, look.radius, 1.);
+        c.text_in(&format!("#{now:06X}"), sample, Font::Body, look.on_accent, Align::Center, false);
+        c.text(tr("Words in this colour"), rect(x, round.t + 38., self.r, round.t + 58.), Font::Small, look.accent_text);
+        // Lighter and darker.
+        let bar = rect(x, round.t + 76., self.r, round.t + 88.);
+        let steps = 24;
+        for i in 0..steps {
+            let part = |i: usize| bar.l + bar.w() * i as f32 / steps as f32;
+            c.fill(rect(part(i), bar.t, part(i + 1) + 0.5, bar.b), rgb(crate::colour::wheel(turn, out, (i as f32 + 0.5) / steps as f32), 1.), 0.);
+        }
+        c.stroke(bar, look.field_line, 0., 1.);
+        let knob = dot(bar.l + bar.w() * light.clamp(0., 1.), (bar.t + bar.b) / 2.);
+        c.circle(knob, 9.5, rgb(0, 0.45));
+        c.circle(knob, 8., rgb(0xFFFFFF, 1.));
+        c.circle(knob, 5.5, rgb(now, 1.));
+        self.w.add(Hot::Set, rect(bar.l - 8., bar.t - 8., bar.r + 8., bar.b + 8.), SHADE, "");
+        self.w.wheel_places.set((rect(middle.x, middle.y, middle.x + size / 2. - 8., 0.), bar));
+        self.w.pill(Hot::Set, OWN_COLOUR, tr("The style's own"), x, round.t + 112., own.is_none(), "");
+        self.y += size + 18.;
     }
 
     /// Small pictures to choose from, with a name below each.
@@ -175,7 +194,7 @@ impl Pen<'_> {
             let (on, over) = (now == Some(i), self.w.is(Hot::Set, first + i));
             let lift = if over && !on { 2. } else { 0. };
             let r = rect(r.l, r.t - lift, r.r, r.b - lift);
-            let round = if look.lens { 10. } else { look.radius + 2. };
+            let round = if look.radius < 1. { 0. } else { (look.radius + 2.).min(10.) };
             let cut = c.within(r, round);
             draw(i, r);
             if cut {
@@ -285,9 +304,12 @@ impl Window {
         self.redraw();
     }
 
-    /// On liquid glass the sheet is a piece of its own with room around it, not a wall at the window's edge.
+    /// Whether the sheet is a piece of its own with room around it. In the others it is a wall at the window's edge.
+    fn floats(&self) -> bool {
+        self.look.frost || self.look.mac || self.look.kashkool
+    }
     fn sheet_gap(&self) -> f32 {
-        if self.look.lens { 8. } else { 0. }
+        if self.look.kashkool { 12. } else if self.floats() { 8. } else { 0. }
     }
 
     /// Where the settings lie once they are open.
@@ -300,15 +322,22 @@ impl Window {
         let (c, look) = (&self.canvas, &self.look);
         let Some(sheet) = &self.sheet else { return };
         let wide = WIDE.min(self.width - 40.);
-        // It comes in from the edge it belongs to, quick at first, and is there in a fifth of a second.
-        let shown = self.slide(SLIDE_SHEET, if self.sheet_out { 0. } else { 1. }, 0., if self.sheet_out { crate::rules::motion::PANEL_OUT } else { crate::rules::motion::PANEL });
-        // It slides whole, in from its edge and out past it, so its words never lie see-through over the files.
-        // Only where Windows has movement turned off does it fade in its place.
-        let aside = if self.lively { (1. - shown) * (wide + 8. + self.sheet_gap()) } else { 0. };
         let gap = self.sheet_gap();
+        let shown = self.arrive(SLIDE_SHEET, !self.sheet_out);
+        // In some styles it comes in from its edge, whole; in the others it grows or rises where it stands.
+        // Where Windows has movement turned off it fades.
+        let slides = self.lively && (!self.floats() || look.lens) && !look.aero;
+        let aside = if slides { (1. - shown) * (wide + 8. + gap) } else { 0. };
         let all = rect(self.width - wide + aside - gap, TITLE, self.width + aside - gap, self.height - gap);
-        if shown < 1. && !self.lively {
-            c.veil(rect(all.l - 8., all.t, self.width, all.b), shown);
+        let veiled = !slides && shown < 1. && self.slides.borrow().get(&SLIDE_SHEET).is_some_and(|p| *p < 1.);
+        if !slides && self.lively {
+            // It grows out of the button it belongs to.
+            let (from, left) = (dot(all.r - 60., all.t), 1. - shown);
+            let to = if look.kashkool { dot(from.x + look.slide * left, from.y + look.slide * left) } else { dot(from.x, from.y + look.slide * left) };
+            c.zoom(from, to, look.from + (1. - look.from) * shown);
+        }
+        if veiled {
+            c.veil(rect(all.l - 20., all.t - 8., self.width + 20., self.height + 20.), (shown * 1.4).clamp(0., 1.));
         }
         // Nothing below the sheet is pressed through it.
         self.add(Hot::Sheet, all, 0, "");
@@ -317,11 +346,25 @@ impl Window {
                 c.fill(all, look.card, look.panel_radius);
                 c.stroke(all, look.line, look.panel_radius, 1.);
             }
+        } else if self.floats() {
+            if look.kashkool {
+                c.fill(rect(all.l + 8., all.t + 8., all.r + 8., all.b + 8.), look.panel_line, 0.);
+            } else {
+                for i in 1..5 {
+                    c.fill(all.inset(-(i as f32) * 2., -(i as f32) * 2.), rgb(0, if look.dark { 0.07 } else { 0.025 }), look.panel_radius + i as f32 * 2.);
+                }
+            }
+            c.fill(all, look.card, look.panel_radius);
+            if look.grain > 0. {
+                c.push(all.inset(6., 6.));
+                c.grain(rect(0., 0., self.width, self.height), look.grain);
+                c.pop();
+            }
+            c.stroke(all, look.panel_line, look.panel_radius, look.edge);
         } else {
             c.fill(rect(all.l - 6., all.t, all.l, all.b), rgb(0, if look.dark { 0.18 } else { 0.06 }), 0.);
             c.fill(all, look.card, 0.);
-            c.fill(all, alpha(look.base, 0.35), 0.);
-            c.line(dot(all.l + 0.5, all.t), dot(all.l + 0.5, all.b), look.panel_line, 1.);
+            c.line(dot(all.l + look.edge / 2., all.t), dot(all.l + look.edge / 2., all.b), look.panel_line, look.edge);
         }
         let (l, r) = (all.l + 20., all.r - 20.);
         let all = rect(all.l, all.t, all.r, all.b - FOOT);
@@ -333,7 +376,7 @@ impl Window {
         let t = &settings.theme;
         let top = all.t + HEAD;
         let mut p = Pen { w: self, l, r, y: top + 10. - sheet.scroll };
-        c.push(rect(all.l + 1., top, all.r, all.b));
+        c.push(rect(all.l + look.edge, top, all.r - look.edge, all.b));
         match sheet.page {
             0 => {
                 let preset = crate::kit::find(&t.kit.look).map(|f| f.0);
@@ -345,11 +388,7 @@ impl Window {
                     Some(false) => 1,
                     Some(true) => 2,
                 }));
-                let palettes: Vec<(u32, u32)> = crate::kit::TONES.iter().map(|i| (*i, PALETTES[*i])).map(|(i, p)| if i == 0 { (windows_accent_now(look.dark), if look.dark { 0x2B2B2B } else { 0xE5E5E5 }) } else { (p.1[if look.dark { 5 } else { 4 }], p.1[if look.dark { 3 } else { 0 }]) }).collect();
-                p.spots(PALETTE, tr("Colours"), &trf("The colours of the whole window. Now: {}", &[if t.kit.tone == 0 { tr("As the style") } else { PALETTES[t.kit.tone].0 }]), &palettes, crate::kit::TONES.iter().position(|i| *i == t.kit.tone));
-                let mut accents: Vec<(u32, u32)> = vec![(if look.dark { 0x8A8A8A } else { 0x9A9A9A }, if look.dark { 0x3A3A3A } else { 0xDADADA })];
-                accents.extend(FOLDER_COLORS.iter().map(|c| (c.1, c.1)));
-                p.spots(ACCENT, tr("Accent colour"), tr("The colour of what is selected and switched on. The grey one follows the colours above."), &accents, Some(t.accent.map_or(0, |a| FOLDER_COLORS.iter().position(|c| c.1 == a).map_or(usize::MAX, |i| i + 1))));
+                p.wheel(t.kit.colour);
                 let folders: Vec<&str> = FOLDER_LOOKS.iter().map(|n| tr(n)).collect();
                 p.tiles(FOLDER, tr("Folders"), tr("How folders are drawn. Their colours stay yours to give with a right-click."), &folders, Some(t.folder), |i, r| {
                     let box_ = rect((r.l + r.r) / 2. - 20., r.t + 6., (r.l + r.r) / 2. + 20., r.t + 46.);
@@ -434,7 +473,7 @@ impl Window {
         // Whatever scrolled out of sight cannot be pressed.
         self.zones.borrow_mut().retain(|z| z.hot != Hot::Set || (z.area.b > top && z.area.t < all.b && (z.area.t + z.area.b) / 2. > top));
 
-        c.text(tr("Settings"), rect(l, all.t + 14., r - 40., all.t + 44.), Font::Title, look.text);
+        c.text(&look.titled(tr("Settings")), rect(l, all.t + 14., r - 40., all.t + 44.), Font::Title, look.text);
         self.button_at(CLOSE, glyph::CLOSE, rect(all.r - 46., all.t + 12., all.r - 14., all.t + 44.));
         let mut x = l;
         for (i, name) in PAGES.iter().enumerate() {
@@ -442,8 +481,11 @@ impl Window {
         }
         c.line(dot(all.l, top - 0.5), dot(all.r, top - 0.5), look.split, 1.);
         self.paint_version(l, r, rect(all.l, all.b, all.r, all.b + FOOT));
-        if shown < 1. && !self.lively {
+        if veiled {
             c.unveil();
+        }
+        if !slides && self.lively {
+            c.unzoom();
         }
     }
 
@@ -472,7 +514,7 @@ impl Window {
             let mut x = l;
             if busy {
                 // Eight dots in a ring, each brighter in its turn, for as long as the look goes on.
-                let (at, turn) = (dot(c.flip_x(l + 7.), middle + 10.), crate::base::ticks() % 1000);
+                let (at, turn) = (dot(l + 7., middle + 10.), crate::base::ticks() % 1000);
                 for i in 0..8 {
                     let a = i as f32 * std::f32::consts::FRAC_PI_4;
                     let bright = (i as f32 / 8. - turn as f32 / 1000.).rem_euclid(1.);
@@ -500,60 +542,151 @@ impl Window {
         self.add(Hot::Set, r, id, "");
     }
 
-    /// A whole look as a tiny window: its background, a bar, a panel and a spot of its accent colour.
+    /// A whole look as a tiny window, drawn with the colours and shapes of the style itself.
     fn little_window(&self, which: usize, r: Rect) {
         let c = &self.canvas;
         let style = &crate::kit::STYLES[which];
-        let (palette, shape, glassy) = (style.palette, style.shape, style.back >= 4);
-        let dark = style.dark.unwrap_or(self.look.dark);
-        let p = PALETTES[palette].1;
-        let (base, panel, accent) = if palette == 0 {
-            (if dark { 0x202020 } else { 0xF3F3F3 }, if dark { 0x2B2B2B } else { 0xFFFFFF }, windows_accent_now(dark))
-        } else {
-            (p[if dark { 2 } else { 0 }], p[if dark { 3 } else { 1 }], p[if dark { 5 } else { 4 }])
-        };
-        let round = match shape {
-            Shape::Kashkool => 0.,
-            Shape::Mac => 6.,
-            _ => 4.,
-        };
-        c.fill(r, rgb(base, 1.), round + 2.);
-        if glassy {
-            // Colours that show through, as behind real glass.
-            c.push(r);
-            let a = rgb(accent, 1.);
-            c.spot(dot(r.l + 6., r.t + 8.), r.w() * 0.6, alpha(crate::look::turned(a, 0.), 0.7));
-            c.spot(dot(r.r - 4., r.b), r.w() * 0.55, alpha(crate::look::turned(a, 70.), 0.6));
-            c.spot(dot(r.r, r.t), r.w() * 0.4, alpha(crate::look::turned(a, -55.), 0.5));
-            c.pop();
+        let own = crate::kit::Own { look: style.name.into(), dark: Some(self.look.dark), ..Default::default() };
+        let t = crate::kit::tints(&own, self.look.dark, (windows_accent_now(false), windows_accent_now(true)), true);
+        let of = |t: crate::kit::Tint| rgb(t.rgb, t.a);
+        let (dark, ink) = (t.dark, of(t.text));
+        // Behind those one sees through lies a small desktop.
+        let seen = t.glass;
+        if seen {
+            c.fill(r, rgb(if dark { 0x35506B } else { 0x8FB4D2 }, 1.), 0.);
+            if style.shape == Shape::Clear {
+                // Behind clear glass it stays sharp.
+                for i in 0..7 {
+                    let x = r.l + r.w() * i as f32 / 6.;
+                    c.line(dot(x - 14., r.b), dot(x + 14., r.t), rgb(if i % 2 == 0 { 0xE9A15B } else { 0x5C8F6A }, 0.9), 4.);
+                }
+            } else {
+                c.push(r);
+                c.spot(dot(r.l + 6., r.t + 6.), r.w() * 0.6, rgb(0xE9A15B, 0.8));
+                c.spot(dot(r.r - 4., r.b), r.w() * 0.5, rgb(0x5C8F6A, 0.9));
+                c.pop();
+            }
         }
-        let ink = rgb(if dark { 0xFFFFFF } else { 0x000000 }, 1.);
-        if style.name == "Mac" {
+        let w = if seen || style.shape == Shape::Kashkool { rect(r.l + 6., r.t + 6., r.r - 8., r.b - 7.) } else { r };
+        let round = style.corners[0].min(9.) * if w.l > r.l { 0.8 } else { 0. };
+        let edge = style.edge.min(1.5);
+        if style.shape == Shape::Kashkool {
+            c.fill(r, rgb(if dark { 0x26262C } else { 0xC9C9C2 }, 1.), 0.);
+            c.fill(rect(w.l + 4., w.t + 4., w.r + 4., w.b + 4.), of(t.panel_line), 0.);
+        }
+        let ground = match style.shape {
+            Shape::Clear => rgb(0, 0.),
+            Shape::Liquid | Shape::Frosted | Shape::Aero => of(t.pane),
+            _ => rgb(t.base, 1.),
+        };
+        c.fill(w, ground, round);
+        let bar = rect(w.l, w.t, w.r, w.t + 9.);
+        if t.title.a > 0. {
+            c.fill(bar, of(t.title), 0.);
+        }
+        if style.shape == Shape::Mac {
             for (i, spot) in [0xFF5F57, 0xFEBC2E, 0x28C840].iter().enumerate() {
-                c.circle(dot(r.l + 9. + i as f32 * 7., r.t + 9.), 2.4, rgb(*spot, 1.));
+                c.circle(dot(w.r - 6. - i as f32 * 6., w.t + 5.), 2., rgb(*spot, 1.));
+            }
+        }
+        if style.shape == Shape::Aero {
+            c.fill(rect(w.l, w.t, w.r, w.t + 5.), rgb(0xFFFFFF, t.gloss * 0.6), round);
+            c.fill(rect(w.r - 14., w.t + 1., w.r - 4., w.t + 6.), rgb(0xC75050, 1.), 1.);
+        }
+        // Three rows, the second one chosen.
+        let page = rect(w.l + 5., w.t + 11., w.r - 5., w.b - 4.);
+        if t.page.a > 0. {
+            c.fill(if style.shape == Shape::Kashkool { rect(w.l, bar.b, w.r, w.b) } else { page }, of(t.page), 0.);
+        }
+        let step = page.h() / 3.;
+        for i in 0..3 {
+            let row = rect(page.l, page.t + i as f32 * step, page.r, page.t + (i + 1) as f32 * step - if style.gap > 2. { 2. } else { 0. });
+            let corner = (style.corners[1] * 0.3).min(row.h() / 2.);
+            if t.film.a > 0. {
+                c.fill(row, of(t.film), corner);
+            }
+            if t.stripe.a > 0. && i == 2 {
+                c.fill(row, of(t.stripe), 0.);
+            }
+            if i == 1 {
+                c.fill(row, of(t.selected), corner);
+                if t.mark {
+                    c.fill(rect(row.l + 1., row.t + 2., row.l + 2.5, row.b - 2.), rgb(t.accent, 1.), 0.);
+                }
+            }
+            let words = if i == 1 { rgb(t.on_selected, 0.85) } else { alpha(ink, 0.6) };
+            let y = (row.t + row.b) / 2.;
+            if style.mono {
+                c.text_in(["d logo", "- cup", "- menu"][i], rect(row.l + 3., row.t - 4., row.r, row.b + 4.), Font::Small, words, Align::Left, false);
+            } else {
+                c.fill(rect(row.l + 6., y - 1.25, row.l + row.w() * [0.6, 0.75, 0.5][i], y + 1.25), words, if style.corners[1] < 1. { 0. } else { 1.25 });
+            }
+            if style.shape == Shape::Kashkool {
+                c.fill(rect(row.l - 5., row.b - 0.5, row.r + 5., row.b + 0.5), of(t.line), 0.);
+            }
+        }
+        if style.edge > 0. {
+            c.stroke(w, of(t.panel_line), round, edge);
+        }
+    }
+
+    /// The wheel as a picture, for how light the colours are now.
+    fn wheel_picture(&self, light: f32) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap> {
+        let key = (light * 48.).round() as u32 | (self.canvas.mirrored() as u32) << 16;
+        let mut kept = self.wheel.borrow_mut();
+        if kept.as_ref().is_none_or(|k| k.0 != key) {
+            const SIDE: i32 = 148;
+            let (half, light) = (SIDE as f32 / 2., (key & 0xFFFF) as f32 / 48.);
+            let mut pixels = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+            for y in 0..SIDE {
+                for x in 0..SIDE {
+                    let (dx, dy) = (x as f32 + 0.5 - half, y as f32 + 0.5 - half);
+                    // In Arabic everything is the other way round, the wheel with it, so that a hand finds what it sees.
+                    let dx = if self.canvas.mirrored() { -dx } else { dx };
+                    let far = (dx * dx + dy * dy).sqrt();
+                    let much = (half - far).clamp(0., 1.);
+                    let c = if much > 0. { crate::colour::wheel(dy.atan2(dx) / std::f32::consts::TAU, (far / (half - 8.)).min(1.), light) } else { 0 };
+                    for shift in [0, 8, 16] {
+                        pixels.push(((c >> shift & 255) as f32 * much) as u8);
+                    }
+                    pixels.push((much * 255.) as u8);
+                }
+            }
+            let picture = crate::pictures::Picture { width: SIDE, height: SIDE, pixels, ..Default::default() };
+            *kept = self.canvas.bitmap(&picture).map(|b| (key, b));
+        }
+        kept.as_ref().map(|k| k.1.clone())
+    }
+
+    /// The mouse on the wheel or its slider: the whole window takes the colour at once. It is kept when it is let go.
+    pub fn turn_wheel(&mut self, what: usize, at: Dot) {
+        let (wheel, bar) = self.wheel_places.get();
+        let now = app().settings.theme.clone();
+        let (mut turn, mut out, mut light) = self.wheel_at.unwrap_or_else(|| crate::colour::place(now.kit.colour.unwrap_or(crate::look::number(self.look.accent))));
+        if what == WHEEL {
+            let (dx, dy) = (at.x - wheel.l, at.y - wheel.t);
+            (turn, out) = ((dy.atan2(dx) / std::f32::consts::TAU).rem_euclid(1.), ((dx * dx + dy * dy).sqrt() / wheel.w()).min(1.));
+            if self.wheel_at.is_none() && !(0.25..0.9).contains(&light) {
+                light = 0.5; // from black or white every colour of the wheel would be the same
             }
         } else {
-            c.fill(rect(r.r - 12., r.t + 7., r.r - 7., r.t + 8.5), alpha(ink, 0.6), 0.);
+            light = ((at.x - bar.l) / bar.w()).clamp(0., 1.);
         }
-        if shape == Shape::Aero {
-            c.fill(rect(r.l + 1., r.t + 1., r.r - 1., r.t + 9.), rgb(0xFFFFFF, if dark { 0.12 } else { 0.6 }), round);
+        self.wheel_at = Some((turn, out, light));
+        let mut theme = now;
+        theme.kit.colour = Some(crate::colour::wheel(turn, out, light));
+        let shown = self.look.glass;
+        self.look = Look::read(&theme);
+        if !shown {
+            self.look.solid();
         }
-        let inner = if glassy { rect(r.l + r.w() * 0.3, r.t + 14., r.r - 5., r.b - 5.) } else { rect(r.l + 6., r.t + 16., r.r - 6., r.b - 6.) };
-        // Liquid is one sheet: what holds things on it is a shade, not a lighter card.
-        let one = style.back == 8;
-        c.fill(inner, if one { rgb(if dark { 0 } else { 0xFFFFFF }, 0.3) } else { rgb(panel, if glassy { 0.9 } else { 1. }) }, round);
-        if one {
-            c.stroke(r, rgb(0xFFFFFF, 0.3), round + 2., 1.);
-        } else if glassy {
-            c.stroke(inner, rgb(0xFFFFFF, if dark { 0.2 } else { 0.9 }), round, 1.);
-            c.fill(rect(r.l + 5., r.t + 16., inner.l - 4., r.t + 21.), rgb(0xFFFFFF, 0.92), 2.5);
-            c.fill(rect(r.l + 5., r.t + 25., inner.l - 8., r.t + 28.), alpha(ink, 0.3), 1.5);
+        self.redraw();
+    }
+
+    pub fn keep_wheel(&mut self) {
+        if let Some((turn, out, light)) = self.wheel_at.take() {
+            self.later(move |_| menus::restyle(|t| t.choose(None, Some(Some(crate::colour::wheel(turn, out, light))), None)));
         }
-        if shape == Shape::Kashkool {
-            c.stroke(inner, ink, 0., 1.);
-        }
-        c.fill(rect(inner.l + 5., inner.t + 6., inner.r - 5., inner.t + 13.), alpha(rgb(accent, 1.), 0.9), round.min(3.));
-        c.fill(rect(inner.l + 5., inner.t + 17., inner.r - 14., inner.t + 20.), alpha(ink, 0.3), 0.);
     }
 
     /// A press on something in the sheet.
@@ -581,22 +714,15 @@ impl Window {
                 }
             }
             _ if (PRESET..PRESET + crate::kit::STYLES.len()).contains(&id) => {
-                // A new style comes with its own colours. Light or dark stays as chosen, except where the style is one
-                // of the two by its nature: Pure white after "Dark" would otherwise be a black window.
-                self.later(move |_| {
-                    menus::restyle(|t| {
-                        t.accent = None;
-                        t.choose(Some(crate::kit::STYLES[id - PRESET].name), Some(0), crate::kit::STYLES[id - PRESET].dark.map(|_| None));
-                    })
-                });
+                // A new style comes with its own colour. Light or dark stays as chosen.
+                self.later(move |_| menus::restyle(|t| t.choose(Some(crate::kit::STYLES[id - PRESET].name), Some(None), None)));
             }
             UNIVERSAL => self.later(|_| {
-                menus::restyle(|t| t.kit.universal("Kept", t.accent));
+                menus::restyle(|t| t.kit.universal("Kept"));
             }),
-            LIGHT..PALETTE if id < LIGHT + 3 => self.later(move |_| menus::restyle(|t| t.choose(None, None, Some([None, Some(false), Some(true)][id - LIGHT])))),
-            PALETTE..ACCENT if id < PALETTE + crate::kit::TONES.len() => self.later(move |_| menus::restyle(|t| t.choose(None, Some(crate::kit::TONES[id - PALETTE]), None))),
-            ACCENT => self.later(|_| menus::restyle(|t| t.accent = None)),
-            ACCENT..UNIVERSAL if id <= ACCENT + FOLDER_COLORS.len() => self.later(move |_| menus::restyle(|t| t.accent = Some(FOLDER_COLORS[id - ACCENT - 1].1))),
+            WHEEL | SHADE => {}
+            _ if (LIGHT..LIGHT + 3).contains(&id) => self.later(move |_| menus::restyle(|t| t.choose(None, None, Some([None, Some(false), Some(true)][id - LIGHT])))),
+            OWN_COLOUR => self.later(|_| menus::restyle(|t| t.choose(None, Some(None), None))),
             FOLDER..FONT if id < FOLDER + FOLDER_LOOKS.len() => self.later(move |_| menus::restyle(|t| t.folder = id - FOLDER)),
             FONT => self.later(|_| menus::restyle(|t| t.font.clear())),
             _ if id == FONT + 1 => self.command(menus::OTHER_FONT),

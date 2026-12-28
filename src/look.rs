@@ -60,6 +60,11 @@ impl Rect {
 pub const fn rgb(c: u32, a: f32) -> Color {
     D2D1_COLOR_F { r: (c >> 16 & 255) as f32 / 255., g: (c >> 8 & 255) as f32 / 255., b: (c & 255) as f32 / 255., a }
 }
+/// The colour as one number, without how see-through it is.
+pub fn number(c: Color) -> u32 {
+    let part = |v: f32| (v * 255.).round() as u32;
+    part(c.r) << 16 | part(c.g) << 8 | part(c.b)
+}
 pub fn fade(c: Color, a: f32) -> Color {
     Color { a: c.a * a, ..c }
 }
@@ -94,7 +99,6 @@ pub fn turned(c: Color, degrees: f32) -> Color {
 pub struct Theme {
     /// The style, its colour, and dark or light.
     pub kit: crate::kit::Own,
-    pub accent: Option<u32>,
     /// Which folder Kept draws: 0 soft, 1 flat, 2 line, 3 glass, 4 the one of Windows.
     pub folder: usize,
     /// Empty: the font of Windows.
@@ -106,20 +110,18 @@ pub struct Theme {
 }
 impl Default for Theme {
     fn default() -> Self {
-        Theme { kit: Default::default(), accent: None, folder: 0, font: String::new(), text: 1., room: 1 }
+        Theme { kit: Default::default(), folder: 0, font: String::new(), text: 1., room: 1 }
     }
 }
 
 impl Theme {
     /// A style, a colour, or dark and light chosen here in Kept: it keeps them, whatever the other programs do,
     /// until one of them is made universal.
-    pub fn choose(&mut self, look: Option<&str>, tone: Option<usize>, dark: Option<Option<bool>>) {
-        let (look, tone, dark) = (look.map_or(self.kit.look.clone(), |l| l.to_string()), tone.unwrap_or(self.kit.tone), dark.unwrap_or(self.kit.dark));
-        self.kit.chose(&look, tone, dark, false);
+    pub fn choose(&mut self, look: Option<&str>, colour: Option<Option<u32>>, dark: Option<Option<bool>>) {
+        let (look, colour, dark) = (look.map_or(self.kit.look.clone(), |l| l.to_string()), colour.unwrap_or(self.kit.colour), dark.unwrap_or(self.kit.dark));
+        self.kit.chose(&look, colour, dark, false);
     }
 }
-
-pub use crate::kit::PALETTES;
 
 #[derive(Clone, Copy, Default)]
 pub struct Look {
@@ -137,8 +139,16 @@ pub struct Look {
     pub frost: bool,
     /// Kept paints soft colours behind the glass itself, where Windows gives it nothing to see through.
     pub aurora: f32,
-    /// The place one is in, as a bright pill with dark words. Unseen (alpha 0) in the other styles.
-    pub pill: Color,
+    /// Frosted: a little grain lies on the glass. 0: none.
+    pub grain: f32,
+    /// Windows 7: a frame of glossy glass around a solid page.
+    pub aero: bool,
+    /// Nothing behind but the sharp picture: every row and group lies on a strip of film of its own.
+    pub bare: bool,
+    /// Edge to edge, monospace, words and signs in place of icons.
+    pub linux: bool,
+    /// Grid paper, a strong line around everything, and a hard shadow.
+    pub kashkool: bool,
     /// What the window is cleared with before anything is drawn. See-through on glass.
     pub clear: Color,
     /// How strong the shine on the bars is. 0: none.
@@ -158,7 +168,21 @@ pub struct Look {
     pub press: Color,
     pub selected: Color,
     pub selected_hover: Color,
+    /// The words on what is chosen.
+    pub on_selected: Color,
+    /// A short upright line in the style's colour stands beside what is chosen.
+    pub mark: bool,
+    /// The bar with the tabs, where it is set apart, and the words on it.
+    pub title: Color,
+    pub on_title: Color,
+    /// Every second row; the lines of the grid paper; the film under a row. Unseen where a style has none.
+    pub stripe: Color,
+    pub grid: Color,
+    pub film: Color,
     pub accent: Color,
+    /// The thin line around a button in the style's colour, and that colour for words and thin icons.
+    pub accent_edge: Color,
+    pub accent_text: Color,
     pub on_accent: Color,
     pub field: Color,
     pub field_line: Color,
@@ -175,6 +199,16 @@ pub struct Look {
     pub place: f32,
     pub radius: f32,
     pub panel_radius: f32,
+    /// How thick the line around a panel is.
+    pub edge: f32,
+    /// The space between two rows.
+    pub gap: f32,
+    /// How a panel arrives and leaves, in seconds; the size it starts from, how far it comes, and how calmly it settles.
+    pub open: f32,
+    pub close: f32,
+    pub from: f32,
+    pub slide: f32,
+    pub damping: f32,
 }
 
 pub const TITLE: f32 = 42.;
@@ -215,7 +249,7 @@ impl Look {
     /// The colours the style of liquid glass is drawn with. None in every other style.
     pub fn tints(&self, theme: &Theme) -> Option<crate::kit::Tints> {
         let accent = |c: Color| ((c.r * 255.).round() as u32) << 16 | ((c.g * 255.).round() as u32) << 8 | (c.b * 255.).round() as u32;
-        self.lens.then(|| crate::kit::tints(&theme.kit, self.dark, (accent(windows_accent(false)), accent(windows_accent(true))), self.glass, None))
+        self.lens.then(|| crate::kit::tints(&theme.kit, self.dark, (accent(windows_accent(false)), accent(windows_accent(true))), self.glass))
     }
 
     pub fn read(theme: &Theme) -> Look {
@@ -227,87 +261,105 @@ impl Look {
         let transparent = registry(themes, w!("EnableTransparency"), 1) != 0;
         let hex = |c: Color| ((c.r * 255.).round() as u32) << 16 | ((c.g * 255.).round() as u32) << 8 | (c.b * 255.).round() as u32;
         // Every colour of the style comes from the shared list, so that it is the same one in every program.
-        let t = crate::kit::tints(&theme.kit, windows_dark, (hex(windows_accent(false)), hex(windows_accent(true))), transparent && !contrast, None);
+        let t = crate::kit::tints(&theme.kit, windows_dark, (hex(windows_accent(false)), hex(windows_accent(true))), transparent && !contrast);
+        let style = theme.kit.style();
         let c = |x: crate::kit::Tint| rgb(x.rgb, x.a);
         let (dark, glass) = (t.dark, t.glass);
         let lens = t.back == 8 && !contrast;
-        let near = glass && (t.back == 3 || lens);
-        // Frosted, dark and liquid glass: the whole window is one sheet of glass.
-        let frost = t.back >= 4 && !contrast;
-        let kashkool = t.shape == crate::kit::Shape::Kashkool;
-        let liquid = near && !kashkool && !lens;
-        let accent = theme.accent.map_or(rgb(t.accent, 1.), |c| rgb(c, 1.));
-        let bright = accent.r * 0.299 + accent.g * 0.587 + accent.b * 0.114;
-        let ink = if dark { 0xFFFFFF } else { 0x000000 };
-        let i = |a: f32| rgb(ink, a);
-        let (base, sheet) = (rgb(t.base, 1.), rgb(t.sheet, 1.));
+        use crate::kit::Shape;
+        let is = |shape: Shape| t.shape == shape && !contrast;
+        let (aero, bare, frosted) = (is(Shape::Aero), is(Shape::Clear), is(Shape::Frosted));
+        let near = glass && !bare;
+        let white = |d: f32, l: f32| rgb(0xFFFFFF, if dark { d } else { l });
+        let (none, base, page) = (rgb(0, 0.), rgb(t.base, 1.), rgb(t.under(), 1.));
+        // On these the window is one sheet, and what lies on it is only a shade or a light.
+        let frost = lens || bare || frosted;
         let mut look = Look {
             dark,
             contrast,
             glass,
             lens,
             near,
-            liquid,
-            // The colours of Windows leave the material as it is. Colours of one's own tint it.
-            clear: if !glass { base } else if lens { c(crate::lens::flat(&t)) } else if t.back >= 4 { c(t.pane) } else if t.back == 0 { rgb(0, 0.) } else { alpha(base, if near { 0.1 } else { 0.3 }) },
+            liquid: false,
+            clear: if !glass { if aero { rgb(t.ground, 1.) } else { base } } else if lens { c(crate::lens::flat(&t)) } else { c(t.pane) },
             frost,
             // Colours of Kept's own only where Windows shows nothing through.
-            aurora: if frost && !glass && !lens { 1. } else { 0. },
-            pill: rgb(0, 0.),
+            aurora: if frosted && !glass { 1. } else { 0. },
+            grain: if frosted { style.grain } else { 0. },
+            aero,
+            bare,
+            linux: is(Shape::Linux),
+            kashkool: is(Shape::Kashkool),
             gloss: t.gloss,
-            // Only the Mac style moves the buttons of the window; the others borrow its round shapes alone.
-            mac: theme.kit.style().name == "Mac",
+            // Only the Mac style moves the buttons of the window.
+            mac: t.shape == Shape::Mac,
             base,
-            sheet,
-            bar: if lens {
-                rgb(0, 0.)
-            } else if frost {
-                rgb(0xFFFFFF, if dark { 0.015 } else { 0.1 })
-            } else if liquid {
-                rgb(0xFFFFFF, if dark { 0.04 } else { 0.22 })
-            } else if dark {
-                rgb(0xFFFFFF, 0.055)
-            } else {
-                rgb(0xFFFFFF, if t.shape == crate::kit::Shape::Mac { 0.45 } else { 0.7 })
+            sheet: rgb(t.sheet, 1.),
+            bar: match t.shape {
+                Shape::Windows => page,
+                Shape::Mac => rgb(t.sheet, 1.),
+                Shape::Aero => white(0.07, 0.3),
+                Shape::Frosted => white(0.03, 0.15),
+                Shape::Clear => c(t.film),
+                Shape::Kashkool => page,
+                Shape::Linux | Shape::Liquid => none,
             },
-            side: if frost {
-                rgb(0xFFFFFF, 0.)
-            } else if liquid {
-                rgb(0xFFFFFF, if dark { 0.05 } else { 0.24 })
-            } else {
-                rgb(0xFFFFFF, if dark { 0.04 } else { 0.5 })
+            side: match t.shape {
+                Shape::Mac => white(0.04, 0.5),
+                Shape::Aero | Shape::Kashkool => page,
+                _ => none,
             },
             // The files lie on the same glass, only a shade calmer so that names stay easy to read.
-            panel: if lens { c(t.card) } else { match (glass, frost) {
-                (true, true) => if dark { rgb(0x000000, 0.18) } else { rgb(0xFFFFFF, 0.35) },
-                (true, false) => c(t.pane),
-                (false, true) => alpha(sheet, 0.93),
-                (false, false) => sheet,
-            } },
-            panel_line: if lens { rgb(0, 0.) } else { c(t.panel_line) },
+            panel: match t.shape {
+                Shape::Liquid => c(t.card),
+                Shape::Frosted => if dark { rgb(0, 0.14) } else { rgb(0xFFFFFF, 0.35) },
+                Shape::Clear => if glass { none } else { rgb(t.sheet, 1.) },
+                _ => page,
+            },
+            panel_line: if lens { none } else { c(t.panel_line) },
             text: c(t.text),
             dim: c(t.dim),
             faint: c(t.faint),
-            // Under the mouse it is grey in every style, also on liquid glass.
-            hover: if t.back == 7 { i(if dark { 0.09 } else { 0.06 }) } else { c(t.hover) },
+            hover: c(t.hover),
             press: c(t.press),
             line: c(t.line),
-            split: if lens { rgb(0, 0.) } else { c(t.line) },
+            split: if lens || frosted { none } else { c(t.line) },
             field: c(t.field),
             field_line: c(t.field_line),
             scrim: c(t.scrim),
             // What lies above the files (a preview, a sheet of settings) is solid, so that it reads.
-            card: if t.card.a < 0.9 { rgb(t.ground, 1.) } else { rgb(t.card.rgb, 1.) },
+            card: match t.shape {
+                Shape::Aero | Shape::Kashkool => page,
+                Shape::Windows if !dark => page,
+                _ => rgb(t.ground, 1.),
+            },
             danger: rgb(t.danger, 1.),
             warn: rgb(t.warn, 1.),
-            accent,
-            on_accent: rgb(if bright > 0.55 { 0 } else { 0xFFFFFF }, 1.),
+            accent: rgb(t.accent, 1.),
+            on_accent: rgb(t.on_accent, 1.),
+            accent_edge: rgb(t.accent_edge, 1.),
+            accent_text: rgb(t.accent_text, 1.),
             selected: c(t.selected),
             selected_hover: c(t.selected_hover),
-            row: [26., 32., 38.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
-            place: [28., 32., 37.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
-            radius: t.radius,
-            panel_radius: t.panel_radius,
+            on_selected: rgb(t.on_selected, if t.selected.a > 0.9 { 1. } else { t.text.a }),
+            mark: t.mark,
+            title: c(t.title),
+            on_title: rgb(t.on_title, 1.),
+            stripe: c(t.stripe),
+            grid: c(t.grid),
+            film: c(t.film),
+            row: [26., 32., 38.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14. + if bare { 4. } else { 0. },
+            place: [28., 32., 37.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14. + if bare { 4. } else { 0. },
+            // A row of Kept is a third lower than the big rows the corners were made for.
+            radius: t.radius.min(14.),
+            panel_radius: t.panel_radius.min(22.),
+            edge: style.edge.max(1.),
+            gap: style.gap,
+            open: style.motion.open as f32 / 1000.,
+            close: style.motion.close as f32 / 1000.,
+            from: style.motion.from,
+            slide: style.motion.slide,
+            damping: style.motion.damping,
         };
         if contrast {
             let (back, front) = (system(COLOR_WINDOW), system(COLOR_WINDOWTEXT));
@@ -322,20 +374,31 @@ impl Look {
             look.on_accent = system(COLOR_HIGHLIGHTTEXT);
             look.hover = alpha(look.accent, 0.25);
             look.press = alpha(look.accent, 0.4);
-            look.selected = alpha(look.accent, 0.45);
-            look.selected_hover = alpha(look.accent, 0.6);
-        }
-        if !contrast && !lens {
-            // What is selected is grey in every look and with every colour: lighter on dark, darker on light. The
-            // accent colour is for switches, main buttons and small signs.
-            look.selected = i(if dark { 0.15 } else { 0.1 });
-            look.selected_hover = i(if dark { 0.21 } else { 0.15 });
-            if kashkool {
-                look.hover = i(if dark { 0.1 } else { 0.07 });
-                look.press = i(if dark { 0.16 } else { 0.12 });
-            }
+            look.selected = look.accent;
+            look.selected_hover = look.accent;
+            look.on_selected = look.on_accent;
+            (look.accent_text, look.accent_edge, look.on_title) = (look.accent, front, front);
+            (look.title, look.stripe, look.grid, look.film, look.clear) = (rgb(0, 0.), rgb(0, 0.), rgb(0, 0.), rgb(0, 0.), back);
+            (look.gloss, look.grain, look.aurora) = (0., 0., 0.);
         }
         look
+    }
+
+    /// The words on a row, chosen or not.
+    pub fn ink(&self, chosen: bool) -> Color {
+        if chosen { self.on_selected } else { self.text }
+    }
+    /// The quieter ones.
+    pub fn soft_ink(&self, chosen: bool) -> Color {
+        if chosen { fade(self.on_selected, 0.85) } else { self.dim }
+    }
+    /// A title: in capitals where the style writes them so.
+    pub fn titled(&self, words: &str) -> String {
+        if self.kashkool { words.to_uppercase() } else { words.to_string() }
+    }
+    /// The corners of a small round thing: a pill, a switch. Square where the style is.
+    pub fn round(&self, much: f32) -> f32 {
+        if self.radius < 1. { 0. } else { much }
     }
 
     /// Without Mica the panels have to stand out by themselves.
@@ -345,12 +408,11 @@ impl Look {
             self.near = false;
             self.liquid = false;
             self.clear = self.base;
-            if self.lens {
-                // one solid sheet; what is cut into it stays a shade
-            } else if self.frost {
+            if self.aero {
+                self.clear = self.sheet;
+            } else if self.grain > 0. {
                 self.aurora = 1.;
-                self.panel = alpha(self.sheet, 0.93);
-            } else {
+            } else if self.bare {
                 self.panel = self.sheet;
             }
         }
@@ -402,6 +464,37 @@ pub mod glyph {
     pub const PIN: u16 = 0xE718;
     pub const CHECK: u16 = 0xE73E;
     pub const SETTINGS: u16 = 0xE713;
+
+    /// What a terminal writes in its place.
+    pub fn sign(glyph: u16) -> Option<&'static str> {
+        Some(match glyph {
+            BACK => "<",
+            FORWARD | CHEVRON_RIGHT => ">",
+            UP | CHEVRON_UP => "^",
+            CHEVRON_DOWN => "v",
+            REFRESH => "R",
+            SEARCH => "/",
+            CLOSE | CLOSE_WINDOW => "x",
+            ADD | MAXIMIZE => "+",
+            RESTORE => "=",
+            MINIMIZE => "_",
+            CUT => "cut",
+            COPY => "cp",
+            PASTE => "put",
+            RENAME => "mv",
+            DELETE => "rm",
+            SORT => "s:",
+            GRID => "v:",
+            MORE => "...",
+            TOOLS => "$",
+            PANE => "[|",
+            LIST => "ls",
+            PIN => "*",
+            CHECK => "x",
+            SETTINGS => "cfg",
+            _ => return None,
+        })
+    }
 }
 
 // ---------------------------------------------------------------- drawing
@@ -445,6 +538,12 @@ pub struct Canvas {
     /// Arabic: everything is drawn mirrored, in a window this wide.
     rtl: Cell<bool>,
     wide: Cell<f32>,
+    /// Signs from the keyboard in place of icons.
+    signs: Cell<bool>,
+    /// The grain of frosted glass, made once.
+    speckled: RefCell<Option<ID2D1BitmapBrush>>,
+    /// Everything is drawn a little larger or smaller, or beside its place, while a panel arrives.
+    shift: Cell<Matrix3x2>,
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
@@ -489,6 +588,9 @@ impl Canvas {
                 liquid: RefCell::default(),
                 rtl: Cell::new(false),
                 wide: Cell::new(0.),
+                signs: Cell::new(false),
+                speckled: RefCell::default(),
+                shift: Cell::new(Matrix3x2::identity()),
             };
             canvas.set_fonts(theme)?;
             if canvas.compose().is_err() {
@@ -501,10 +603,14 @@ impl Canvas {
 
     pub fn set_fonts(&self, theme: &Theme) -> Result<()> {
         let own = theme.font.as_str();
-        // On liquid glass words are a step heavier, and so are the icons.
-        let heavy = theme.kit.style().back == 8;
-        let plain = if heavy { DWRITE_FONT_WEIGHT(crate::lens::WEIGHT as i32) } else { DWRITE_FONT_WEIGHT_NORMAL };
-        let strong = if heavy { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_SEMI_BOLD };
+        // Every style has its own letters: how heavy they are, and whether all of them are equally wide.
+        let style = theme.kit.style();
+        let weight = |w: u16| DWRITE_FONT_WEIGHT(w as i32);
+        // Running words of 400 stand beside strong ones of 600; Aero's titles are as light as its words.
+        let (plain, strong) = (weight(style.weights[0]), weight(if style.weights[1] == style.weights[0] && style.back == 8 { 700 } else { style.weights[1].max(600) }));
+        self.signs.set(style.icons == crate::kit::Icons::Words);
+        let (body, small, title) = if style.mono { ("Cascadia Mono", "Cascadia Mono", "Cascadia Mono") } else { ("Segoe UI Variable Text", "Segoe UI Variable Small", "Segoe UI Variable Display") };
+        let spare = if style.mono { "Consolas" } else { "Segoe UI" };
         self.icons.borrow_mut().clear();
         let make = |names: &[&str], size: f32, weight| unsafe {
             let family = installed(&self.write, names);
@@ -516,10 +622,10 @@ impl Canvas {
             Result::Ok(f)
         };
         *self.fonts.borrow_mut() = vec![
-            make(&[own, "Segoe UI Variable Text"], crate::rules::text::BODY, plain)?,
-            make(&[own, "Segoe UI Variable Text"], crate::rules::text::BODY, strong)?,
-            make(&[own, "Segoe UI Variable Small"], crate::rules::text::SMALL, plain)?,
-            make(&[own, "Segoe UI Variable Display"], crate::rules::text::TITLE, strong)?,
+            make(&[own, body, spare], crate::rules::text::BODY, plain)?,
+            make(&[own, body, spare], crate::rules::text::BODY, strong)?,
+            make(&[own, small, spare], crate::rules::text::SMALL, plain)?,
+            make(&[own, title, spare], crate::rules::text::TITLE, strong)?,
         ];
         self.widths.borrow_mut().clear();
         self.laid.borrow_mut().clear();
@@ -625,6 +731,7 @@ impl Canvas {
 
     fn drop_all(&self) {
         self.liquid.borrow_mut().forget();
+        *self.speckled.borrow_mut() = None;
         self.spots.borrow_mut().clear(); // they belong to the surface that goes
         *self.brush.borrow_mut() = None;
         *self.target.borrow_mut() = None;
@@ -664,6 +771,7 @@ impl Canvas {
         let t = self.t();
         unsafe {
             t.BeginDraw();
+            self.shift.set(Matrix3x2::identity());
             t.SetTransform(&Matrix3x2::identity());
             t.Clear(Some(&back));
         }
@@ -827,6 +935,13 @@ impl Canvas {
         unsafe { t.FillEllipse(&D2D1_ELLIPSE { point: at, radiusX: radius, radiusY: radius }, &b) }
     }
 
+    pub fn ring(&self, at: Dot, radius: f32, color: Color, width: f32) {
+        let at = dot(self.flip_x(at.x), at.y);
+        let t = self.t();
+        let b = self.brush(&t, color);
+        unsafe { t.DrawEllipse(&D2D1_ELLIPSE { point: at, radiusX: radius, radiusY: radius }, &b, width, None) }
+    }
+
     pub fn layout(&self, text: &str, font: Font, width: f32, height: f32) -> Option<IDWriteTextLayout> {
         let units: Vec<u16> = text.encode_utf16().collect();
         let fonts = self.fonts.borrow();
@@ -903,8 +1018,53 @@ impl Canvas {
         self.text_in(text, r, font, color, Align::Left, false);
     }
 
+    /// The grain of frosted glass over the whole window. A speck lies on one dot of the screen and stays there.
+    pub fn grain(&self, r: Rect, much: f32) {
+        let t = self.t();
+        let mut kept = self.speckled.borrow_mut();
+        if kept.is_none() {
+            let mut pixels = Vec::with_capacity(256 * 256 * 4);
+            for y in 0..256 {
+                for x in 0..256 {
+                    let v = crate::kit::grain(x, y, much);
+                    let (light, thick) = (if v > 0 { v as u8 } else { 0 }, v.unsigned_abs() as u8);
+                    pixels.extend([light, light, light, thick]);
+                }
+            }
+            let made = self.bitmap(&Picture { width: 256, height: 256, pixels, ..Default::default() });
+            let about = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_WRAP, extendModeY: D2D1_EXTEND_MODE_WRAP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR };
+            *kept = made.and_then(|b| unsafe { t.CreateBitmapBrush(&b, Some(&about), None).ok() });
+        }
+        if let Some(brush) = &*kept {
+            unsafe {
+                brush.SetTransform(&Matrix3x2 { m11: 1. / self.scale(), m12: 0., m21: 0., m22: 1. / self.scale(), m31: 0., m32: 0. });
+                t.FillRectangle(&r.d2d(), brush);
+            }
+        }
+    }
+
+    /// Grid paper: thin lines this far apart.
+    pub fn grid(&self, r: Rect, step: f32, color: Color) {
+        let line = 1. / self.scale();
+        for i in 1..(r.w() / step) as usize + 1 {
+            let x = r.l + i as f32 * step;
+            self.fill(rect(x, r.t, x + line, r.b), color, 0.);
+        }
+        for i in 1..(r.h() / step) as usize + 1 {
+            let y = r.t + i as f32 * step;
+            self.fill(rect(r.l, y, r.r, y + line), color, 0.);
+        }
+    }
+
     /// In the middle of the box.
     pub fn icon(&self, glyph: u16, r: Rect, size: f32, color: Color) {
+        if self.signs.get()
+            && let Some(sign) = glyph::sign(glyph)
+        {
+            let turned = self.rtl.get() && matches!(glyph, glyph::BACK | glyph::FORWARD | glyph::CHEVRON_RIGHT);
+            let sign = if !turned { sign } else if sign == "<" { ">" } else { "<" };
+            return self.text_in(sign, r.inset(-4., 0.), if size < 14. { Font::Small } else { Font::Body }, color, Align::Center, false);
+        }
         let mut icons = self.icons.borrow_mut();
         let format = icons.entry((size * 4.) as i32).or_insert_with(|| unsafe {
             let f = self.write.CreateTextFormat(&h(&self.icon_font), None, if self.soft() { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL }, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("")).expect("a font");
@@ -920,11 +1080,11 @@ impl Canvas {
         let turn = self.rtl.get() && matches!(glyph, glyph::BACK | glyph::FORWARD | glyph::CHEVRON_RIGHT);
         unsafe {
             if turn {
-                t.SetTransform(&Matrix3x2 { m11: -1., m12: 0., m21: 0., m22: 1., m31: r.l + r.r, m32: 0. });
+                t.SetTransform(&(Matrix3x2 { m11: -1., m12: 0., m21: 0., m22: 1., m31: r.l + r.r, m32: 0. } * self.shift.get()));
             }
             t.DrawText(&[glyph], &*format, &r.d2d(), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
             if turn {
-                t.SetTransform(&Matrix3x2::identity());
+                t.SetTransform(&self.shift.get());
             }
         }
     }
@@ -1018,9 +1178,11 @@ impl Canvas {
     /// What is drawn from now on is drawn `size` times as large, and what would be at `from` lands at `to`.
     pub fn zoom(&self, from: Dot, to: Dot, size: f32) {
         let (from, to) = (self.flip(rect(from.x, from.y, from.x, from.y)), self.flip(rect(to.x, to.y, to.x, to.y)));
-        unsafe { self.t().SetTransform(&Matrix3x2 { m11: size, m12: 0., m21: 0., m22: size, m31: to.l - from.l * size, m32: to.t - from.t * size }) }
+        self.shift.set(Matrix3x2 { m11: size, m12: 0., m21: 0., m22: size, m31: to.l - from.l * size, m32: to.t - from.t * size });
+        unsafe { self.t().SetTransform(&self.shift.get()) }
     }
     pub fn unzoom(&self) {
+        self.shift.set(Matrix3x2::identity());
         unsafe { self.t().SetTransform(&Matrix3x2::identity()) }
     }
     pub fn unveil(&self) {

@@ -307,6 +307,10 @@ impl Window {
                     self.close_tab(self.current);
                     true
                 }
+                VK_PRIOR | VK_NEXT if shift => {
+                    self.move_tab(key == VK_NEXT);
+                    true
+                }
                 VK_TAB => {
                     let all = self.tabs.len();
                     self.show((self.current + if shift { all - 1 } else { 1 }) % all);
@@ -318,6 +322,10 @@ impl Window {
                     if wanted < self.tabs.len() {
                         self.show(wanted);
                     }
+                    true
+                }
+                VK_OEM_COMMA => {
+                    self.toggle_sheet();
                     true
                 }
                 VK_L => {
@@ -605,6 +613,8 @@ impl Window {
     pub fn release(&mut self) {
         self.pressed_zone = Zone::default();
         self.hold = Hold::None;
+        self.settle_tab();
+        self.keep_wheel();
         self.stop_timer(T_MARQUEE);
         self.redraw();
     }
@@ -635,6 +645,7 @@ impl Window {
         match hot.hot {
             Hot::Tab => {
                 self.show(hot.index);
+                (self.hold, self.grab) = (Hold::Tab, at.x - hot.area.l);
             }
             Hot::Address if self.field != Some(Which::Address) => self.edit_address(),
             Hot::Pick if hot.index >= 10 && self.extra_is_field(hot.index - 10) => {
@@ -685,6 +696,10 @@ impl Window {
                 (self.hold, self.grab, self.jumped) = (Hold::Scroll, at.y, false);
                 self.marquee.t = self.tab().scroll;
                 self.drag(at);
+            }
+            Hot::Set if matches!(hot.index, crate::sheet::WHEEL | crate::sheet::SHADE) => {
+                self.hold = Hold::Wheel;
+                self.turn_wheel(hot.index, at);
             }
             Hot::List => self.press_list(at, twice),
             Hot::Above => self.press_above(hot.index),
@@ -806,6 +821,8 @@ impl Window {
                 self.marquee.b = at.y.clamp(g.area.t, g.area.b) - g.area.t + scroll;
                 self.select_in_marquee();
             }
+            Hold::Tab => return self.drag_tab(at),
+            Hold::Wheel => return self.turn_wheel(self.pressed_zone.index, at),
             Hold::None => {
                 let z = self.zone_at(at);
                 let now = if z.hot == self.pressed_zone.hot && z.index == self.pressed_zone.index { z } else { Zone::default() };
@@ -848,6 +865,9 @@ impl Window {
     pub fn let_go(&mut self, at: Dot) {
         let (was, held, alone, index) = (self.pressed_zone, self.hold, self.single, self.pressed_index);
         self.end_capture();
+        if held == Hold::Tab {
+            self.settle_tab();
+        }
         if held == Hold::Item
             && alone
             && let Some(i) = index
@@ -969,10 +989,19 @@ impl Window {
             self.look_away();
             return;
         }
-        if self.field.is_some() && self.hot.hot != Hot::RenameField {
+        let screen = self.to_screen(at);
+        if self.words_menu(at, screen) {
+            return;
+        }
+        if self.field.is_some() {
             self.focus(None);
         }
-        let screen = self.to_screen(at);
+        match self.hot.hot {
+            Hot::Tab | Hot::TabClose => return self.tab_menu(self.hot.index, screen),
+            Hot::Crumb => return self.crumb_menu(self.hot.index, screen),
+            Hot::Column => return self.sort_menu_at(screen),
+            _ => {}
+        }
         if self.hot.hot == Hot::Place {
             return self.place_menu(self.hot.index, screen);
         }

@@ -16,6 +16,12 @@ public static class W {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string c, string t);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, int[] r);
+  public static int[] Place(IntPtr h) { var r = new int[4]; GetWindowRect(h, r); return r; }
+  // Kept's windows that can be seen, the front one first.
+  public static IntPtr[] Windows() { var all = new System.Collections.Generic.List<IntPtr>(); IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "KeptWindow", null)) != IntPtr.Zero) if (IsWindowVisible(h)) all.Add(h); return all.ToArray(); }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  public static string Title(IntPtr h) { var s = new StringBuilder(300); GetWindowText(h, s, 300); return s.ToString(); }
   // How many levels of Kept's own menu can be seen. It keeps a few of its windows ready, unseen.
   public static int Menus() { int n = 0; IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "KeptMenu", null)) != IntPtr.Zero) if (IsWindowVisible(h)) n++; return n; }
 }
@@ -253,35 +259,29 @@ function Look($name, $lines) {
   if ($name -eq "groups-icons") { New-Item -ItemType Directory -Force "C:\Hollow" | Out-Null; Keys "^l" 800; Keys "C:\Hollow{ENTER}" 3000; Shot "empty-folder"; $q.Refresh(); Check ($q.MainWindowTitle -eq "Hollow - Kept") "an empty folder opens: $($q.MainWindowTitle)"; Keys "%{LEFT}" 2000 }
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
   if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-settings"; Click 330 121 1200; Shot "arabic-settings-files"; Keys "{ESC}" 800 }
+  # The colour wheel: its rim, the colour is worn at once and kept.
+  if ($name -eq "wheel") { Click 934 122 1500; Shot "wheel-before"; DragTo 640 300 700 330; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; "the wheel left: $(@(Get-Content $f | Where-Object { $_ -like 'kit_style_colour*' }) -join ' ')"; Keys "{ESC}" 800 }
   if ($name -like "liquid-*") { Click 934 122 1500; Shot "$name-settings"; [W]::SetCursorPos(745, 121) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 300; Shot "$name-held"; [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds 800; Shot "$name-windows"; Keys "{ESC}" 800 }
+  if ($name -like "kit-*-dark") { RightClick 600 549 4000; Shot "$name-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 934 122 1500; Shot "$name-settings"; Keys "{ESC}" 800 }
   if ($name -like "logos-*") { RightClick 600 549 4000; Shot "$name-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 934 122 1500; Click 815 121 1200; Shot "$name-settings"; Keys "{ESC}" 800 }
   $q.CloseMainWindow() | Out-Null; Start-Sleep 2
 }
-Look "mac-light" "style=1", "dark=0", "preview=1", "color=EE8B3A c:\work\clients", "color=57B26A c:\work\exports"
 Look "mac-dark" "style=1", "dark=1", "palette=7", "preview=1", "view=128`t0`t0", "color=E96AA8 c:\work\clients"
 Look "sand" "style=0", "dark=0", "palette=2", "font=Georgia", "text=110", "room=2", "accent=BE3A5F", "color=4C8DF0 c:\work\clients"
 Look "arabic" "style=0", "dark=0", "language=ar", "preview=1", "tag=5 C:\Work\Clients"
 Look "arabic-mac" "style=1", "dark=1", "language=ar", "view=128`t0`t0"
-Look "kashkool" "style=2", "dark=0", "palette=9", "back=1", "preview=1"
-Look "kashkool-dark" "style=2", "dark=1", "palette=9", "back=1", "folders=1"
-Look "aero" "style=3", "dark=0", "palette=10", "back=3", "preview=1", "folders=3"
-Look "vista" "style=3", "dark=1", "palette=11", "back=3", "folders=2"
-Look "glass" "style=4", "dark=0", "back=3", "preview=1"
-Look "glass-dark" "style=4", "dark=1", "back=3", "preview=1", "view=128`t0`t0"
 # The logos of our own tools come from Kept itself, not from the program (here Notepad stands in for them).
 $linked = "$env:LOCALAPPDATA\Kept\tools"; New-Item -ItemType Directory -Force $linked | Out-Null
 foreach ($n in "Snipt", "Typt", "Dockt") { [IO.File]::WriteAllText("$linked\$n.txt", "name=$n`nprogram=C:\Windows\System32\notepad.exe`nbutton=Open|`nfile=Open this|.png|%1") }
 Look "logos-dark" "style=0", "dark=1"
 Look "logos-light" "style=0", "dark=0"
 foreach ($n in "Snipt", "Typt", "Dockt") { Remove-Item "$linked\$n.txt" }
-Look "glass-clear" "style=4", "dark=1", "palette=7", "back=4", "color=E96AA8 c:\work\clients"
 Look "sizes" "style=0", "dark=0", "sizes=1"
-# The fifteen styles all Kashkool programs share, each in dark and in light where it has both.
-foreach ($k in @("Island", "Windows", "Mac", "Liquid", "Frosted", "Aero", "Midnight", "Pure black", "Pure white", "Wallpaper", "Terminal", "Kashkool", "GNOME", "Plasma", "Tiling")) {
+# The eight styles all Kashkool programs share, each dark and light, with a colour of one's own in half of them.
+foreach ($k in @("Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted")) {
     $n = $k.ToLower().Replace(" ", "-")
-    # A style that is dark or light by its nature is taken as it comes.
-    if ($k -in @("Windows", "Frosted", "Aero", "Wallpaper", "Kashkool", "GNOME", "Plasma")) { Look "kit-$n-dark" "kit_style=$k", "kit_style_dark=1", "preview=1", "seen=1" } else { Look "kit-$n" "kit_style=$k", "preview=1", "seen=1" }
-    if ($k -in @("Windows", "Frosted", "Aero", "Wallpaper", "Kashkool", "GNOME", "Plasma")) { Look "kit-$n-light" "kit_style=$k", "kit_style_dark=0", "preview=1", "seen=1" }
+    Look "kit-$n-dark" "kit_style=$k", "kit_style_dark=1", "preview=1", "seen=1"
+    Look "kit-$n-light" "kit_style=$k", "kit_style_dark=0", "kit_style_colour=$(if ($k -in 'Mac', 'Aero', 'Linux', 'Frosted') { 'E4488F' })", "preview=1", "seen=1"
 }
 # Liquid glass over a white window, a black one and a busy one: the words have to read on all of them.
 Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize EnableTransparency 1 -ErrorAction SilentlyContinue
@@ -297,18 +297,47 @@ if ('$kind' -eq 'busy') { `$i = 0; foreach (`$c in 'OrangeRed','Gold','MediumSea
 }
 foreach ($kind in "white", "black", "busy") {
   $ground = Ground $kind; Start-Sleep 5
-  Look "liquid-$kind" "kit_style=Liquid", "preview=1", "seen=1"
-  if ($kind -eq "busy") { Look "liquid-light" "kit_style=Liquid", "kit_style_dark=0", "preview=1", "seen=1" }
+  Look "liquid-$kind" "kit_style=Liquid Glass", "preview=1", "seen=1"
+  if ($kind -eq "busy") { Look "liquid-light" "kit_style=Liquid Glass", "kit_style_dark=0", "preview=1", "seen=1" }
   Stop-Process $ground.Id -Force
 }
 # Another Kashkool program makes its style universal while Kept is open: Kept takes it by itself.
 $shared = "$env:LOCALAPPDATA\Kashkool Kit"; New-Item -ItemType Directory -Force $shared | Out-Null
 $q = Start-Process $Exe -PassThru; Start-Sleep 5
-[IO.File]::WriteAllLines("$shared\style.txt", @("look=Terminal", "tone=0", "dark=", "accent=", "stamp=1999999999", "by=Dockt")); Start-Sleep 6; Shot "kit-taken"
+[IO.File]::WriteAllLines("$shared\style.txt", @("look=Linux", "colour=", "dark=", "stamp=1999999999", "by=Dockt")); Start-Sleep 6; Shot "kit-taken"
 $now = Get-Content "$env:LOCALAPPDATA\Kept\settings.txt"
-Check ($now -contains "kit_style=Terminal") "Kept takes the style another Kashkool program made universal, while it is open: $(@($now | Where-Object { $_ -like 'kit_style*' }) -join ' ')"
+Check ($now -contains "kit_style=Linux") "Kept takes the style another Kashkool program made universal, while it is open: $(@($now | Where-Object { $_ -like 'kit_style*' }) -join ' ')"
 $q.CloseMainWindow() | Out-Null; Start-Sleep 2; Remove-Item "$shared\style.txt" -ErrorAction SilentlyContinue
 Look "arabic-dark" "style=0", "dark=1", "language=ar"
+Look "wheel" "kit_style=Windows", "kit_style_dark=1", "preview=1", "seen=1"
+# Tabs under the mouse: along the row, out into a window of their own, and into the row of another window.
+Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+foreach ($n in "One", "Two", "Three") { New-Item -ItemType Directory -Force "C:\Tabs\$n" | Out-Null }
+$q = Start-Process $Exe '"C:\Tabs\One"' -PassThru; Start-Sleep 4; $q.Refresh(); $first = $q.MainWindowHandle
+[W]::MoveWindow($first, 10, 10, 1000, 500, $true) | Out-Null; [W]::SetForegroundWindow($first) | Out-Null; Start-Sleep 1
+foreach ($n in "Two", "Three") { Keys "^t" 800; Keys "^l" 500; Keys "C:\Tabs\$n{ENTER}" 1500 }
+Shot "tabs-three"; Check ([W]::Title($first) -eq "Three - Kept") "three tabs: $([W]::Title($first))"
+$there = [W]::Place($first); $x = $there[0] + 20 + 2.5 * 240; $y = $there[1] + 26
+DragTo $x $y ($there[0] + 100) $y; Shot "tabs-held"; LetGo 800; Shot "tabs-moved"
+Keys "^1" 600; Check ([W]::Title($first) -eq "Three - Kept") "a dragged tab stands first: $([W]::Title($first))"
+Keys "^3" 600; Check ([W]::Title($first) -eq "Two - Kept") "the others made room: $([W]::Title($first))"
+Keys "^1" 600; DragTo ($there[0] + 100) $y 420 420; Shot "tabs-out"; LetGo 1500; Shot "tabs-window"
+$open = [W]::Windows(); Check ($open.Count -eq 2) "a tab pulled out of the row is a window ($($open.Count): $(($open | ForEach-Object { [W]::Title($_) }) -join ', '))"
+if ($open.Count -eq 2) {
+  $new = @($open | Where-Object { $_ -ne $first })[0]; $at = [W]::Place($new); "it stands at $($at -join ' ')"; Check ([W]::Title($new) -eq "Three - Kept") "it shows the same folder: $([W]::Title($new))"
+  DragTo ($at[0] + 100) ($at[1] + 26) ($there[0] + 600) $y; Shot "tabs-back"; LetGo 2000; Shot "tabs-home"
+  $open = [W]::Windows(); Check ($open.Count -eq 1) "dropped on the row of the other window it goes in there ($($open.Count))"
+  Check ([W]::Title($first) -eq "Three - Kept") "and shows there: $([W]::Title($first))"
+}
+RightClick 120 $y 900; Shot "tabs-menu"; Check ([W]::Menus() -eq 1) "a tab has a menu"; Keys "{ESC}" 500
+RightClick 300 78 900; Shot "tabs-crumb-menu"; Keys "{ESC}" 500
+Keys "^f" 500; Keys "some words" 300; Keys "^z" 300; Keys "^y" 800; RightClick 760 78 900; Shot "tabs-words-menu"; Check ([W]::Menus() -eq 1) "a text field has a menu"; Keys "{ESC}" 500; Keys "{ESC}" 500
+# Small, with a long way and a long name; nothing there; and a place that does not exist.
+$deep = "C:\Tabs\A folder with quite a long name in it\Another one that goes on and on\And the last of them all"; New-Item -ItemType Directory -Force $deep | Out-Null; Set-Content "$deep\A very long file name that has no room at all in a window as small as this one, not even in half.txt" "x"
+Keys "^l" 500; Keys "$deep{ENTER}" 1500; [W]::MoveWindow($first, 10, 10, 620, 420, $true) | Out-Null; Start-Sleep 1; Shot "small"; Keys "^l" 500; Keys "C:\Not here{ENTER}" 2500; Shot "small-error"; Keys "{ESC}" 500; Keys "{ESC}" 500
+[W]::SetForegroundWindow($first) | Out-Null; Keys "^," 1500; Shot "small-settings"; Keys "{ESC}" 800
+$q.Refresh(); Check (-not $q.HasExited -and -not [W]::IsHungAppWindow($first)) "Kept is still there after all of it"
+Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 Look "groups-icons" "style=0", "dark=0", "view=96`t0`t0`t1"
 Look "groups-dark" "style=0", "dark=1", "view=0`t1`t1`t2"
 Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
@@ -396,8 +425,8 @@ Keys "saved through Kept" 500; Keys "^s" 3000; foreach ($n in 1..25) { if (Small
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | ForEach-Object { "TRACE $_" }
 Check (Small) "a window with the program's own options goes through Kept too"
 Keys "^a" 300; Keys "own options.txt" 500; Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500
-# The list under "Encoding" opens as a menu: the third line down from the first is UTF-16 LE.
-Click 480 563 1500; Shot "pick-own-list"; Keys "{HOME}{DOWN}{DOWN}{ENTER}" 1500
+# The list under "Encoding" opens as a menu: the line after the first is UTF-16 LE.
+Click 480 563 1500; Shot "pick-own-list"; Keys "{HOME}{DOWN}{ENTER}" 1500
 Shot "pick-own-chosen"; Keys "^s" 5000; Shot "pick-own-saved"
 $bytes = if (Test-Path "$work\own options.txt") { [IO.File]::ReadAllBytes("$work\own options.txt") } else { @() }
 "OWN saved: $($bytes.Count) bytes, begins $(($bytes | Select-Object -First 4 | ForEach-Object { $_.ToString('X2') }) -join ' ')"

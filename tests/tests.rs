@@ -302,7 +302,7 @@ fn settings() {
     s.tabs = vec!["C:\\Windows".into(), String::new()];
     s.pins = vec!["C:\\Users".into()];
     s.colors.insert(key("C:\\Work"), 0xEE8B3A);
-    s.theme.kit.chose("Mac", 0, Some(true), false);
+    s.theme.kit.chose("Mac", None, Some(true), false);
     s.theme.font = "Georgia".into();
     s.theme.text = 1.1;
     s.remember("C:\\Work", View { icons: 96, sort: Sort::Size, down: true, group: 2 });

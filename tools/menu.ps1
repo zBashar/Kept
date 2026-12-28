@@ -3,12 +3,21 @@
 param([string]$File)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $fails = 0
-$root = [Windows.Automation.AutomationElement]::RootElement
-$isMenu = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), "KeptMenu"
+Add-Type @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public class M {
+  public delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  public static List<IntPtr> Open() { var all = new List<IntPtr>(); EnumWindows((h, l) => { var c = new StringBuilder(64); GetClassName(h, c, 64); if (IsWindowVisible(h) && c.ToString() == "KeptMenu") all.Add(h); return true; }, IntPtr.Zero); return all; }
+}
+"@
 $isLine = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::MenuItem)
-$names = @()
+$names = @(); $clock = [Diagnostics.Stopwatch]::StartNew()
 foreach ($try in 1..4) {
-  foreach ($m in $root.FindAll([Windows.Automation.TreeScope]::Children, $isMenu)) { $names = @($m.FindAll([Windows.Automation.TreeScope]::Children, $isLine) | ForEach-Object { $_.Current.Name }); if ($names.Count) { break } }
+  $open = [M]::Open(); "menus on the screen: $($open.Count) ($($clock.ElapsedMilliseconds) ms)"
+  foreach ($h in $open) { $names = @([Windows.Automation.AutomationElement]::FromHandle($h).FindAll([Windows.Automation.TreeScope]::Children, $isLine) | ForEach-Object { $_.Current.Name }); if ($names.Count) { break } }
   if ($names.Count) { break }; Start-Sleep -Milliseconds 500
 }
 "the menu says: " + ($names -join " | ")

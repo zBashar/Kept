@@ -41,6 +41,18 @@ struct Doors {
     close: unsafe extern "system" fn(isize) -> u32,
 }
 
+/// The window of Windows that gives a shared folder a letter of its own, or takes one away.
+pub fn letters(owner: windows::Win32::Foundation::HWND, connect: bool) {
+    type Ask = unsafe extern "system" fn(windows::Win32::Foundation::HWND, u32) -> u32;
+    const DISK: u32 = 1;
+    unsafe {
+        let Ok(net) = LoadLibraryW(w!("mpr.dll")) else { return };
+        if let Some(ask) = GetProcAddress(net, if connect { s!("WNetConnectionDialog") } else { s!("WNetDisconnectDialog") }) {
+            std::mem::transmute::<_, Ask>(ask)(owner, DISK);
+        }
+    }
+}
+
 fn doors() -> Option<&'static Doors> {
     static DOORS: std::sync::OnceLock<Option<Doors>> = std::sync::OnceLock::new();
     DOORS

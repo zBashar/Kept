@@ -44,8 +44,8 @@ const SHOW_IN_FOLDER: u32 = 35;
 const OPEN_WINDOW: u32 = 36;
 const STYLE: u32 = 40; // two
 const LIGHT: u32 = 45; // three
-const PALETTE: u32 = 50; // as many as there are
-pub(crate) const ACCENT: u32 = 70; // as Windows, the nine, another one
+const COLOUR_OWN: u32 = 50;
+const COLOUR_WHEEL: u32 = 51;
 const FONT: u32 = 90;
 pub(crate) const OTHER_FONT: u32 = 91;
 const SIZE: u32 = 95; // five
@@ -73,6 +73,8 @@ const NEW_FILE: u32 = 108; // below 110: from there on the numbers belong to col
 const DUPLICATE: u32 = 148;
 const SHARE: u32 = 109;
 pub(crate) const KEYS: u32 = 29;
+const MAP: u32 = 153;
+const UNMAP: u32 = 154;
 /// Only in the menu of a place in the sidebar.
 const GROUP: u32 = 5; // four: none, type, date, size
 const GROUP_LAST: u32 = 8;
@@ -155,12 +157,17 @@ impl Window {
     }
 
     pub fn sort_menu(&mut self) {
+        let at = self.below(Hot::Sort);
+        self.sort_menu_at(at);
+    }
+
+    pub fn sort_menu_at(&mut self, at: POINT) {
+        let bin = self.tab().bin();
         let v = self.tab().view;
-        let mut lines: Vec<Line> = [tr("Name"), tr("Date modified"), tr("Type"), tr("Size")].iter().enumerate().map(|(i, n)| check(SORT + i as u32, n, v.sort as usize == i)).collect();
+        let mut lines: Vec<Line> = [tr("Name"), if bin { tr("Date deleted") } else { tr("Date modified") }, tr("Type"), tr("Size")].iter().enumerate().map(|(i, n)| check(SORT + i as u32, n, v.sort as usize == i)).collect();
         lines.extend([gap(), check(UP, tr("Ascending"), !v.down), check(DOWN, tr("Descending"), v.down)]);
         lines.push(gap());
         lines.extend([tr("No groups"), tr("Group by type"), tr("Group by date"), tr("Group by size")].iter().enumerate().map(|(i, n)| check(GROUP + i as u32, n, v.group as usize == i)));
-        let at = self.below(Hot::Sort);
         self.later(move |h| choose(h, lines, at));
     }
 
@@ -245,7 +252,7 @@ impl Window {
     fn look_lines(&self) -> Vec<Line> {
         let t = app().settings.theme.clone();
         let group = |text: &str, below: Vec<Line>| Line { text: text.into(), below, ..Default::default() };
-        let palettes = crate::kit::TONES.iter().enumerate().map(|(i, tone)| check(PALETTE + i as u32, if *tone == 0 { tr("As the style") } else { PALETTES[*tone].0 }, t.kit.tone == *tone)).collect();
+        let colour = vec![check(COLOUR_OWN, tr("The style's own"), t.kit.colour.is_none()), check(COLOUR_WHEEL, tr("Choose on the wheel\u{2026}"), t.kit.colour.is_some())];
         let sizes = SIZES.iter().enumerate().map(|(i, s)| check(SIZE + i as u32, tr(s.1), (t.text - s.0).abs() < 0.02)).collect();
         let mut fonts = vec![check(FONT, tr("As Windows"), t.font.is_empty())];
         if !t.font.is_empty() {
@@ -257,8 +264,7 @@ impl Window {
             check(LIGHT + 1, tr("Always light"), t.kit.dark == Some(false)),
             check(LIGHT + 2, tr("Always dark"), t.kit.dark == Some(true)),
             gap(),
-            group(tr("Colours"), palettes),
-            group(tr("Accent colour"), colors(ACCENT, tr("As the colours say"), t.accent)),
+            group(tr("Colour"), colour),
             group(tr("Folders"), crate::paint::FOLDER_LOOKS.iter().enumerate().map(|(i, n)| check(FOLDER_LOOK + i as u32, tr(n), t.folder == i)).collect()),
             group(tr("Font"), fonts),
             group(tr("Text size"), sizes),
@@ -298,6 +304,10 @@ impl Window {
         ];
         drop(a);
         let mut lines = lines;
+        if self.tab().drives() || crate::net::is(&self.tab().path) {
+            // Before "Look": the places of other computers.
+            lines.splice(9..9, [gap(), line(MAP, tr("Give a shared folder a drive letter\u{2026}")), line(UNMAP, tr("Take a drive letter away\u{2026}"))]);
+        }
         if self.pick.is_some() {
             // A program waits for a file: the way to its own window, for when Kept can not finish the job.
             lines.insert(0, gap());
@@ -347,6 +357,10 @@ impl Window {
                 });
             }
             BESIDE => self.beside(),
+            MAP | UNMAP => self.later(move |h| {
+                crate::net::letters(h, id == MAP);
+                with(h, |w| w.ask_drives());
+            }),
             KEYS => {
                 let file = crate::keys::file();
                 if !exists(&file) {
@@ -429,12 +443,15 @@ impl Window {
                     restyle(|t| t.font = font);
                 }
             }),
-            _ if id == ACCENT + 10 => self.later(|h| {
-                let now = app().settings.theme.accent.unwrap_or(0x4C8DF0);
-                if let Some(c) = ask_color(h, now) {
-                    restyle(|t| t.accent = Some(c));
+            COLOUR_WHEEL => {
+                if self.sheet.is_none() || self.sheet_out {
+                    self.toggle_sheet();
                 }
-            }),
+                if let Some(s) = &mut self.sheet {
+                    (s.page, s.scroll) = (0, 0.);
+                }
+                self.redraw();
+            }
             LANGUAGE..=152 => self.later(move |_| {
                 {
                     let mut a = app();
@@ -451,10 +468,8 @@ impl Window {
             _ => self.later(move |_| {
                 restyle(|t| match id {
                     STYLE..LIGHT => {}
-                    LIGHT..PALETTE => t.choose(None, None, Some([None, Some(false), Some(true)][(id - LIGHT) as usize])),
-                    PALETTE..ACCENT => t.choose(None, crate::kit::TONES.get((id - PALETTE) as usize).copied(), None),
-                    ACCENT => t.accent = None,
-                    ACCENT..FONT => t.accent = Some(FOLDER_COLORS[(id - ACCENT - 1) as usize].1),
+                    LIGHT..COLOUR_OWN => t.choose(None, None, Some([None, Some(false), Some(true)][(id - LIGHT) as usize])),
+                    COLOUR_OWN => t.choose(None, Some(None), None),
                     FONT => t.font.clear(),
                     FOLDER_LOOK..ROOM => t.folder = (id - FOLDER_LOOK) as usize,
                     SIZE..ROOM => t.text = SIZES[(id - SIZE) as usize].0,

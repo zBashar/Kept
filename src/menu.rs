@@ -67,6 +67,8 @@ struct Level {
     /// The line whose menu is open beside this one.
     opened: Option<usize>,
     born: u64,
+    /// It has come in wholly.
+    full: bool,
     /// It stands above the place it was asked at.
     up: bool,
 }
@@ -131,21 +133,19 @@ impl Pane {
                 _ = self.canvas.set_fonts(&self.theme);
             }
         }
-        let (was, look) = ((self.look.dark, self.look.glass, self.look.near, self.look.lens, self.look.panel_radius), Look::read(&self.theme));
+        let (was, look) = ((self.look.dark, self.look.glass, self.look.near, self.look.lens, self.look.panel_radius, self.look.bare), Look::read(&self.theme));
         self.look = look;
         unsafe {
-            if fresh || was != (look.dark, look.glass, look.near, look.lens, look.panel_radius) {
+            if fresh || was != (look.dark, look.glass, look.near, look.lens, look.panel_radius, look.bare) {
                 let set = |which: DWMWINDOWATTRIBUTE, value: i32| DwmSetWindowAttribute(self.h, which, &value as *const _ as *const _, 4).is_ok();
                 set(DWMWA_USE_IMMERSIVE_DARK_MODE, look.dark as i32);
-                set(DWMWA_WINDOW_CORNER_PREFERENCE, if look.panel_radius < 1. { DWMWCP_DONOTROUND.0 } else { DWMWCP_ROUND.0 });
-                set(DWMWA_SYSTEMBACKDROP_TYPE, if look.glass { DWMSBT_TRANSIENTWINDOW.0 } else { DWMSBT_NONE.0 });
-                _ = DwmExtendFrameIntoClientArea(self.h, &if look.glass { MARGINS { cyBottomHeight: 32000, ..Default::default() } } else { MARGINS::default() });
+                set(DWMWA_WINDOW_CORNER_PREFERENCE, if look.radius < 1. { DWMWCP_DONOTROUND.0 } else { DWMWCP_ROUND.0 });
+                set(DWMWA_SYSTEMBACKDROP_TYPE, if look.glass && !look.bare { DWMSBT_TRANSIENTWINDOW.0 } else { DWMSBT_NONE.0 });
+                _ = DwmExtendFrameIntoClientArea(self.h, &if look.glass && !look.bare { MARGINS { cyBottomHeight: 32000, ..Default::default() } } else { MARGINS::default() });
                 // Windows shows glass only behind a window that is in use, which a menu never is.
                 DefWindowProcW(self.h, WM_NCACTIVATE, WPARAM(1), LPARAM(-1));
             }
-            if self.canvas.set_glass(look.tints(&self.theme)) {
-                _ = self.canvas.set_fonts(&self.theme);
-            }
+            self.canvas.set_glass(look.tints(&self.theme));
         }
         if !self.canvas.glass() {
             self.look.solid();
@@ -157,7 +157,7 @@ impl Pane {
         match (self.look.glass, self.look.lens) {
             (false, _) => self.look.card,
             (true, true) => self.look.clear,
-            (true, false) => alpha(self.look.card, 0.82),
+            (true, false) => alpha(self.look.card, if self.look.bare { 0.92 } else { 0.82 }),
         }
     }
 }
@@ -466,7 +466,7 @@ impl Menu {
         let theme = crate::app::app().settings.theme.clone();
         let Some(mut pane) = KEPT.with_borrow_mut(|k| k.pop()).or_else(Pane::new) else { return false };
         pane.dress(Some(theme));
-        let level = Level { pane, entries: Vec::new(), tops: Vec::new(), warm: Vec::new(), place: RECT::default(), width: 0., height: 0., scroll: 0., hot: None, opened: None, born: 0, up: false };
+        let level = Level { pane, entries: Vec::new(), tops: Vec::new(), warm: Vec::new(), place: RECT::default(), width: 0., height: 0., scroll: 0., hot: None, opened: None, born: 0, full: false, up: false };
         if let Some((from, i)) = beside {
             self.levels[from].opened = Some(i);
         }
@@ -537,7 +537,7 @@ impl Menu {
 
     /// The first picture is drawn before the window can be seen, so nothing flashes.
     fn show(&mut self, index: usize) {
-        self.levels[index].born = ticks();
+        (self.levels[index].born, self.levels[index].full) = (ticks(), false);
         self.paint(index);
         unsafe {
             let h = self.levels[index].pane.h;
@@ -805,7 +805,8 @@ impl Menu {
         }
         for i in 0..self.levels.len() {
             let l = &mut self.levels[i];
-            let mut changed = now.saturating_sub(l.born) < 160;
+            // Until it was drawn once in full: on a slow PC the last picture can come late.
+            let mut changed = !l.full;
             for (k, w) in l.warm.iter_mut().enumerate() {
                 let to = if l.hot == Some(k) { 1f32 } else { 0. };
                 if *w != to {
@@ -826,6 +827,8 @@ impl Menu {
     }
 
     fn paint(&mut self, index: usize) {
+        let shown = (ticks().saturating_sub(self.levels[index].born) as f32 / 90.).clamp(0., 1.);
+        self.levels[index].full = shown >= 1.;
         let l = &self.levels[index];
         let (c, look) = (&l.pane.canvas, &l.pane.look);
         let all = rect(0., 0., l.width, l.height);
@@ -833,7 +836,12 @@ impl Menu {
         if !c.begin(l.pane.ground()) {
             return;
         }
-        let shown = (ticks().saturating_sub(l.born) as f32 / 90.).clamp(0., 1.);
+        if look.grain > 0. {
+            c.grain(all, look.grain);
+        }
+        if look.aero {
+            c.fill(rect(0., 0., l.width, 12.), rgb(0xFFFFFF, look.gloss * 0.2), 0.);
+        }
         let faded = shown < 1.;
         if faded {
             c.veil(all, 0.25 + 0.75 * shown);
@@ -854,10 +862,14 @@ impl Menu {
             }
             // Colours fade; the line that a key goes to is lit at once.
             let warm = l.warm.get(i).copied().unwrap_or(0.);
+            // Where what is chosen turns over wholly, so does the line of a menu under the mouse.
+            let turned = look.selected.a > 0.9;
             if warm > 0. {
-                c.fill(r, fade(look.hover, warm), look.radius.min(corner::CARD - PAD).max(if look.radius < 1. { 0. } else { corner::CONTROL }));
+                c.fill(r, fade(if turned { look.selected } else { look.hover }, warm), look.radius.min(corner::CARD - PAD).max(if look.radius < 1. { 0. } else { corner::CONTROL }));
             }
-            let ink = if e.off { look.faint } else { look.text };
+            let over = turned && warm > 0.5;
+            let ink = if over { look.on_selected } else if e.off { look.faint } else { look.text };
+            let quiet = if over { look.on_selected } else if e.off { look.faint } else { look.dim };
             let icon = rect(ICON, r.t, ICON + 16., r.b);
             if let (true, Some(p)) = (e.whole, &e.picture) {
                 let w = p.width as f32 / c.scale();
@@ -865,11 +877,11 @@ impl Menu {
             } else {
                 self.sign(c, look, e, icon, ink);
                 let end = if !matches!(e.below, Below::None) {
-                    c.icon(glyph::CHEVRON_RIGHT, rect(l.width - 28., r.t, l.width - 12., r.b), 10., if e.off { look.faint } else { look.dim });
+                    c.icon(glyph::CHEVRON_RIGHT, rect(l.width - 28., r.t, l.width - 12., r.b), 10., quiet);
                     l.width - 32.
                 } else if !e.keys.is_empty() {
                     let w = c.measure(&e.keys, Font::Small);
-                    c.text_in(&e.keys, rect(l.width - END - w, r.t, l.width - END, r.b), Font::Small, if e.off { look.faint } else { look.dim }, Align::Right, false);
+                    c.text_in(&e.keys, rect(l.width - END - w, r.t, l.width - END, r.b), Font::Small, quiet, Align::Right, false);
                     l.width - END - w - gap::SMALL
                 } else {
                     l.width - gap::SNUG
@@ -891,6 +903,8 @@ impl Menu {
         }
         if look.lens {
             c.rim(all, corner::CARD, look.dark);
+        } else if look.linux || look.kashkool || look.bare {
+            c.stroke(all, look.panel_line, look.round(8.), look.edge);
         }
         if !c.end() {
             unsafe { _ = InvalidateRect(Some(l.pane.h), None, false) }
@@ -906,7 +920,7 @@ impl Menu {
         let logo = if e.logo.is_empty() { None } else { crate::logos::of(&e.logo, (20. * c.scale()) as i32) };
         let small = rect(middle.x - 8., middle.y - 8., middle.x + 8., middle.y + 8.);
         if let Some(color) = e.dot {
-            let at = dot(c.flip_x(middle.x), middle.y);
+            let at = middle;
             if e.checked {
                 c.circle(at, 8., look.text);
                 c.circle(at, 6.5, look.card);

@@ -223,6 +223,10 @@ pub enum Hold {
     Pane,
     Column,
     Text,
+    /// The colour wheel in the settings, or its slider.
+    Wheel,
+    /// A tab is held: it goes to another place in the row, or out into a window of its own.
+    Tab,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -267,7 +271,19 @@ pub struct Window {
     pub tabs: Vec<Tab>,
     pub closed: Vec<String>,
     pub current: usize,
-    last_tab: usize,
+    pub last_tab: usize,
+    /// Where the left edge of the held tab is while it is being moved.
+    pub tab_at: Option<f32>,
+    /// The tabs beside it make room softly until then.
+    pub tabs_settle: u64,
+    /// This window hangs on the mouse by its only tab. Let go over the tabs of another window it goes in there.
+    pub torn: bool,
+    /// The colour wheel: its picture, where it and its slider are, and the colour under the mouse while it is held.
+    pub wheel: RefCell<Option<(u32, ID2D1Bitmap)>>,
+    pub wheel_places: Cell<(Rect, Rect)>,
+    pub wheel_at: Option<(f32, f32, f32)>,
+    /// A tab of another window would be put here.
+    pub tab_slot: Option<usize>,
     pub width: f32,
     pub height: f32,
     pub sidebar: f32,
@@ -533,6 +549,8 @@ fn high(l: LPARAM) -> i32 {
 thread_local! {
     /// The next window to be made is a small one, for choosing a file.
     pub static SMALL: Cell<bool> = const { Cell::new(false) };
+    /// Where the next window is to be: left, top, width and height on the screen.
+    pub static AT: Cell<Option<[i32; 4]>> = const { Cell::new(None) };
 }
 
 /// Puts the files of a tab into their groups, in the order they already have, and notes where each group starts.
@@ -661,6 +679,8 @@ impl Window {
                 let (w, t) = (w.clamp(480, (area.right - area.left).max(480)), t.clamp(360, (area.bottom - area.top).max(360)));
                 place = Some([(area.left + area.right - w) / 2, (area.top + area.bottom - t) / 2, w, t]);
                 maximized = false;
+            } else if let Some(there) = AT.take() {
+                (place, maximized) = (Some(there), false);
             } else if others > 0 {
                 place = place.map(|[x, y, w, h]| [x + 28 * others as i32, y + 28 * others as i32, w, h]);
             }
@@ -677,6 +697,13 @@ impl Window {
                 closed: Vec::new(),
                 current: 0,
                 last_tab: 0,
+                tab_at: None,
+                tabs_settle: 0,
+                torn: false,
+                tab_slot: None,
+                wheel: Default::default(),
+                wheel_places: Default::default(),
+                wheel_at: None,
                 width: 0.,
                 height: 0.,
                 sidebar,
@@ -815,20 +842,25 @@ impl Window {
         unsafe {
             let dark = BOOL::from(self.look.dark);
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
-            let mica = if !self.look.glass { DWMSBT_NONE } else if self.look.near { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_MAINWINDOW };
+            // Clear glass has nothing between: the desktop shows as sharp as it is.
+            let mica = if !self.look.glass || self.look.bare { DWMSBT_NONE } else if self.look.near { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_MAINWINDOW };
             let got = DwmSetWindowAttribute(self.hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &mica as *const _ as *const _, 4).is_ok();
             if !(got && self.canvas.glass()) {
                 self.look.solid();
             }
             // Liquid glass has a light of its own along the edge, in place of Windows' even line.
-            let edge: u32 = if self.look.lens && self.look.glass { DWMWA_COLOR_NONE } else { DWMWA_COLOR_DEFAULT };
+            let own_edge = self.look.lens && self.look.glass || self.look.bare || self.look.linux || self.look.kashkool;
+            let edge: u32 = if own_edge { DWMWA_COLOR_NONE } else { DWMWA_COLOR_DEFAULT };
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_BORDER_COLOR, &edge as *const _ as *const _, 4);
-            if self.canvas.set_glass(self.look.tints(&theme)) {
-                _ = self.canvas.set_fonts(&theme);
-            }
-            if self.look.glass {
+            let corners = if self.look.radius < 1. { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
+            _ = DwmSetWindowAttribute(self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as *const _, 4);
+            self.canvas.set_glass(self.look.tints(&theme));
+            _ = self.canvas.set_fonts(&theme);
+            if self.look.glass && !self.look.bare {
                 // Up from the bottom: extended from the top, Windows would draw its own three buttons under ours.
                 _ = DwmExtendFrameIntoClientArea(self.hwnd, &MARGINS { cyBottomHeight: 32000, ..Default::default() });
+            } else {
+                _ = DwmExtendFrameIntoClientArea(self.hwnd, &MARGINS::default());
             }
             // The menus of Windows follow light or dark only when asked to, through two functions without a name.
             if let Ok(library) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
@@ -836,7 +868,7 @@ impl Window {
             {
                 let allow: extern "system" fn(i32) -> i32 = std::mem::transmute(allow);
                 let flush: extern "system" fn() = std::mem::transmute(flush);
-                allow(match theme.kit.dark.or(theme.kit.style().dark) {
+                allow(match theme.kit.dark {
                     None => 1,
                     Some(true) => 2,
                     Some(false) => 3,
@@ -907,6 +939,10 @@ impl Window {
                     self.hover(self.from_screen(l));
                     self.track(TME_LEAVE | TME_NONCLIENT);
                     caption(w).then_some(0)
+                }
+                WM_MOVING if self.torn => {
+                    self.later(crate::tabs::point_out);
+                    None
                 }
                 WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
                     if self.field.is_some() {
@@ -1215,7 +1251,7 @@ impl Window {
                     // One way refused: the other one is tried before anything is said.
                     if fresh {
                         crate::peek::note("the new way refused, the older one is tried");
-                        *player = crate::peek::Player::begin(self.hwnd, &path, false, true);
+                        *player = Some(crate::peek::Player::begin(self.hwnd, &path, false, true));
                         if let Some(p) = player.as_ref() {
                             p.seen.set(seen.max(self.frame));
                         }
@@ -1387,6 +1423,7 @@ impl Window {
         if self.field == Some(Which::Rename) {
             self.end_rename(true);
         }
+        self.forget_notice();
         let view = app().settings.view_for(path);
         let window = self.win();
         self.search.set("", false);
@@ -1657,6 +1694,9 @@ impl Window {
         if self.field == Some(Which::Rename) {
             self.end_rename(true);
         }
+        if index != self.current {
+            self.forget_notice();
+        }
         self.current = index.min(self.tabs.len() - 1);
         self.field = None;
         self.looking = false;
@@ -1861,6 +1901,13 @@ impl Window {
         self.notice_at = ticks();
         self.timer(T_NOTICE, 6100);
         self.redraw();
+    }
+
+    /// What was said about one place is not left standing in the next.
+    fn forget_notice(&mut self) {
+        if ticks().wrapping_sub(self.notice_at) > 400 {
+            self.notice.clear();
+        }
     }
 
     pub fn start(&mut self, job: Job) {

@@ -6,6 +6,10 @@ use crate::files::*;
 use crate::look::*;
 use crate::window::*;
 use crate::words::tr;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed},
+};
 
 /// Files that are read as words.
 const WORDS: [&str; 40] = [
@@ -203,12 +207,14 @@ pub fn is_played(name: &str) -> bool {
 }
 
 /// A file that plays in the preview. Windows' own player does the work, and is only loaded when something is played.
+/// It lives on a thread of its own: starting, asking and ending it can each take Windows many seconds, and the
+/// window must never wait for that. The window reads what the thread last wrote down and sends it orders.
 pub struct Player {
     pub path: String,
-    player: Engine,
     /// Whether another way of playing is still left to try.
     pub fresh: bool,
-    refused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    told: Arc<Told>,
+    orders: std::sync::mpsc::Sender<Order>,
     /// Where the picture of a video goes: a small window of its own that lies on the preview.
     screen: Option<HWND>,
     placed: std::cell::Cell<[i32; 4]>,
@@ -217,37 +223,50 @@ pub struct Player {
     pub seen: std::cell::Cell<u64>,
 }
 
+/// What the player's thread last knew. Times are in tenths of a millionth of a second, as Windows counts them.
+#[derive(Default)]
+struct Told {
+    made: AtomicU64,
+    refused: AtomicBool,
+    playing: AtomicBool,
+    at: AtomicI64,
+    length: AtomicI64,
+}
+
+enum Order {
+    Play(bool),
+    Seek(i64),
+    Placed,
+}
+
 /// What the player of Windows says while it works: that a file cannot be played is only told this way.
 #[windows::core::implement(IMFPMediaPlayerCallback)]
-struct Heard;
-
-static REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct Heard(Arc<Told>);
 
 impl IMFPMediaPlayerCallback_Impl for Heard_Impl {
     fn OnMediaPlayerEvent(&self, header: *const MFP_EVENT_HEADER) {
         let Some(h) = (unsafe { header.as_ref() }) else { return };
         note(&format!("event {} answer {:#x} state {}", h.eEventType.0, h.hrEvent.0, h.eState.0));
         if h.hrEvent.is_err() {
-            REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.0.refused.store(true, Relaxed);
         }
     }
 }
 
-impl Player {
+impl Engine {
     /// The way of the Media Player app, for sounds.
-    fn start_new(path: &str) -> Option<Player> {
+    fn new(path: &str, told: &Arc<Told>) -> Option<Engine> {
         use windows::Media::{Core::MediaSource, Playback::*};
-        let refused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let made = (|| -> windows::core::Result<MediaPlayer> {
             let player = MediaPlayer::new()?;
             // A preview is not a song of the PC: it stays out of the media keys and the "now playing" of Windows.
             _ = player.CommandManager().and_then(|m| m.SetIsEnabled(false));
-            let heard = refused.clone();
+            let heard = told.clone();
             player.MediaFailed(&windows::Foundation::TypedEventHandler::new(move |_, told: windows::core::Ref<MediaPlayerFailedEventArgs>| {
                 if let Some(t) = told.as_ref() {
                     note(&format!("new way refused: {:?} {:#x}", t.Error().map(|e| e.0), t.ExtendedErrorCode().map_or(0, |c| c.0)));
                 }
-                heard.store(true, std::sync::atomic::Ordering::Relaxed);
+                heard.refused.store(true, Relaxed);
                 Ok(())
             }))?;
             player.SetAutoPlay(true)?;
@@ -256,52 +275,119 @@ impl Player {
             Ok(player)
         })();
         note(&format!("{path}: new way {:?}", made.as_ref().map(|_| ()).map_err(|e| e.code().0)));
-        Some(Player { path: path.into(), player: Engine::New(made.ok()?), fresh: true, refused, screen: None, placed: Default::default(), started: ticks(), seen: Default::default() })
+        made.ok().map(Engine::New)
     }
 
-    /// A sound goes the way of the Media Player app first; a video, and a sound that way refused, the older way.
-    pub(crate) fn begin(owner: HWND, path: &str, video: bool, older: bool) -> Option<Player> {
-        if !video && !older && let Some(p) = Player::start_new(path) {
-            return Some(p);
-        }
-        Player::start(owner, path, video)
-    }
-
-    fn start(owner: HWND, path: &str, video: bool) -> Option<Player> {
+    fn old(path: &str, screen: HWND, told: &Arc<Told>) -> Option<Engine> {
         type Create = unsafe extern "system" fn(PCWSTR, i32, u32, *mut std::ffi::c_void, HWND, *mut *mut std::ffi::c_void) -> windows::core::HRESULT;
         unsafe {
             let create: Create = std::mem::transmute(GetProcAddress(LoadLibraryW(w!("mfplay.dll")).ok()?, windows::core::s!("MFPCreateMediaPlayer"))?);
-            let screen = if video { CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("Static"), None, WS_POPUP | WS_DISABLED, 0, 0, 16, 16, Some(owner), None, None, None).ok() } else { None };
             let mut out = std::ptr::null_mut();
             let address = wide(path);
-            REFUSED.store(false, std::sync::atomic::Ordering::Relaxed);
-            let heard: IMFPMediaPlayerCallback = Heard.into();
-            let made = create(PCWSTR(address.as_ptr()), 1, 0, heard.as_raw(), screen.unwrap_or_default(), &mut out);
-            note(&format!("{path}: {:#x}, video {video}", made.0));
-            if made.is_err() || out.is_null() {
-                if let Some(s) = screen {
-                    _ = DestroyWindow(s);
-                }
-                return None;
-            }
-            Some(Player { path: path.into(), player: Engine::Old(IMFPMediaPlayer::from_raw(out)), fresh: false, refused: Default::default(), screen, placed: Default::default(), started: ticks(), seen: Default::default() })
+            let heard: IMFPMediaPlayerCallback = Heard(told.clone()).into();
+            // 1: its news comes on any thread, because this one has no window of its own.
+            let made = create(PCWSTR(address.as_ptr()), 1, 1, heard.as_raw(), screen, &mut out);
+            note(&format!("{path}: {:#x}, video {}", made.0, !screen.is_invalid()));
+            (made.is_ok() && !out.is_null()).then(|| Engine::Old(IMFPMediaPlayer::from_raw(out)))
         }
+    }
+
+    fn playing(&self) -> bool {
+        match self {
+            Engine::Old(p) => unsafe { p.GetState() }.is_ok_and(|s| s == MFP_MEDIAPLAYER_STATE_PLAYING),
+            Engine::New(p) => p.PlaybackSession().and_then(|s| s.PlaybackState()).is_ok_and(|s| s == windows::Media::Playback::MediaPlaybackState::Playing),
+        }
+    }
+
+    fn at(&self) -> i64 {
+        match self {
+            Engine::Old(p) => unsafe { p.GetPosition(&MFP_POSITIONTYPE_100NS) }.map_or(0, |v| long(&v)),
+            Engine::New(p) => p.PlaybackSession().and_then(|s| s.Position()).map_or(0, |t| t.duration),
+        }
+    }
+
+    fn length(&self) -> i64 {
+        match self {
+            Engine::Old(p) => unsafe { p.GetDuration(&MFP_POSITIONTYPE_100NS) }.map_or(0, |v| long(&v)),
+            Engine::New(p) => p.PlaybackSession().and_then(|s| s.NaturalDuration()).map_or(0, |t| t.duration),
+        }
+    }
+
+    fn follow(&self, order: Order) {
+        match (self, order) {
+            (Engine::Old(p), Order::Play(on)) => unsafe { _ = if on { p.Play() } else { p.Pause() } },
+            (Engine::New(p), Order::Play(on)) => _ = if on { p.Play() } else { p.Pause() },
+            (Engine::Old(p), Order::Seek(to)) => {
+                let to = Long { kind: 20, unused: [0; 3], value: to, more: 0 };
+                unsafe { _ = p.SetPosition(&MFP_POSITIONTYPE_100NS, &to as *const _ as *const _) }
+            }
+            (Engine::New(p), Order::Seek(to)) => _ = p.PlaybackSession().and_then(|s| s.SetPosition(windows::Foundation::TimeSpan { duration: to })),
+            (Engine::Old(p), Order::Placed) => unsafe { _ = p.UpdateVideo() },
+            (Engine::New(_), Order::Placed) => {}
+        }
+    }
+}
+
+/// The life of one player, on its own thread, until the window lets go of it.
+fn live(path: &str, screen: HWND, older: bool, told: &Arc<Told>, orders: &std::sync::mpsc::Receiver<Order>) {
+    use std::sync::mpsc::RecvTimeoutError::*;
+    let made = if older { Engine::old(path, screen, told) } else { Engine::new(path, told) };
+    let Some(engine) = made else {
+        told.refused.store(true, Relaxed);
+        return;
+    };
+    told.made.store(ticks(), Relaxed);
+    loop {
+        match orders.recv_timeout(std::time::Duration::from_millis(25)) {
+            Ok(order) => engine.follow(order),
+            Err(Timeout) => {
+                told.length.store(engine.length(), Relaxed);
+                told.at.store(engine.at(), Relaxed);
+                told.playing.store(engine.playing(), Relaxed);
+            }
+            Err(Disconnected) => break,
+        }
+    }
+    match &engine {
+        Engine::Old(p) => unsafe { _ = p.Shutdown() },
+        Engine::New(p) => _ = p.Close(),
+    }
+}
+
+impl Player {
+    /// A sound goes the way of the Media Player app first; a video, and a sound that way refused, the older way.
+    pub(crate) fn begin(owner: HWND, path: &str, video: bool, older: bool) -> Player {
+        let older = older || video;
+        let screen = if video { unsafe { CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("Static"), None, WS_POPUP | WS_DISABLED, 0, 0, 16, 16, Some(owner), None, None, None) }.ok() } else { None };
+        let told = Arc::new(Told::default());
+        let (orders, inbox) = std::sync::mpsc::channel();
+        let (file, writes, place) = (path.to_string(), told.clone(), screen.map_or(0, |s| s.0 as isize));
+        std::thread::spawn(move || unsafe {
+            _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            let place = HWND(place as *mut _);
+            live(&file, place, older, &writes, &inbox);
+            // The player has let go of its picture: only now may the small window go.
+            if !place.is_invalid() {
+                // It goes when the window lets go of the player, not before.
+                while inbox.recv().is_ok() {}
+                _ = PostMessageW(Some(place), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            windows::Win32::System::Com::CoUninitialize();
+        });
+        Player { path: path.into(), fresh: !older, told, orders, screen, placed: Default::default(), started: ticks(), seen: Default::default() }
     }
 
     /// Nothing plays and nothing is known about the file, long after it was started.
     pub fn dead(&self) -> bool {
-        let refused = match &self.player {
-            Engine::Old(_) => REFUSED.load(std::sync::atomic::Ordering::Relaxed),
-            Engine::New(_) => self.refused.load(std::sync::atomic::Ordering::Relaxed),
+        let quiet = match self.told.made.load(Relaxed) {
+            0 => ticks() - self.started > 15000,
+            made => ticks().saturating_sub(made) > 5000,
         };
-        refused || (ticks() - self.started > 5000 && !self.playing() && self.length() <= 0.)
+        self.told.refused.load(Relaxed) || (quiet && !self.playing() && self.length() <= 0.)
     }
 
     pub fn playing(&self) -> bool {
-        match &self.player {
-            Engine::Old(p) => unsafe { p.GetState() }.is_ok_and(|s| s == MFP_MEDIAPLAYER_STATE_PLAYING),
-            Engine::New(p) => p.PlaybackSession().and_then(|s| s.PlaybackState()).is_ok_and(|s| s == windows::Media::Playback::MediaPlaybackState::Playing),
-        }
+        self.told.playing.load(Relaxed)
     }
 
     pub fn toggle(&self) {
@@ -310,45 +396,32 @@ impl Player {
         if !playing && self.length() > 0. && self.at() >= self.length() - 0.2 {
             self.seek(0.);
         }
-        match &self.player {
-            Engine::Old(p) => unsafe { _ = if playing { p.Pause() } else { p.Play() } },
-            Engine::New(p) => _ = if playing { p.Pause() } else { p.Play() },
-        }
+        // Shown at once; the thread corrects it if Windows does otherwise.
+        self.told.playing.store(!playing, Relaxed);
+        _ = self.orders.send(Order::Play(!playing));
     }
 
     /// Seconds from the start.
     pub fn at(&self) -> f64 {
-        match &self.player {
-            Engine::Old(p) => unsafe { p.GetPosition(&MFP_POSITIONTYPE_100NS) }.map_or(0, |v| long(&v)) as f64 / 1e7,
-            Engine::New(p) => p.PlaybackSession().and_then(|s| s.Position()).map_or(0, |t| t.duration) as f64 / 1e7,
-        }
+        self.told.at.load(Relaxed) as f64 / 1e7
     }
 
     pub fn length(&self) -> f64 {
-        match &self.player {
-            Engine::Old(p) => unsafe { p.GetDuration(&MFP_POSITIONTYPE_100NS) }.map_or(0, |v| long(&v)) as f64 / 1e7,
-            Engine::New(p) => p.PlaybackSession().and_then(|s| s.NaturalDuration()).map_or(0, |t| t.duration) as f64 / 1e7,
-        }
+        self.told.length.load(Relaxed) as f64 / 1e7
     }
 
     pub fn seek(&self, seconds: f64) {
-        let to = Long { kind: 20, unused: [0; 3], value: (seconds.max(0.) * 1e7) as i64, more: 0 };
-        match &self.player {
-            Engine::Old(p) => unsafe { _ = p.SetPosition(&MFP_POSITIONTYPE_100NS, &to as *const _ as *const _) },
-            Engine::New(p) => _ = p.PlaybackSession().and_then(|s| s.SetPosition(windows::Foundation::TimeSpan { duration: to.value })),
-        }
+        let to = (seconds.max(0.) * 1e7) as i64;
+        self.told.at.store(to, Relaxed);
+        _ = self.orders.send(Order::Seek(to));
     }
 
     /// Puts the picture where the preview is, in dots of the screen.
     fn place(&self, r: [i32; 4]) {
         let Some(screen) = self.screen else { return };
         if self.placed.replace(r) != r {
-            unsafe {
-                _ = SetWindowPos(screen, None, r[0], r[1], r[2].max(1), r[3].max(1), SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
-                if let Engine::Old(p) = &self.player {
-                    _ = p.UpdateVideo();
-                }
-            }
+            unsafe { _ = SetWindowPos(screen, None, r[0], r[1], r[2].max(1), r[3].max(1), SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW) }
+            _ = self.orders.send(Order::Placed);
         }
     }
 }
@@ -371,15 +444,10 @@ fn long<T>(value: &T) -> i64 {
 }
 
 impl Drop for Player {
+    /// The picture goes at once; the thread hears that nobody holds it any more and ends the player by itself.
     fn drop(&mut self) {
-        unsafe {
-            match &self.player {
-                Engine::Old(p) => _ = p.Shutdown(),
-                Engine::New(p) => _ = p.Close(),
-            }
-            if let Some(s) = self.screen {
-                _ = DestroyWindow(s);
-            }
+        if let Some(s) = self.screen {
+            unsafe { _ = ShowWindow(s, SW_HIDE) }
         }
     }
 }
@@ -454,7 +522,7 @@ impl Window {
         let button = rect(bar.l + 2., bar.t + 2., bar.l + 34., bar.b - 2.);
         let warm = self.warm(Hot::Play, 0);
         c.fill(button, alpha(look.hover, look.hover.a * warm), look.radius);
-        c.icon(if playing { 0xE769 } else { 0xE768 }, button, 15., look.accent);
+        c.icon(if playing { 0xE769 } else { 0xE768 }, button, 15., look.accent_text);
         self.add(Hot::Play, rect(stage.l, stage.t, stage.r, bar.b), 0, "");
         let times = if ours.is_some() && length <= 0. { tr("Opening\u{2026}").to_string() } else { format!("{} / {}", clock(at), clock(length)) };
         let wide = c.measure(&times, Font::Small) + 12.;
@@ -532,17 +600,13 @@ impl Window {
             Some(p) => p.toggle(),
             None => {
                 *player = None;
-                *player = Player::begin(self.hwnd, &path, !sound, false);
+                *player = Some(Player::begin(self.hwnd, &path, !sound, false));
                 if let Some(p) = player.as_ref() {
                     p.seen.set(self.frame + 1);
                 }
             }
         }
-        let failed = player.is_none();
         drop(player);
-        if failed {
-            *self.unplayable.borrow_mut() = path;
-        }
         self.timer(T_PLAY, 200);
         self.redraw();
     }
