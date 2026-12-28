@@ -37,7 +37,16 @@ pub struct Grid {
     pub above: usize,
     /// Column view: names only.
     pub narrow: bool,
+    /// Gallery: one file large, and all of them in a strip below it, which is `area` and moves sideways.
+    pub gallery: bool,
 }
+
+/// The view that is a gallery, in `View::icons`.
+pub const GALLERY: i32 = -2;
+/// The strip of the gallery: how high it is, how wide one file stands in it, and its picture.
+const STRIP: f32 = 124.;
+const STRIP_CELL: f32 = 104.;
+const STRIP_ICON: f32 = 68.;
 
 /// The width of one folder above, in column view.
 pub const BESIDE: f32 = 210.;
@@ -47,6 +56,15 @@ pub const TOP: f32 = TITLE + NAV + TOOLS;
 impl Grid {
     pub fn of(w: &Window, t: &Tab) -> Grid {
         let (left, right) = (w.sidebar + 4., w.width - 8. - (w.pane_wide() + 4.) * w.pane_shown());
+        if t.gallery() {
+            let bottom = (w.height - STATUS - w.pick_tall()).max(TOP + 60.);
+            let area = rect(left, (bottom - STRIP).max(TOP + 1.), right.max(left + 60.), bottom);
+            let count = t.items.len();
+            let all = count as f32 * STRIP_CELL + 16.;
+            // A few files stand in the middle, many begin at the side.
+            let first = ((area.w() - all) / 2.).max(0.) + 8.;
+            return Grid { area, columns: count.max(2), width: STRIP_CELL, height: STRIP - 12., left: first, top: 4., all, gallery: true, ..Default::default() };
+        }
         let details = !t.drives() && (t.view.icons <= 0 || !t.query.is_empty());
         // Column view: as many of the folders above as fit, and at least 300 for this one.
         let above = if t.view.icons < 0 && details && t.query.is_empty() { (((right - left - 300.) / BESIDE).max(0.) as usize).min(3).min(t.path.trim_end_matches('\\').matches('\\').count() + 1) } else { 0 };
@@ -74,6 +92,18 @@ impl Grid {
             g.all = g.all.max(crate::spots::lowest(&t.path) + g.height + 12.);
         }
         g
+    }
+
+    /// How much of the files is in sight, along the way they scroll.
+    pub fn seen(&self) -> f32 {
+        if self.gallery { self.area.w() } else { self.area.h() }
+    }
+
+    /// Where the thumb of the scroll bar begins, how long it can go, and how long it is.
+    pub fn thumb(&self) -> (f32, f32, f32) {
+        let track = self.seen() - 8.;
+        let size = (track * self.seen() / self.all).max(32.).min(track);
+        (if self.gallery { self.area.l } else { self.area.t } + 4., track - size, size)
     }
 
     /// Where this file was put by hand, if it was: from the corner of the files, before scrolling.
@@ -130,6 +160,10 @@ impl Grid {
     /// The files that can be in sight, from the first to one past the last.
     pub fn range(&self, t: &Tab) -> (usize, usize) {
         let count = t.items.len();
+        if self.gallery {
+            let first = (((t.scroll - self.left) / self.width).max(0.) as usize).min(count);
+            return (first, (((t.scroll + self.area.w() - self.left) / self.width).max(0.) as usize + 1).clamp(first, count));
+        }
         if t.groups.is_empty() {
             let first = (((t.scroll - self.top) / self.height).max(0.) as usize) * self.columns;
             let last = ((((t.scroll + self.area.h() - self.top) / self.height).max(0.) as usize + 1) * self.columns).min(count);
@@ -160,6 +194,10 @@ impl Grid {
             return rect(x, y, x + self.width, y + self.height);
         }
         let (column, down) = self.cell(t, i);
+        if self.gallery {
+            let (x, y) = (self.area.l + self.left + column as f32 * self.width - t.scroll, self.area.t + self.top);
+            return rect(x, y, x + self.width, y + self.height);
+        }
         let x = self.area.l + self.left + column as f32 * self.width;
         let y = self.area.t + self.top + down - t.scroll;
         rect(x, y, x + self.width, y + self.height)
@@ -230,6 +268,7 @@ const SLIDE_TAB: usize = 100_000;
 pub(crate) const SLIDE_PLACE: usize = 10_000_000;
 pub(crate) const SLIDE_PANE: usize = 9001;
 const SLIDE_LOOK: usize = 9002;
+const SLIDE_STAGE: usize = 9003;
 
 thread_local! {
     /// The drive asked last, when, and how much room it had.
@@ -274,7 +313,7 @@ impl Window {
     /// A smaller picture of the file that is there already, from the list or the pane: it stands in, drawn large,
     /// until the large one has been read, so that no empty card is ever shown.
     fn standby<'a>(&'a self, path: &str, item: &Item) -> Option<&'a Cached> {
-        let icons = self.tab().view.icons.max(0) as f32;
+        let icons = if self.tab().gallery() { STRIP_ICON } else { self.tab().view.icons.max(0) as f32 };
         // Only for what is a picture itself: the small picture of another kind of file is just its icon.
         if item.folder() || !(crate::convert::KINDS.contains(&extension_of(&item.name).to_lowercase().as_str()) || [".psd", ".ai", ".svg"].contains(&extension_of(&item.name).to_lowercase().as_str())) {
             return None;
@@ -607,7 +646,11 @@ impl Window {
     }
 
     /// How far the preview pane is out: 0 hidden, 1 wholly there.
+    /// How far the preview at the side is out. The gallery shows the file large itself and needs none.
     pub(crate) fn pane_shown(&self) -> f32 {
+        if self.tab().gallery() {
+            return 0.;
+        }
         self.slides.borrow().get(&SLIDE_PANE).copied().unwrap_or(if self.preview { 1. } else { 0. })
     }
 
@@ -788,7 +831,7 @@ impl Window {
         self.wanted.borrow_mut().clear();
 
         let g = self.grid(self.tab());
-        let most = (g.all - g.area.h()).max(0.);
+        let most = (g.all - g.seen()).max(0.);
         let mut moving = false;
         let t = self.tab_mut();
         t.scroll_to = t.scroll_to.clamp(0., most);
@@ -1415,6 +1458,9 @@ impl Window {
             c.line(dot(panel.l + 1., ends - 0.5), dot(panel.r - 1., ends - 0.5), look.split, 1.);
         }
 
+        if g.gallery {
+            self.paint_stage(rect(panel.l, panel.t, panel.r, g.area.t));
+        }
         c.push(g.area.inset(1., 1.));
         // The files of a folder just opened come in softly, quick at first: over in an eighth of a second.
         let age = ticks().wrapping_sub(t.arrived) as f32 / 130.;
@@ -1475,7 +1521,8 @@ impl Window {
             tr("Nothing found").into()
         };
         if !message.is_empty() {
-            c.text_in(&message, rect(g.area.l + 20., g.area.t + 40., g.area.r - 20., g.area.t + 70.), Font::Body, look.dim, Align::Center, false);
+            let top = if g.gallery { g.area.t + 24. } else { g.area.t + 40. };
+            c.text_in(&message, rect(g.area.l + 20., top, g.area.r - 20., top + 30.), Font::Body, look.dim, Align::Center, false);
         }
 
         if self.hold == Hold::Marquee {
@@ -1489,14 +1536,54 @@ impl Window {
         }
         c.pop();
 
-        if g.all > g.area.h() + 1. {
+        if g.all > g.seen() + 1. {
             let wide = self.hold == Hold::Scroll || self.hot.hot == Hot::Scroll;
-            let track = g.area.h() - 8.;
-            let size = (track * g.area.h() / g.all).max(32.);
-            let at = g.area.t + 4. + (track - size) * t.scroll / (g.all - g.area.h()).max(1.);
+            let (start, room, size) = g.thumb();
+            let at = start + room * t.scroll / (g.all - g.seen()).max(1.);
             let w = if wide { 6. } else { 2. };
+            if g.gallery {
+                c.fill(rect(at, g.area.b - 4. - w, at + size, g.area.b - 4.), look.faint, w / 2.);
+                return self.add(Hot::Scroll, rect(g.area.l, g.area.b - 11., g.area.r, g.area.b), 0, "");
+            }
             c.fill(rect(g.area.r - 4. - w, at, g.area.r - 4., at + size), look.faint, w / 2.);
             self.add(Hot::Scroll, rect(g.area.r - 14., g.area.t, g.area.r, g.area.b), 0, "");
+        }
+    }
+
+    /// Gallery: the file in focus, as large as there is room for, with its name and what it is below.
+    fn paint_stage(&self, r: Rect) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
+        let index = t.focus.unwrap_or(0);
+        let Some(item) = t.items.get(index).filter(|_| r.h() > 120.) else { return };
+        let path = t.path_of(item);
+        c.line(dot(r.l + 1., r.b - 0.5), dot(r.r - 1., r.b - 0.5), look.split, 1.);
+        self.add(Hot::Stage, r, index, "");
+        // The next file comes in softly.
+        if *self.stage.borrow() != path {
+            *self.stage.borrow_mut() = path.clone();
+            self.slides.borrow_mut().insert(SLIDE_STAGE, 0.35);
+        }
+        let shown = self.slide(SLIDE_STAGE, 1., 1., 0.16);
+        let fade = self.lively && shown < 1.;
+        if fade {
+            c.veil(r, shown);
+        }
+        c.push(r);
+        // While the large look shows a PDF, the pages are left to it, as in the pane at the side.
+        let busy = self.looking && !item.folder() && crate::peek::is_pdf(&item.name);
+        let size = (r.w().max(r.h()).clamp(256., 1600.) / 256.).round() * 256.;
+        let dimensions = if busy { String::new() } else { self.paint_peek(&path, item, rect(r.l + 24., r.t + 20., r.r - 24., r.b - 64.), size).0 };
+        let mut about = item.kind.to_string();
+        for more in [if item.folder() { String::new() } else { size_text(item.size) }, dimensions, date_text(item.modified)] {
+            if !more.is_empty() {
+                about += &format!("     {more}");
+            }
+        }
+        c.text_in(shown_name(item), rect(r.l + 24., r.b - 54., r.r - 24., r.b - 32.), Font::Strong, look.text, Align::Center, false);
+        c.text_in(&about, rect(r.l + 24., r.b - 32., r.r - 24., r.b - 12.), Font::Small, look.dim, Align::Center, false);
+        c.pop();
+        if fade {
+            c.unveil();
         }
     }
 
@@ -1585,7 +1672,7 @@ impl Window {
                 c.fill(rect(r.l + 1., r.t + 1., r.r - 1., (r.t + r.b) / 2.), rgb(0xFFFFFF, look.gloss * 0.25), radius);
                 c.stroke(r, alpha(look.accent, 0.7), radius, 1.);
             }
-            if look.mark && self.tab().view.icons <= 0 {
+            if look.mark && matches!(self.tab().view.icons, -1 | 0) {
                 let middle = (r.t + r.b) / 2.;
                 c.fill(rect(r.l + 1., middle - 8., r.l + 4., middle + 8.), look.accent, 1.5);
             }
@@ -1681,7 +1768,9 @@ impl Window {
         let path = t.path_of(item);
         self.back(index, item, &path, r.inset(2., 2.), look.radius + look.round(2.));
         let faded = self.faded(item, &path);
-        let size = t.view.icons as f32;
+        let strip = t.gallery();
+        let size = if strip { STRIP_ICON } else { t.view.icons as f32 };
+        let r = if strip { rect(r.l, r.t - 6., r.r, r.b) } else { r };
         let x = (r.l + r.r - size) / 2.;
         // The same room above the picture as beside it (12 inside the highlight), and 8 between picture and name.
         self.draw_item(&path, item, rect(x, r.t + 14., x + size, r.t + 14. + size), size, true, faded);
@@ -1691,8 +1780,9 @@ impl Window {
         }
         let (shown, color) = (shown(item, extensions), fade(look.ink(item.selected || (item.folder() && self.is_drop(&path))), faded));
         self.tag_dots(&path, r.r - 10., r.t + 14.);
-        if c.measure(shown, Font::Small) <= name.w() {
-            c.text_in(shown, rect(name.l, name.t, name.r, name.t + 18.), Font::Small, color, Align::Center, false);
+        let wide = c.measure(shown, Font::Small);
+        if strip || wide <= name.w() {
+            c.text_in(shown, rect(name.l, name.t, name.r, name.t + 18.), Font::Small, color, if wide <= name.w() { Align::Center } else { Align::Left }, false);
         } else {
             c.text_in(shown, name, Font::Small, color, Align::Center, true);
         }
@@ -1872,7 +1962,7 @@ impl Window {
         if look.film.a > 0. {
             c.fill(rect(self.width - 74., y + 3., self.width - 10., self.height - 3.), look.film, look.radius);
         }
-        self.button(Hot::ViewList, glyph::LIST, rect(self.width - 72., y + 3., self.width - 44., self.height - 3.), tr("Details (Ctrl+Shift+6)"), true, t.view.icons <= 0);
+        self.button(Hot::ViewList, glyph::LIST, rect(self.width - 72., y + 3., self.width - 44., self.height - 3.), tr("Details (Ctrl+Shift+6)"), true, matches!(t.view.icons, -1 | 0));
         self.button(Hot::ViewGrid, glyph::GRID, rect(self.width - 40., y + 3., self.width - 12., self.height - 3.), tr("Large icons (Ctrl+Shift+2)"), true, t.view.icons > 0);
     }
 
@@ -2069,6 +2159,10 @@ impl Window {
         c.text_in(&item.name, rect(card.l + 20., card.b - 52., card.r - 20., card.b - 30.), Font::Strong, look.text, Align::Center, false);
         c.text_in(&about, rect(card.l + 20., card.b - 30., card.r - 20., card.b - 10.), Font::Small, look.dim, Align::Center, false);
     }
+}
+
+fn shown_name(i: &Item) -> &str {
+    shown(i, app().settings.extensions)
 }
 
 fn shown(i: &Item, extensions: bool) -> &str {

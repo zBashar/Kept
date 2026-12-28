@@ -68,6 +68,7 @@ const BIN_EMPTY: u32 = 144;
 const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
+const GALLERY: u32 = 96;
 const SELECT_OTHERS: u32 = 146;
 const NEW_FILE: u32 = 108; // below 110: from there on the numbers belong to colours, tags and converting
 const DUPLICATE: u32 = 148;
@@ -184,7 +185,8 @@ impl Window {
             check(LARGE, &format!("{}\tCtrl+Shift+2", tr("Large icons")), (128..256).contains(&now)),
             check(MEDIUM, &format!("{}\tCtrl+Shift+3", tr("Medium icons")), (1..128).contains(&now)),
             check(DETAILS, &format!("{}\tCtrl+Shift+6", tr("Details")), now == 0),
-            check(COLUMNS, &format!("{}\tCtrl+Shift+7", tr("Columns")), now < 0),
+            check(COLUMNS, &format!("{}\tCtrl+Shift+7", tr("Columns")), now == -1),
+            check(GALLERY, &format!("{}\tCtrl+Shift+8", tr("Gallery")), now == crate::paint::GALLERY),
             gap(),
             check(PREVIEW, &format!("{}\tAlt+P", tr("Preview")), self.preview),
             check(HIDDEN, tr("Hidden files"), a.settings.hidden),
@@ -340,6 +342,7 @@ impl Window {
             UP | DOWN => self.set_sort(v.sort, id == DOWN),
             DETAILS => self.set_view(0),
             COLUMNS => self.set_view(-1),
+            GALLERY => self.set_view(crate::paint::GALLERY),
             MEDIUM => self.set_view(96),
             LARGE => self.set_view(176),
             HUGE => self.set_view(256),

@@ -141,7 +141,9 @@ impl Window {
         d.areas.push((Area::Tools, px(rect(0., TITLE + NAV, w, TOP))));
         d.areas.push((Area::Places, px(rect(0., TOP, self.sidebar, bottom))));
         d.areas.push((Area::Files, px(rect(g.area.l - g.beside, TOP, g.area.r, g.area.b))));
-        if self.preview {
+        if g.gallery {
+            d.areas.push((Area::Preview, px(rect(g.area.l, TOP, g.area.r, g.area.t))));
+        } else if self.preview {
             d.areas.push((Area::Preview, px(rect(w - 8. - self.pane_wide(), TOP, w - 8., bottom))));
         }
         d.areas.push((Area::Status, px(rect(0., bottom, w, h))));
@@ -154,7 +156,7 @@ impl Window {
         let first = g.range(t).0;
         for i in first..t.items.len().min(first + 600) {
             let r = g.place(t, i);
-            if r.t >= g.area.b {
+            if r.t >= g.area.b || g.gallery && r.l >= g.area.r {
                 break;
             }
             let seen = rect(r.l.max(g.area.l), r.t.max(g.area.t), r.r.min(g.area.r), r.b.min(g.area.b));
@@ -163,9 +165,9 @@ impl Window {
             }
         }
         d.focus = t.focus.filter(|f| d.rows.iter().any(|r| r.0 == *f));
-        let more = (g.all - g.area.h()).max(0.);
+        let more = (g.all - g.seen()).max(0.);
         d.scrolled = if more > 0. { (t.scroll / more * 100.).clamp(0., 100.) as f64 } else { -1. }; // -1 is how "does not scroll" is said
-        d.fits = if g.all > 0. { (g.area.h() / g.all * 100.).clamp(0., 100.) as f64 } else { 100. };
+        d.fits = if g.all > 0. { (g.seen() / g.all * 100.).clamp(0., 100.) as f64 } else { 100. };
         d
     }
 
@@ -298,7 +300,7 @@ impl Window {
     /// The files, as far down as a program asked: in thousandths of a hundredth of the way.
     pub fn scroll_asked(&mut self, thousandths: usize) {
         let g = self.grid(self.tab());
-        let more = (g.all - g.area.h()).max(0.);
+        let more = (g.all - g.seen()).max(0.);
         self.tab_mut().scroll_to = (more * thousandths as f32 / 100_000.).clamp(0., more);
         self.redraw();
     }

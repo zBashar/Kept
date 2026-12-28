@@ -5,9 +5,9 @@ use std::cell::RefCell;
 use std::time::{Instant, SystemTime};
 
 /// What a shortcut can do, besides `Open: <a folder or file>`.
-pub const ACTIONS: [&str; 29] = [
+pub const ACTIONS: [&str; 30] = [
     "New folder", "New tab", "Close tab", "Copy", "Cut", "Paste", "Delete", "Rename", "Select all", "Select the others", "Duplicate", "New text file", "Undo", "Refresh", "Go up", "Go back", "Go forward", "Search", "Address",
-    "Preview", "Details", "Columns", "Large icons", "Side by side", "Terminal", "Copy path", "Folder sizes", "Hidden files", "Send to phone",
+    "Preview", "Details", "Columns", "Gallery", "Large icons", "Side by side", "Terminal", "Copy path", "Folder sizes", "Hidden files", "Send to phone",
 ];
 
 pub const CONTROL: u32 = 1 << 16;

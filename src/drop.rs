@@ -109,13 +109,15 @@ impl Target {
                 Hot::Tab | Hot::TabClose => w.tabs[z.index].path.clone(),
                 Hot::Crumb => w.crumbs.borrow().get(z.index).cloned().unwrap_or_default(),
                 Hot::Place => Some(w.places[z.index].path.clone()).filter(|p| !p.starts_with(':')).unwrap_or_default(),
+                Hot::Stage if !w.tab().packed || beyond(&w.tab().path) => w.tab().path.clone(),
                 Hot::List if w.tab().packed && !beyond(&w.tab().path) => String::new(),
                 Hot::List => {
                     let area = w.grid(w.tab()).area;
-                    if at.y < area.t + 24. {
+                    let (before, after) = if w.tab().gallery() { (at.x - area.l, area.r - at.x) } else { (at.y - area.t, area.b - at.y) };
+                    if before < 24. {
                         w.scroll_by(-14.);
                     }
-                    if at.y > area.b - 24. {
+                    if after < 24. {
                         w.scroll_by(14.);
                     }
                     let t = w.tab();

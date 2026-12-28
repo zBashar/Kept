@@ -77,7 +77,7 @@ impl Window {
     pub fn index_at(&self, p: Dot) -> Option<usize> {
         let t = self.tab();
         let g = self.grid(t);
-        let (x, y) = (p.x - g.area.l - g.left, p.y - g.area.t - g.top + t.scroll);
+        let (x, y) = if g.gallery { (p.x - g.area.l - g.left + t.scroll, p.y - g.area.t - g.top) } else { (p.x - g.area.l - g.left, p.y - g.area.t - g.top + t.scroll) };
         if g.free && g.area.has(p) {
             // What was put by hand lies on top.
             if let Some(i) = (0..t.items.len()).rev().find(|&i| g.spot(t, i).is_some() && g.place(t, i).has(p)) {
@@ -137,6 +137,7 @@ impl Window {
             "Preview" => self.toggle_preview(),
             "Details" => self.set_view(0),
             "Columns" => self.set_view(-1),
+            "Gallery" => self.set_view(crate::paint::GALLERY),
             "Large icons" => self.set_view(176),
             "Side by side" => self.beside(),
             "Copy path" => self.copy_path(),
@@ -453,7 +454,7 @@ impl Window {
         let t = self.tab();
         let g = self.grid(t);
         let (columns, count) = (g.columns as isize, t.items.len() as isize);
-        let page = (((g.area.h() / g.height) as isize - 1) * columns).max(1);
+        let page = if g.gallery { (g.seen() / g.width) as isize - 1 } else { ((g.area.h() / g.height) as isize - 1) * columns }.max(1);
         let focus = t.focus.map_or(-1, |f| f as isize);
         if control {
             let used = match (key, shift) {
@@ -463,6 +464,7 @@ impl Window {
                 (VK_3, true) => self.set_view(96),
                 (VK_6, true) => self.set_view(0),
                 (VK_7, true) => self.set_view(-1),
+                (VK_8, true) => self.set_view(crate::paint::GALLERY),
                 (VK_A, false) => self.select_all(),
                 (VK_I, false) => self.select_others(),
                 (VK_D, false) => self.duplicate(),
@@ -507,6 +509,9 @@ impl Window {
                 }
                 self.move_to(to)
             }
+            VK_UP | VK_DOWN if self.tab().gallery() => {
+                self.pdf_turn(if key == VK_UP { -1 } else { 1 });
+            }
             VK_UP => self.move_to(if focus < 0 { 0 } else if focus < columns { focus } else { focus - columns }),
             VK_DOWN => self.move_to(if focus < 0 {
                 0
@@ -519,8 +524,8 @@ impl Window {
             }),
             VK_LEFT if columns > 1 => self.move_to(focus - 1),
             VK_RIGHT if columns > 1 => self.move_to(focus + 1),
-            VK_LEFT if self.tab().view.icons < 0 => self.go_up(),
-            VK_RIGHT if self.tab().view.icons < 0 => {
+            VK_LEFT if self.tab().view.icons == -1 => self.go_up(),
+            VK_RIGHT if self.tab().view.icons == -1 => {
                 if self.tab().focus.is_some_and(|f| self.tab().items[f].folder()) {
                     self.open_selected();
                 }
@@ -723,7 +728,7 @@ impl Window {
             Hot::PaneEdge => (self.hold, self.grab) = (Hold::Pane, at.x + self.pane_wide()),
             Hot::ColumnEdge => (self.hold, self.grab) = (Hold::Column, at.x + app().settings.columns[hot.index]),
             Hot::Scroll => {
-                (self.hold, self.grab, self.jumped) = (Hold::Scroll, at.y, false);
+                (self.hold, self.grab, self.jumped) = (Hold::Scroll, if self.tab().gallery() { at.x } else { at.y }, false);
                 self.marquee.t = self.tab().scroll;
                 self.drag(at);
             }
@@ -732,6 +737,10 @@ impl Window {
                 self.turn_wheel(hot.index, at);
             }
             Hot::List => self.press_list(at, twice),
+            Hot::Stage if twice => {
+                self.end_capture();
+                self.open(hot.index, false);
+            }
             Hot::Above => self.press_above(hot.index),
             _ => {}
         }
@@ -780,6 +789,9 @@ impl Window {
             None if !control && !shift => self.select_none(),
             None => {}
         }
+        if self.hold == Hold::Marquee && g.gallery {
+            self.hold = Hold::None; // one row has nothing to draw a box around
+        }
         if self.hold == Hold::Marquee {
             let t = self.tab();
             let (x, y) = (at.x - g.area.l, at.y - g.area.t + t.scroll);
@@ -792,7 +804,7 @@ impl Window {
         self.mouse = at;
         let g = self.grid(self.tab());
         let moved = (at.x - self.pressed.x).abs() > 4. || (at.y - self.pressed.y).abs() > 4.;
-        let most = (g.all - g.area.h()).max(0.);
+        let most = (g.all - g.seen()).max(0.);
         match self.hold {
             Hold::Text => {
                 let canvas = &self.canvas;
@@ -815,17 +827,16 @@ impl Window {
             Hold::Pane => self.pane = (self.grab - at.x).clamp(200., 640f32.min(self.width * 0.5)),
             Hold::Column => app().settings.columns[self.pressed_zone.index] = (self.grab - at.x).clamp(60., 400.),
             Hold::Scroll => {
-                let track = g.area.h() - 8.;
-                let size = (track * g.area.h() / g.all).max(32.);
-                let (room, all) = ((track - size).max(1.), most.max(1.));
-                let thumb = g.area.t + 4. + room * self.marquee.t / all;
+                let (start, room, size) = g.thumb();
+                let (room, all, now) = (room.max(1.), most.max(1.), if g.gallery { at.x } else { at.y });
+                let thumb = start + room * self.marquee.t / all;
                 if !self.jumped {
                     self.jumped = true;
                     if self.grab < thumb || self.grab > thumb + size {
-                        self.marquee.t = ((self.grab - g.area.t - 4. - size / 2.) / room * all).clamp(0., all); // pressed beside it: it jumps there
+                        self.marquee.t = ((self.grab - start - size / 2.) / room * all).clamp(0., all); // pressed beside it: it jumps there
                     }
                 }
-                let to = (self.marquee.t + (at.y - self.grab) / room * all).clamp(0., all);
+                let to = (self.marquee.t + (now - self.grab) / room * all).clamp(0., all);
                 let t = self.tab_mut();
                 (t.scroll, t.scroll_to) = (to, to);
             }
@@ -1041,10 +1052,10 @@ impl Window {
         if self.hot.hot == Hot::Place {
             return self.place_menu(self.hot.index, screen);
         }
-        if self.hot.hot != Hot::List {
+        if !matches!(self.hot.hot, Hot::List | Hot::Stage) {
             return;
         }
-        let index = self.index_at(at);
+        let index = if self.hot.hot == Hot::Stage { Some(self.hot.index) } else { self.index_at(at) };
         match index {
             None => self.select_none(),
             Some(i) if !self.tab().items[i].selected => self.select_only(i),

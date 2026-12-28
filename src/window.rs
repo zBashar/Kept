@@ -89,6 +89,11 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// One file large, all of them in a strip below.
+    pub fn gallery(&self) -> bool {
+        self.view.icons == crate::paint::GALLERY && self.query.is_empty() && !self.drives()
+    }
+
     /// The list shows the drives.
     pub fn drives(&self) -> bool {
         self.path.is_empty() && self.query.is_empty()
@@ -158,6 +163,7 @@ pub enum Hot {
     Search,
     SearchClear,
     KeyField,
+    Stage,
     AskNo,
     AskCard,
     Unlock,
@@ -325,6 +331,8 @@ pub struct Window {
     pub crumbs: RefCell<Vec<String>>,
     /// Column view: what is in the folders above, read when first shown.
     pub above: RefCell<Vec<Above>>,
+    /// Gallery: the file that stands large.
+    pub stage: RefCell<String>,
     pub wanted: RefCell<Vec<Wanted>>,
     pub moving: Cell<bool>,
     /// Liquid glass is to be drawn once unseen, while nothing else goes on.
@@ -749,6 +757,7 @@ impl Window {
                 crumbs: RefCell::default(),
                 tools: Vec::new(),
                 above: RefCell::default(),
+                stage: RefCell::default(),
                 wanted: RefCell::default(),
                 moving: Cell::new(false),
                 rename_box: Cell::default(),
@@ -1494,8 +1503,8 @@ impl Window {
         t.query.clear();
         t.whole = false;
         t.packed = false;
-        // Column view goes along from folder to folder.
-        t.view = if t.view.icons < 0 { View { icons: -1, ..view } } else { view };
+        // Column view and the gallery go along from folder to folder.
+        t.view = if t.view.icons < 0 { View { icons: t.view.icons, ..view } } else { view };
         t.items.clear();
         t.groups.clear();
         t.fresh = true;
@@ -1941,7 +1950,7 @@ impl Window {
     pub fn takes_spots(&self) -> bool {
         let t = self.tab();
         let g = self.grid(t);
-        self.dragging && !g.details && !t.drives() && !t.packed && t.query.is_empty()
+        self.dragging && !g.details && !g.gallery && !t.drives() && !t.packed && t.query.is_empty()
     }
 
     pub fn pin(&mut self, path: &str, on: bool) {
@@ -2354,7 +2363,7 @@ impl Window {
         let text = if item.folder() || extensions { item.name.clone() } else { stem.into() };
         let length = stem.encode_utf16().count();
         let path = t.path_of(item);
-        self.rename.use_font(if self.tab().view.icons > 0 && self.tab().query.is_empty() { Font::Small } else { Font::Body });
+        self.rename.use_font(if (self.tab().view.icons > 0 || self.tab().gallery()) && self.tab().query.is_empty() { Font::Small } else { Font::Body });
         self.rename.set(&text, false);
         self.rename.select(0, length); // the extension stays unless someone means to change it
         self.renaming = path;
@@ -2603,6 +2612,13 @@ impl Window {
     pub fn reveal(&mut self, index: usize) {
         let g = self.grid(self.tab());
         let top = g.spot(self.tab(), index).map_or(g.top + g.cell(self.tab(), index).1, |s| s.1);
+        if g.gallery {
+            let at = index as f32 * g.width;
+            let t = self.tab_mut();
+            // The chosen one keeps a neighbour in sight on both sides.
+            t.scroll_to = t.scroll_to.min((at - g.width).max(0.)).max(at + g.width * 2. - g.seen() + 16.);
+            return self.redraw();
+        }
         let t = self.tab_mut();
         if top < t.scroll_to {
             t.scroll_to = top - 4.;

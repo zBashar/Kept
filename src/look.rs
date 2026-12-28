@@ -270,6 +270,8 @@ impl Look {
         let is = |shape: Shape| t.shape == shape && !contrast;
         let (aero, bare, frosted) = (is(Shape::Aero), is(Shape::Clear), is(Shape::Frosted));
         let near = glass && !bare;
+        // Aero's page is glass too, denser than the frame around it.
+        let glassy = if aero && glass { c(t.page) } else { rgb(t.under(), 1.) };
         let white = |d: f32, l: f32| rgb(0xFFFFFF, if dark { d } else { l });
         let (none, base, page) = (rgb(0, 0.), rgb(t.base, 1.), rgb(t.under(), 1.));
         // On these the window is one sheet, and what lies on it is only a shade or a light.
@@ -306,7 +308,7 @@ impl Look {
             },
             side: match t.shape {
                 Shape::Mac => white(0.04, 0.5),
-                Shape::Aero | Shape::Kashkool => page,
+                Shape::Aero | Shape::Kashkool => glassy,
                 _ => none,
             },
             // The files lie on the same glass, only a shade calmer so that names stay easy to read.
@@ -314,7 +316,7 @@ impl Look {
                 Shape::Liquid => c(t.card),
                 Shape::Frosted => if dark { rgb(0, 0.14) } else { rgb(0xFFFFFF, 0.35) },
                 Shape::Clear => if glass { none } else { rgb(t.sheet, 1.) },
-                _ => page,
+                _ => glassy,
             },
             panel_line: if lens { none } else { c(t.panel_line) },
             text: c(t.text),
