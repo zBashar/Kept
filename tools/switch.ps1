@@ -84,6 +84,17 @@ Check ($main.Count -eq 1) "Kept stays ready after its last window closes"
 Start-Process "$work\Four"; In-Kept "Four" "a folder while Kept waits"
 Get-Process Kept | Stop-Process -Force; Start-Sleep 1
 Start-Process "$work\Five"; In-Kept "Five" "a folder while Kept is not running"
+# Again and again, with Kept ended from outside each time in the middle of whatever it does: it has to come every time.
+$missed = 0
+foreach ($n in 1..12) {
+  Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds (200 * ($n % 4) + 100)
+  Start-Process "$work\Four"; $t = Until 8 { (Titles "KeptWindow") -contains "Four - Kept" }
+  if ($t -lt 0) { $missed++; "MISSED $n; running: $((Get-CimInstance Win32_Process -Filter "Name='Kept.exe' or Name='opener.exe'" | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join ' | '); explorer: $((Titles 'CabinetWClass') -join ', ')" }
+  foreach ($w in [S]::Of("CabinetWClass")) { [S]::PostMessage($w.Key, 0x10, 0, 0) | Out-Null }
+}
+"starts: " + ((Get-Content "$env:TEMP\kept-starts.txt" -ErrorAction SilentlyContinue) -join " | ")
+"crashes: " + ((Get-Content "$env:LOCALAPPDATA\Kept\crash.txt" -ErrorAction SilentlyContinue) -join " | ")
+Check ($missed -eq 0) "a folder opens in Kept each of twelve times after Kept was ended ($missed missed)"
 Start-Process "::{645FF040-5081-101B-9F08-00AA002F954E}"; Start-Sleep 6
 Check (@(Titles "CabinetWClass").Count -eq 0 -and (Titles "KeptWindow") -contains "Recycle Bin - Kept") "the Recycle Bin opens in Kept too (Kept: $((Titles 'KeptWindow') -join ', '); explorer: $((Titles 'CabinetWClass') -join ', '))"
 # A survey of the places that are not plain folders: where does each one open while Kept is in File Explorer's place?
