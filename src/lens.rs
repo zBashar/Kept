@@ -1,5 +1,5 @@
 //! Liquid glass: the numbers and formulas of the style "Liquid", the same file in Dockt, Kept, Snipt and Typt.
-//! Only Rust's own library and `kit.rs`, no Windows calls: `pane` draws a sheet of glass into plain pixels, and a
+//! Only Rust's own library and `kit.rs`, no Windows calls: `Behind::sheet` draws a sheet of glass into plain pixels, and a
 //! program that draws with something else takes the numbers and `edge`, `bend`, `light`, `feather` from here.
 //!
 //! What it goes by: one sheet of glass and nothing of glass upon it; the edge does the work (what is behind bends
@@ -151,78 +151,134 @@ pub fn soften(px: &[u32], w: usize, h: usize, reach: usize) -> Vec<u32> {
     a
 }
 
-/// A sheet of glass over `behind`, which is `w` by `h` pixels of 0xRRGGBB and exactly what lies under it. The
-/// corners look like radius `round`. What comes back is solid: outside the shape it is the picture itself, so the
-/// edge is smooth even in a window that can only be cut out in whole pixels.
-pub fn pane(behind: &[u32], w: usize, h: usize, round: f32, scale: f32, t: &Tints) -> Vec<u32> {
-    if w == 0 || h == 0 || behind.len() < w * h {
-        return Vec::new();
+/// What lies behind the glass: the picture as it is and the blurred one, kept so that the glass can change its
+/// shape or move over the same picture without blurring it again.
+pub struct Behind {
+    pub px: Vec<u32>,
+    soft: Vec<u32>,
+    pub w: usize,
+    pub h: usize,
+    scale: f32,
+}
+
+impl Behind {
+    /// `px` is `w` by `h` pixels of 0xRRGGBB.
+    pub fn new(mut px: Vec<u32>, w: usize, h: usize, scale: f32) -> Behind {
+        px.resize(w * h, 0);
+        let soft = soften(&px, w, h, (SOFT * scale).round() as usize);
+        Behind { px, soft, w, h, scale }
     }
-    let soft = soften(&behind[..w * h], w, h, (SOFT * scale).round() as usize);
-    let veils = veils(t);
-    let smoke = parts(t.pane.rgb);
-    let (fw, fh) = (w as f32, h as f32);
-    let rim = RIM * scale;
-    let glow = GLOW[if t.dark { 0 } else { 1 }];
-    let line = scale.max(1.);
-    let ring = RING[if t.dark { 0 } else { 1 }];
-    let sharp = |x: f32, y: f32| {
-        let (x, y) = (x.clamp(0., fw - 1.), y.clamp(0., fh - 1.));
-        let (x0, y0) = (x as usize, y as usize);
-        let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
-        let (u, v) = (x - x0 as f32, y - y0 as f32);
-        let (a, b, c, d) = (parts(behind[y0 * w + x0]), parts(behind[y0 * w + x1]), parts(behind[y1 * w + x0]), parts(behind[y1 * w + x1]));
-        [0, 1, 2].map(|i| (a[i] * (1. - u) + b[i] * u) * (1. - v) + (c[i] * (1. - u) + d[i] * u) * v)
-    };
-    let mut out = vec![0; w * h];
-    for y in 0..h {
-        let py = y as f32 + 0.5 - fh / 2.;
-        let more = feather(y as f32 / fh, SMOKE, 0., 0., FALL, STEEP);
-        for x in 0..w {
-            let at = y * w + x;
-            // most of a sheet is its clear middle: nothing to work out there
-            let inside = x.min(w - 1 - x).min(y).min(h - 1 - y) as f32;
-            let (d, nx, ny) = if inside > rim + round { (-inside, 0., 0.) } else { edge(x as f32 + 0.5 - fw / 2., py, fw, fh, round) };
-            if d >= 0.5 {
-                out[at] = 0xFF000000 | behind[at];
-                continue;
+
+    /// A sheet of glass over the part of the picture that begins at `left`, `top` and is `w` by `h` large. The
+    /// corners look like radius `round`. `solid`: outside the shape comes the picture itself, so that the edge is
+    /// smooth even in a window that can only be cut out in whole pixels; otherwise nothing, and the colours are
+    /// multiplied with how much of the pixel the glass covers, as Windows wants them.
+    pub fn sheet(&self, (left, top): (i32, i32), (w, h): (usize, usize), round: f32, t: &Tints, solid: bool) -> Vec<u32> {
+        let mut out = vec![0; w * h];
+        if out.is_empty() || self.px.is_empty() {
+            return out;
+        }
+        let veils = veils(t);
+        // large sheets are shared between a few cores: a window that unfolds draws one for every frame
+        let hands = if w * h < 40_000 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(4) };
+        let rows = h.div_ceil(hands);
+        std::thread::scope(|all| {
+            for (part, out) in out.chunks_mut(rows * w).enumerate() {
+                let veils = &veils;
+                let mut work = move || {
+                    for (y, out) in out.chunks_mut(w).enumerate() {
+                        self.row(out, (left, top), part * rows + y, h, round, t, veils, solid);
+                    }
+                };
+                if hands == 1 { work() } else { _ = all.spawn(work) }
             }
-            let deep = (-d).max(0.);
-            let mut c = parts(soft[at]);
+        });
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn row(&self, out: &mut [u32], (left, top): (i32, i32), y: usize, h: usize, round: f32, t: &Tints, veils: &[f32], solid: bool) {
+        let (w, scale) = (out.len(), self.scale);
+        let (fw, fh) = (w as f32, h as f32);
+        let smoke = parts(t.pane.rgb);
+        let rim = RIM * scale;
+        let glow = GLOW[if t.dark { 0 } else { 1 }];
+        let ring = RING[if t.dark { 0 } else { 1 }];
+        let line = scale.max(1.);
+        let (most_x, most_y) = (self.w as i32 - 1, self.h as i32 - 1);
+        let py = y as f32 + 0.5 - fh / 2.;
+        let row = (top + y as i32).clamp(0, most_y) as usize * self.w;
+        let more = feather(y as f32 / fh, SMOKE, 0., 0., FALL, STEEP);
+        let clear = rim.max(round * 1.85);
+        let upright = y.min(h - 1 - y) as f32;
+        for (x, out) in out.iter_mut().enumerate() {
+            let at = row + (left + x as i32).clamp(0, most_x) as usize;
+            let mut c = parts(self.soft[at]);
             let bright = (c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722).clamp(0., 255.);
             let low = veils[bright as usize];
             let mut veil = low + (veils[bright as usize + 1] - low) * bright.fract();
-            if deep < rim {
-                let much = bend(deep, scale);
-                let near = 1. - deep / rim;
-                let (sx, sy) = (x as f32 - nx * much, y as f32 - ny * much);
-                let bent = sharp(sx, sy);
-                let under = parts(soft[(sy.clamp(0., fh - 1.) as usize) * w + sx.clamp(0., fw - 1.) as usize]);
-                let crisp = CRISP * (near * 1.6).min(1.);
-                c = [0, 1, 2].map(|i| under[i] + (bent[i] - under[i]) * crisp);
-                // no words stand on the bent edge: it may be clearer
-                veil *= 1. - 0.3 * near;
+            // most of a sheet is its clear middle: nothing to work out there
+            let inside = (x.min(w - 1 - x) as f32).min(upright);
+            let (mut shine, mut lit, mut shade, mut cover) = (0., 0., 0., 1.);
+            if inside <= clear {
+                let (d, nx, ny) = edge(x as f32 + 0.5 - fw / 2., py, fw, fh, round);
+                if d >= 0.5 {
+                    *out = if solid { 0xFF000000 | self.px[at] } else { 0 };
+                    continue;
+                }
+                cover = (0.5 - d).clamp(0., 1.);
+                let deep = (-d).max(0.);
+                if deep < rim {
+                    let much = bend(deep, scale);
+                    let near = 1. - deep / rim;
+                    let (sx, sy) = ((left as f32 + x as f32 - nx * much).clamp(0., most_x as f32), (top as f32 + y as f32 - ny * much).clamp(0., most_y as f32));
+                    let (bent, under) = (self.sharp(sx, sy), parts(self.soft[sy as usize * self.w + sx as usize]));
+                    let crisp = CRISP * (near * 1.6).min(1.);
+                    c = [0, 1, 2].map(|i| under[i] + (bent[i] - under[i]) * crisp);
+                    // no words stand on the bent edge: dark glass may be clearer there. Light glass over something dark
+                    // would only get a darker band
+                    if t.dark {
+                        veil *= 1. - 0.3 * near;
+                    }
+                    // the fine line itself, soft on its inner side, and the glow within
+                    if deep < rim * 0.5 {
+                        shine = glow * (1. - deep / (rim * 0.5)).powi(2);
+                    }
+                    if deep < line + 1. {
+                        lit = light(nx, ny, t.dark) * (line + 0.5 - deep).clamp(0., 1.);
+                        shade = ring * (line - deep).clamp(0., 1.);
+                    }
+                }
             }
             let grey = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
             let veil = (veil + more).min(0.94);
-            let shine = if deep < rim * 0.5 { glow * (1. - deep / (rim * 0.5)).powi(2) } else { 0. };
-            // the fine line itself, soft on its inner side
-            let edge = if deep < line + 1. { light(nx, ny, t.dark) * (line + 0.5 - deep).clamp(0., 1.) } else { 0. };
-            let ring = if deep < line { ring * (line - deep).clamp(0., 1.) } else { 0. };
-            let cover = (0.5 - d).clamp(0., 1.);
-            let was = parts(behind[at]);
-            let mut p = 0xFFu32;
+            let was = if solid && cover < 1. { parts(self.px[at]) } else { [0.; 3] };
+            let mut p = if solid { 0xFF } else { (cover * 255.).round() as u32 };
             for i in 0..3 {
                 let v = (grey + (c[i] - grey) * VIVID).clamp(0., 255.);
                 let v = v + (smoke[i] - v) * veil;
                 let v = v + (255. - v) * shine;
-                let v = (v + (255. - v) * edge) * (1. - ring);
-                p = p << 8 | (was[i] + (v - was[i]) * cover).round().clamp(0., 255.) as u32;
+                let v = (v + (255. - v) * lit) * (1. - shade);
+                p = p << 8 | (was[i] + (v - was[i]) * cover + 0.5) as u32;
             }
-            out[at] = p;
+            *out = p;
         }
     }
-    out
+
+    /// The colour between four pixels of the picture.
+    fn sharp(&self, x: f32, y: f32) -> [f32; 3] {
+        let (x0, y0) = (x as usize, y as usize);
+        let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
+        let (u, v) = (x - x0 as f32, y - y0 as f32);
+        let at = |x: usize, y: usize| parts(self.px[y * self.w + x]);
+        let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+        [0, 1, 2].map(|i| (a[i] * (1. - u) + b[i] * u) * (1. - v) + (c[i] * (1. - u) + d[i] * u) * v)
+    }
+}
+
+/// One sheet over exactly the picture `behind`, solid outside its corners.
+pub fn pane(behind: &[u32], w: usize, h: usize, round: f32, scale: f32, t: &Tints) -> Vec<u32> {
+    Behind::new(behind.to_vec(), w, h, scale).sheet((0, 0), (w, h), round, t, true)
 }
 
 /// The rows of the shape for cutting a window out in whole pixels, a little larger than the glass so that its
