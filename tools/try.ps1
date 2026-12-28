@@ -248,7 +248,7 @@ foreach ($k in @("Island", "Windows", "Mac", "Liquid", "Frosted", "Aero", "Midni
     if ($k -in @("Windows", "Frosted", "Aero", "Wallpaper", "Kashkool")) { Look "kit-$n-light" "kit_style=$k", "kit_style_dark=0", "preview=1", "seen=1" }
 }
 # Another Kashkool program makes its style universal while Kept is open: Kept takes it by itself.
-$shared = "$env:LOCALAPPDATA\Kashkool"; New-Item -ItemType Directory -Force $shared | Out-Null
+$shared = "$env:LOCALAPPDATA\Kashkool Kit"; New-Item -ItemType Directory -Force $shared | Out-Null
 [IO.File]::WriteAllLines("$shared\style.txt", @("look=Terminal", "tone=0", "dark=", "accent=", "stamp=1999999999", "by=Dockt")); Start-Sleep 6; Shot "kit-taken"
 $now = Get-Content "$env:LOCALAPPDATA\Kept\settings.txt"
 Check ($now -contains "kit_style=Terminal") "Kept takes the style another Kashkool program made universal, while it is open: $(@($now | Where-Object { $_ -like 'kit_style*' }) -join ' ')"

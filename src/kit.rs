@@ -5,7 +5,7 @@
 //! program gets it. Nothing in here needs anything but Rust's own library, so it builds the same everywhere.
 //!
 //! How the programs agree:
-//! - `%LOCALAPPDATA%\Kashkool\style.txt` holds the shared style. Dockt writes it whenever its style changes.
+//! - `%LOCALAPPDATA%\Kashkool Kit\style.txt` holds the shared style. Dockt writes it whenever its style changes.
 //! - A program follows it as long as nobody chose a style in that program itself (`Own::follow`).
 //! - "Make it universal" in any program writes that program's style with a new `stamp`. A new stamp is taken
 //!   by every program, also by one that had a style of its own, and that one follows again from then on.
@@ -253,7 +253,7 @@ pub fn folder() -> Option<PathBuf> {
     if let Some(set) = std::env::var_os("KASHKOOL_STYLE") {
         return Some(PathBuf::from(set));
     }
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Kashkool"))
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Kashkool Kit"))
 }
 
 /// The file itself: to read, and to watch for changes.
