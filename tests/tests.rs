@@ -675,7 +675,44 @@ fn archives(root: &str) {
     std::fs::write(&cut, &rar[..rar.len() - 30]).unwrap();
     let u = job(Kind::Unpack, &[&cut], "", &[]);
     check!(u.made.is_empty() && u.stopped && !exists(&join(&f, "cut")));
+    locked(&join(&f, "locked"));
 }
+
+/// Archives locked with a password, each made by the program it comes from: the lock is seen, a wrong password is
+/// refused and forgotten, the right one opens it.
+fn locked(f: &str) {
+    use kept::archive;
+    make(f);
+    let all: [(&str, &str, bool, &[u8]); 6] = [
+        ("old.zip", "dune26", false, include_bytes!("locked/old.zip")),
+        ("new.zip", "dune26", false, include_bytes!("locked/new.zip")),
+        ("data.rar", "dune26", false, include_bytes!("locked/data.rar")),
+        ("names.rar", "كلمة1", true, include_bytes!("locked/names.rar")),
+        ("data.7z", "dune26", false, include_bytes!("locked/data.7z")),
+        ("names.7z", "كلمة1", true, include_bytes!("locked/names.7z")),
+    ];
+    for (name, word, hidden, bytes) in all {
+        println!("locked: {name}");
+        let path = join(f, name);
+        std::fs::write(&path, bytes).unwrap();
+        check!(archive::opens(&path) && archive::needs_word(&path));
+        // The names are readable without the password, unless they are locked too.
+        check!(archive::list(&path, "Coffee").map_or_else(|e| hidden && e.kind() == std::io::ErrorKind::PermissionDenied, |l| !hidden && l.len() == 2));
+        let u = job(Kind::Unpack, &[&path], "", &[]);
+        check!(u.locked.as_deref() == Some(&path[..]) && u.made.is_empty());
+        check!(!archive::try_word(&path, "wrong") && archive::needs_word(&path));
+        check!(archive::try_word(&path, word) && !archive::needs_word(&path));
+        check!(archive::list(&path, "Coffee").is_ok_and(|l| l.len() == 2 && l.iter().any(|i| i.name == "ملف.txt" && i.size == 3)));
+        let u = job(Kind::Unpack, &[&path], "", &[]);
+        println!("  {:?} {}", u.made, u.note);
+        check!(u.locked.is_none() && u.made.len() == 1 && read(&join(&u.made[0], "Coffee\\ملف.txt")) == "one" && read(&join(&u.made[0], "Coffee\\menu.txt")).len() == 7600);
+        let out = join(f, &format!("out of {name}"));
+        make(&out);
+        let made = archive::take(&path, &["Coffee/menu.txt".to_string()], &out, || true);
+        check!(made.is_ok_and(|m| m.len() == 1 && read(&m[0]).starts_with("DUNE filter")));
+    }
+}
+
 fn sizes(root: &str) {
     let f = join(root, "sizes");
     make(&f);

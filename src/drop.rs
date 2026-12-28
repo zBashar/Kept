@@ -24,6 +24,10 @@ impl Window {
             if packed {
                 // Out of the ZIP first, so that there is a real file to hand over.
                 let Some((zip, _)) = crate::archive::inside(&paths[0]) else { return };
+                if crate::archive::needs_word(&zip) {
+                    with(h, |w| w.ask_word(zip, Then::Nothing));
+                    return;
+                }
                 let wanted: Vec<String> = paths.iter().filter_map(|p| crate::archive::inside(p)).map(|(_, w)| w).collect();
                 let folder = shell::fresh_temp();
                 match std::fs::create_dir_all(&folder).and_then(|_| crate::archive::take(&zip, &wanted, &folder, || true)) {

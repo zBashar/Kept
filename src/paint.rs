@@ -870,6 +870,9 @@ impl Window {
         if self.sharing.is_some() {
             self.paint_share();
         }
+        if self.asking.is_some() {
+            self.paint_ask();
+        }
         if self.pick.is_some() {
             self.paint_pick();
         }
@@ -1930,6 +1933,47 @@ impl Window {
         c.text_in(tr("Esc closes this and ends the sharing"), rect(card.l + 12., card.b - 32., card.r - 12., card.b - 12.), Font::Small, look.faint, Align::Center, false);
     }
 
+    /// The card that asks for the password of a locked archive.
+    fn paint_ask(&self) {
+        let (c, look) = (&self.canvas, &self.look);
+        let Some(ask) = &self.asking else { return };
+        let all = rect(0., 0., self.width, self.height);
+        self.zones.borrow_mut().clear();
+        self.add(Hot::AskNo, all, 0, "");
+        c.fill(all, look.scrim, 0.);
+        let (w, h) = (380f32.min(self.width - 24.), 184.);
+        let card = rect((self.width - w) / 2., (self.height - h) / 2., (self.width + w) / 2., (self.height + h) / 2.);
+        if !c.pane(card, look.panel_radius) {
+            c.fill(card, look.card, look.panel_radius);
+            c.stroke(card, look.line, look.panel_radius, 1.);
+        }
+        self.add(Hot::AskCard, card, 0, "");
+        let (l, r) = (card.l + 20., card.r - 20.);
+        c.text_in(tr("This archive is locked with a password"), rect(l, card.t + 16., r, card.t + 40.), Font::Strong, look.text, Align::Left, false);
+        c.text_in(leaf(&ask.zip), rect(l, card.t + 40., r, card.t + 60.), Font::Small, look.dim, Align::Left, false);
+        let field = rect(l, card.t + 72., r, card.t + 104.);
+        let typing = self.field == Some(Which::Key);
+        self.text_box(field, typing, self.hot.hot == Hot::KeyField);
+        self.add(Hot::KeyField, field, 0, "");
+        self.pdf_key.draw(c, look, rect(field.l + 12., field.t + 1., field.r - 8., field.b - 1.), typing && self.active, tr("Password"));
+        let said = if ask.wrong { Some((tr("That is not the password"), look.warn)) } else if ask.trying { Some((tr("Working\u{2026}"), look.dim)) } else { None };
+        if let Some((text, color)) = said {
+            c.text_in(text, rect(l, field.b + 4., r, field.b + 24.), Font::Small, color, Align::Left, false);
+        }
+        let (top, bottom) = (card.b - 48., card.b - 16.);
+        let wide = |text: &str| c.measure(text, Font::Body) + 32.;
+        let go = rect(r - wide(tr("Open")), top, r, bottom);
+        let no = rect(go.l - 8. - wide(tr("Cancel")), top, go.l - 8., bottom);
+        c.fill(no, look.hover, look.radius);
+        c.fill(no, alpha(look.text, 0.08 * self.warm(Hot::AskNo, 1)), look.radius);
+        c.text_in(tr("Cancel"), no, Font::Body, look.text, Align::Center, false);
+        self.add(Hot::AskNo, no, 1, "");
+        c.fill(go, look.accent, look.radius);
+        c.fill(go, alpha(look.on_accent, 0.12 * self.warm(Hot::Unlock, 0)), look.radius);
+        c.text_in(tr("Open"), go, Font::Body, look.on_accent, Align::Center, false);
+        self.add(Hot::Unlock, go, 0, "");
+    }
+
     /// Closes the look at a file: it goes back into the file it came from.
     pub fn look_away(&mut self) {
         if self.looking {
@@ -2041,6 +2085,7 @@ fn folder_error(code: u32) -> String {
         ERROR_ACCESS_DENIED => tr("You don't have permission to open this folder.").into(),
         ERROR_LOGON_FAILURE => tr("The server did not accept the name or password. Write the address as ftp://name:password@server").into(),
         ERROR_PATH_NOT_FOUND | ERROR_FILE_NOT_FOUND | ERROR_INVALID_NAME | ERROR_DIRECTORY => tr("This folder is no longer here.").into(),
+        ERROR_WRONG_PASSWORD => tr("This archive is locked with a password").into(),
         ERROR_NOT_READY => tr("There is no disk in this drive.").into(),
         ERROR_BAD_NETPATH | ERROR_BAD_NET_NAME => tr("The network folder can't be reached.").into(),
         _ => error_text(code),

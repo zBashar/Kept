@@ -425,6 +425,7 @@ pub fn list_in_background(window: Win, message: u32, tab: usize, serial: u32, pa
                 match crate::archive::list(&zip, &within) {
                     Ok(found) => answer.items.extend(found.into_iter().map(|f| Item { kind: types.of(&f.name, f.folder), name: f.name, attributes: if f.folder { FOLDER } else { 0x80 }, size: f.size, modified: f.modified, ..Default::default() })),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => answer.error = ERROR_PATH_NOT_FOUND.0,
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => answer.error = ERROR_WRONG_PASSWORD.0,
                     Err(_) => answer.error = ERROR_FILE_CORRUPT.0,
                 }
             }

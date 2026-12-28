@@ -88,6 +88,8 @@ pub struct Done {
     /// New full paths, to select them.
     pub made: Vec<String>,
     pub undo: Vec<Step>,
+    /// This archive is locked: nothing was done, the password comes first.
+    pub locked: Option<String>,
     /// Something to tell the person, when the result alone does not say it.
     pub note: String,
 }
@@ -232,8 +234,16 @@ pub fn run(job: Job) -> Done {
     match job.kind {
         Kind::Convert => return convert(job),
         Kind::Sound => return sound(job),
-        Kind::Pack | Kind::Unpack => return pack(job),
-        Kind::Take => return take(job),
+        Kind::Unpack | Kind::Take => {
+            let inside = |p: &String| crate::archive::inside(p).map_or_else(|| p.clone(), |(zip, _)| zip);
+            let mut all: Vec<String> = job.paths.iter().filter(|p| !beyond(p)).map(inside).collect();
+            all.dedup();
+            if let Some(locked) = all.into_iter().find(|p| crate::archive::needs_word(p)) {
+                return Done { job, locked: Some(locked), stopped: true, ..Default::default() };
+            }
+            return if job.kind == Kind::Take { take(job) } else { pack(job) };
+        }
+        Kind::Pack => return pack(job),
         Kind::Download => return download(job),
         _ if beyond(&job.folder) || job.paths.first().is_some_and(|p| beyond(p)) => return elsewhere(job),
         _ => {}

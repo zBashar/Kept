@@ -121,9 +121,12 @@ impl Window {
             RECT { left: (l * s).round() as i32, top: (r.t * s).round() as i32, right: (right * s).round() as i32, bottom: (r.b * s).round() as i32 }
         };
         let (w, h) = (self.width, self.height);
-        if self.looking || self.sharing.is_some() {
+        if self.looking || self.sharing.is_some() || self.asking.is_some() {
             let card = if self.looking {
                 rect(w * 0.08, h * 0.06, w * 0.92, h * 0.94)
+            } else if self.asking.is_some() {
+                let cw = 380f32.min(w - 24.);
+                rect((w - cw) / 2., (h - 184.) / 2., (w + cw) / 2., (h + 184.) / 2.)
             } else {
                 let (cw, ch) = (380f32.min(w - 24.), 500f32.min(h - 24.));
                 rect((w - cw) / 2., (h - ch) / 2., (w + cw) / 2., (h + ch) / 2.)

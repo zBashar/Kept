@@ -225,6 +225,14 @@ impl Window {
             }
             return !matches!(key, VK_SHIFT | VK_CONTROL | VK_MENU);
         }
+        if self.asking.is_some() && self.field != Some(Which::Key) {
+            match key {
+                VK_ESCAPE => self.end_ask(),
+                VK_RETURN => self.unlock(),
+                _ => {}
+            }
+            return key == VK_ESCAPE || key == VK_RETURN || control || alt || matches!(key.0, 0x21..=0x2E | 0x70..=0x7B);
+        }
         // On a locked PDF letters and numbers are its password, and `char` takes them.
         let word = !control && !alt && matches!(key.0, 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE2) && self.locked();
         if self.looking && self.field != Some(Which::Key) && !word {
@@ -382,6 +390,7 @@ impl Window {
                     Which::Rename => return self.end_rename(false) == (),
                     Which::Search => self.clear_search(),
                     Which::Address | Which::Save | Which::Extra => {}
+                    Which::Key if self.asking.is_some() => self.end_ask(),
                     Which::Key => self.pdf_key.set("", false),
                 }
                 self.focus(None);
@@ -978,6 +987,7 @@ impl Window {
             }
             Hot::Unlock => self.unlock(),
             Hot::Share => self.end_share(),
+            Hot::AskNo => self.end_ask(),
             Hot::Restart => self.restart(),
             Hot::StopWork => crate::copy::stop(),
             Hot::Swatch => {
@@ -1007,6 +1017,9 @@ impl Window {
         self.hover(at);
         if self.sharing.is_some() {
             return self.end_share();
+        }
+        if self.asking.is_some() {
+            return;
         }
         if self.looking {
             self.look_away();

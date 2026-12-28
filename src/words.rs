@@ -448,6 +448,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Checking\u{2026}", "جارٍ البحث\u{2026}"),
     ("Save as type:", "حفظ بنوع:"),
     ("This PDF is locked with a password", "ملف PDF هذا مقفل بكلمة مرور"),
+    ("This archive is locked with a password", "هذا الأرشيف مقفل بكلمة مرور"),
+    ("Unlocked. Its files can be dragged out now.", "فُتح القفل. يمكنك الآن سحب ملفاته إلى الخارج."),
     ("Password", "كلمة المرور"),
     ("That is not the password", "كلمة المرور غير صحيحة"),
     ("No words found in this file", "لا توجد كلمات في هذا الملف"),

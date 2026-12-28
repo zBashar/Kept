@@ -809,11 +809,14 @@ pub fn is_pdf(name: &str) -> bool {
 impl Window {
     /// Whether a locked PDF stands large in front and waits for its password.
     pub(crate) fn locked(&self) -> bool {
-        self.looking && self.zones.borrow().iter().any(|z| z.hot == Hot::KeyField)
+        (self.looking || self.asking.is_some()) && self.zones.borrow().iter().any(|z| z.hot == Hot::KeyField)
     }
 
     /// Tries the password that was typed on the PDF that is shown.
     pub fn unlock(&mut self) {
+        if self.asking.is_some() {
+            return self.try_word();
+        }
         let (word, path) = (self.pdf_key.text(), self.pdf_path.borrow().clone());
         self.focus(None);
         if word.is_empty() {

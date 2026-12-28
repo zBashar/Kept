@@ -3,6 +3,7 @@
 //! started when one of them is used.
 
 use crate::base::*;
+use crate::locks;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 
@@ -74,6 +75,8 @@ struct Entry {
     at: u64,
     attributes: u32,
     flags: u16,
+    /// Locked the newer way: how strong the lock is.
+    aes: Option<u8>,
 }
 
 /// Every file and folder below `paths`, with the name it gets in the ZIP. Links are left out.
@@ -261,7 +264,7 @@ fn write_zip(paths: &[String], to: &str, file: File, threads: usize, each: &mut 
         let size = if folder { 0 } else { data.len() };
         let wide = size >= BIG - (1 << 20); // room for a file that grows a little when packed
         let method = if folder || size == 0 || PACKED.contains(&extension(&name).as_str()) { 0u16 } else { 8 };
-        let mut e = Entry { name, method, date, time, crc: 0, packed: 0, size, at, attributes: data.file_attributes(), flags: 0x800 };
+        let mut e = Entry { name, method, date, time, crc: 0, packed: 0, size, at, attributes: data.file_attributes(), flags: 0x800, aes: None };
         let mut head = Vec::with_capacity(64 + e.name.len());
         head.extend(0x0403_4b50u32.to_le_bytes());
         head.extend((if wide { 45u16 } else { 20 }).to_le_bytes());
@@ -474,6 +477,7 @@ fn entries(file: &mut File) -> io::Result<Vec<Entry>> {
             attributes: u32_at(&list, i + 38),
             at: u32_at(&list, i + 42) as u64,
             flags,
+            aes: None,
         };
         let extra = &list[i + 46 + name_len..i + 46 + name_len + extra_len];
         let mut x = 0;
@@ -488,6 +492,8 @@ fn entries(file: &mut File) -> io::Result<Vec<Entry>> {
                         b += 8;
                     }
                 }
+            } else if id == 0x9901 && len >= 7 && e.method == 99 {
+                (e.aes, e.method) = (Some(body[4]), u16_at(body, 5));
             } else if id == 0x7075 && len > 5 && body[0] == 1 && flags & 0x800 == 0 {
                 // The name once more in UTF-8, as Info-ZIP and others add it.
                 if let Ok(name) = std::str::from_utf8(&body[5..]) {
@@ -550,8 +556,19 @@ pub fn count(from: &str) -> io::Result<usize> {
     entries(&mut File::open(open_path(from))?).map(|e| e.len())
 }
 
-/// One file out of the ZIP, checked against its sum.
-fn pull(file: &mut File, e: &Entry, path: &str, buffer: &mut [u8]) -> io::Result<()> {
+/// One file out of the ZIP, checked against its sum. `word`: the password, where it is locked.
+fn pull(file: &mut File, e: &Entry, path: &str, buffer: &mut [u8], word: Option<&str>) -> io::Result<()> {
+    // Two files with one name in a ZIP: the later one does not replace the first.
+    let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(path))?);
+    pour(file, e, &mut to, buffer, word)?;
+    let to = to.into_inner().map_err(|e| e.into_error())?;
+    if let Some(time) = file_time(e.date, e.time) {
+        _ = to.set_modified(time);
+    }
+    Ok(())
+}
+
+fn pour(file: &mut File, e: &Entry, to: &mut dyn Write, buffer: &mut [u8], word: Option<&str>) -> io::Result<()> {
     let mut head = [0u8; 30];
     file.seek(SeekFrom::Start(e.at))?;
     file.read_exact(&mut head)?;
@@ -559,12 +576,19 @@ fn pull(file: &mut File, e: &Entry, path: &str, buffer: &mut [u8]) -> io::Result
         return Err(other("this ZIP is damaged"));
     }
     file.seek(SeekFrom::Current(u16_at(&head, 26) as i64 + u16_at(&head, 28) as i64))?;
-    // Two files with one name in a ZIP: the later one does not replace the first.
-    let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(path))?);
     let mut sum = flate2::Crc::new();
     let mut size = 0u64;
     let packed = BufReader::with_capacity(1 << 18, (&mut *file).take(e.packed));
-    let mut from: Box<dyn Read> = if e.method == 8 { Box::new(flate2::read::DeflateDecoder::new(packed)) } else { Box::new(packed) };
+    let open: Box<dyn Read> = if e.flags & 1 == 0 {
+        Box::new(packed)
+    } else {
+        let word = word.ok_or_else(locks::wrong)?;
+        match e.aes {
+            Some(strength) => Box::new(locks::zip_new(packed, word, strength, e.packed)?),
+            None => Box::new(locks::zip_old(packed, word, if e.flags & 8 != 0 { (e.time >> 8) as u8 } else { (e.crc >> 24) as u8 })?),
+        }
+    };
+    let mut from: Box<dyn Read> = if e.method == 8 { Box::new(flate2::read::DeflateDecoder::new(open)) } else { open };
     loop {
         let n = from.read(buffer)?;
         if n == 0 {
@@ -578,19 +602,16 @@ fn pull(file: &mut File, e: &Entry, path: &str, buffer: &mut [u8]) -> io::Result
         to.write_all(&buffer[..n])?;
     }
     drop(from);
-    if size != e.size || sum.sum() != e.crc {
+    // The newer lock has a sum of its own, and may leave this one out.
+    if size != e.size || sum.sum() != e.crc && !(e.aes.is_some() && e.crc == 0) {
         return Err(other("this ZIP is damaged"));
-    }
-    let to = to.into_inner().map_err(|e| e.into_error())?;
-    if let Some(time) = file_time(e.date, e.time) {
-        _ = to.set_modified(time);
     }
     Ok(())
 }
 
 fn readable(list: &[&Entry]) -> io::Result<()> {
-    if list.iter().any(|e| e.flags & 1 != 0) {
-        return Err(other("this ZIP is locked with a password, which Kept cannot open yet"));
+    if list.iter().any(|e| e.flags & 0x41 == 0x41) {
+        return Err(unknown()); // a third way to lock a ZIP, which only PKWARE's own programs write
     }
     if list.iter().any(|e| !matches!(e.method, 0 | 8)) {
         return Err(unknown());
@@ -607,6 +628,7 @@ pub fn unzip(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Re
     let mut file = File::open(open_path(from))?;
     let list = entries(&mut file)?;
     readable(&list.iter().collect::<Vec<_>>())?;
+    let word = locks::key(from);
     std::fs::create_dir(open_path(folder))?;
     let mut buffer = vec![0u8; 1 << 18];
     let mut made = std::collections::HashSet::new();
@@ -614,7 +636,7 @@ pub fn unzip(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::Re
         let path = place(folder, &e.name, is_folder(e), &mut made)?;
         if !is_folder(e) {
             // Two names that are one to Windows ("README" and "Readme"): the first one stays, the rest still comes out.
-            match pull(&mut file, e, &path, &mut buffer) {
+            match pull(&mut file, e, &path, &mut buffer, word.as_deref()) {
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
                 other => other?,
             }
@@ -659,13 +681,77 @@ fn is_rar(path: &str) -> bool {
     extension(path) == ".rar"
 }
 
-fn open_rar(path: &str) -> io::Result<rar_reader::Archive<BufReader<File>>> {
+trait Source: Read + Seek {}
+impl<T: Read + Seek> Source for T {}
+
+/// A RAR that is open, and the sums of its files where these are kept turned with the password.
+struct Rar {
+    inner: rar_reader::Archive<Box<dyn Source>>,
+    sums: std::collections::HashMap<usize, (u32, [u8; 32])>,
+}
+
+/// `exact`: it is going to be unpacked, not only listed. Without its password a locked one still gives its list,
+/// where the names are not locked too.
+fn open_rar(path: &str, exact: bool) -> io::Result<Rar> {
+    use rar_reader::{Archive, Error, Unsupported};
+    // The reader's own bounds on memory and on how far a file may grow stay; only the sizes are the PC owner's business.
     let mut limits = rar_reader::Limits::default();
     (limits.max_entry_size, limits.max_total_size) = (u64::MAX, u64::MAX);
-    rar_reader::Archive::open_path(open_path(path), limits).map_err(|e| match e {
-        rar_reader::Error::Io(e) => e,
+    let told = |e| match e {
+        Error::Io(e) => e,
+        Error::Unsupported(Unsupported::EncryptedHeaders) => locks::wrong(),
         _ => unknown(),
-    })
+    };
+    let file = || File::open(open_path(path)).map(|f| BufReader::with_capacity(1 << 16, f));
+    // One that goes on in more files is opened by its path, so that the reader finds the others.
+    let plain = Archive::open_path(open_path(path), limits.clone());
+    let (locked, many) = match &plain {
+        Ok(a) => (a.entries().iter().any(|e| e.encrypted), a.is_multi_volume()),
+        Err(Error::Unsupported(Unsupported::EncryptedHeaders)) => (true, false),
+        Err(_) => (false, false),
+    };
+    if locked && !many && let Some(word) = locks::key(path) {
+        let mut open = locks::rar(file()?, &word, exact)?;
+        let sums = std::mem::take(&mut open.sums);
+        return Ok(Rar { inner: Archive::with_limits(Box::new(open) as Box<dyn Source>, limits).map_err(told)?, sums });
+    }
+    if many {
+        return Archive::with_volumes(Box::new(file()?) as Box<dyn Source>, |n| {
+            let Some(next) = rar_reader::volume_path(std::path::Path::new(path), n) else { return Ok(None) };
+            Ok(match File::open(open_path(&next.to_string_lossy())) {
+                Ok(f) => Some(Box::new(BufReader::with_capacity(1 << 16, f)) as Box<dyn Source>),
+                Err(_) => None,
+            })
+        }, limits).map_err(told).map(|inner| Rar { inner, sums: Default::default() });
+    }
+    drop(plain.map_err(told)?);
+    Ok(Rar { inner: Archive::with_limits(Box::new(file()?) as Box<dyn Source>, limits).map_err(told)?, sums: Default::default() })
+}
+
+impl Rar {
+    /// Unpacks one file. The password may still turn out to be wrong here: an older RAR tells it only by the sums.
+    fn extract(&mut self, index: usize, to: &mut dyn Write) -> io::Result<()> {
+        struct Summed<'a>(&'a mut dyn Write, flate2::Crc);
+        impl Write for Summed<'_> {
+            fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+                let n = self.0.write(b)?;
+                self.1.update(&b[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.0.flush()
+            }
+        }
+        use rar_reader::{Error, Unsupported};
+        let mut to = Summed(to, flate2::Crc::new());
+        self.inner.extract(index, &mut to).map_err(|e| match e {
+            Error::Output(e) | Error::Io(e) => e,
+            Error::Unsupported(Unsupported::EncryptedData) => locks::wrong(),
+            Error::Unsupported(_) => unknown(),
+            _ => other("this RAR is damaged"),
+        })?;
+        if locks::sum_fits(&self.sums, index, to.1.sum()) { Ok(()) } else { Err(other("this RAR is damaged")) }
+    }
 }
 
 fn is_seven(path: &str) -> bool {
@@ -673,30 +759,96 @@ fn is_seven(path: &str) -> bool {
 }
 
 fn open_seven(path: &str) -> io::Result<sevenz_rust2::ArchiveReader<File>> {
-    sevenz_rust2::ArchiveReader::open(open_path(path), sevenz_rust2::Password::empty()).map_err(seven_error)
+    let word = locks::key(path).map_or_else(sevenz_rust2::Password::empty, |w| sevenz_rust2::Password::from(w.as_str()));
+    sevenz_rust2::ArchiveReader::open(open_path(path), word).map_err(seven_error)
 }
 
-/// Whether Kept can look into this archive itself: a ZIP always, a RAR or 7z when it is not locked or too new.
+/// Whether Kept can look into this archive itself: a ZIP always, a RAR or 7z when it is not too new. A locked one too:
+/// Kept asks for its password.
 pub fn opens(path: &str) -> bool {
+    let fine = |e: io::Error| e.kind() == io::ErrorKind::PermissionDenied;
     match extension(path).as_str() {
         ".zip" => true,
         ".rar" => reads(path),
-        // One with a password is left to the PC's own program, which can ask for it.
-        ".7z" => open_seven(path).is_ok_and(|r| { let a = r.archive(); (0..a.files.len()).all(|i| !a.is_file_encrypted(i)) }),
+        ".7z" => open_seven(path).map_or_else(fine, |_| true),
         _ => false,
     }
 }
 
 /// Whether Kept can look into this RAR itself. One it cannot read is left to the program that opens RAR files on this PC.
 pub fn reads(rar: &str) -> bool {
-    open_rar(rar).is_ok_and(|a| !a.entries().iter().any(|e| e.encrypted))
+    open_rar(rar, false).map_or_else(|e| e.kind() == io::ErrorKind::PermissionDenied, |a| !(a.inner.is_multi_volume() && a.inner.entries().iter().any(|e| e.encrypted)))
+}
+
+/// Whether something in the archive is locked and its password has not been typed yet.
+pub fn needs_word(path: &str) -> bool {
+    if locks::key(path).is_some() {
+        return false;
+    }
+    match extension(path).as_str() {
+        ".zip" => File::open(open_path(path)).and_then(|mut f| entries(&mut f)).is_ok_and(|all| all.iter().any(|e| e.flags & 1 != 0)),
+        ".rar" => open_rar(path, false).map_or_else(|e| e.kind() == io::ErrorKind::PermissionDenied, |a| a.inner.entries().iter().any(|e| e.encrypted)),
+        ".7z" => open_seven(path).map_or_else(|e| e.kind() == io::ErrorKind::PermissionDenied, |r| (0..r.archive().files.len()).any(|i| r.archive().is_file_encrypted(i))),
+        _ => false,
+    }
+}
+
+/// Tries a password on the smallest locked file, and keeps it when it fits. A very long file is not read to its end:
+/// a wrong password shows long before.
+pub fn try_word(path: &str, word: &str) -> bool {
+    struct Enough(u64);
+    impl Write for Enough {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0 += b.len() as u64;
+            if self.0 > 32 << 20 { Err(io::Error::from(io::ErrorKind::StorageFull)) } else { Ok(b.len()) }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let before = locks::key(path);
+    locks::keep(path, Some(word));
+    let mut to = Enough(0);
+    let done = (|| match extension(path).as_str() {
+        ".zip" => {
+            let mut file = File::open(open_path(path))?;
+            let all = entries(&mut file)?;
+            match all.iter().filter(|e| e.flags & 1 != 0 && !is_folder(e)).min_by_key(|e| (e.size == 0, e.packed)) {
+                Some(e) => readable(&[e]).and_then(|()| pour(&mut file, e, &mut to, &mut vec![0u8; 1 << 16], Some(word))),
+                None => Ok(()),
+            }
+        }
+        ".rar" => {
+            let mut rar = open_rar(path, true)?;
+            // In a solid one the first is the only one that can be read alone.
+            let all = rar.inner.entries();
+            let one = if rar.inner.is_solid() { all.iter().position(|e| e.is_file() && e.size > 0) } else { all.iter().enumerate().filter(|(_, e)| e.is_file() && e.size > 0).min_by_key(|(_, e)| e.packed_size).map(|(i, _)| i) };
+            one.map_or(Ok(()), |i| rar.extract(i, &mut to))
+        }
+        _ => {
+            let mut failed = None;
+            open_seven(path)?.for_each_entries(|e, data| {
+                if e.is_directory() || e.size() == 0 {
+                    return Ok(true);
+                }
+                failed = io::copy(data, &mut to).err();
+                Ok(false)
+            }).map_err(seven_error)?;
+            failed.map_or(Ok(()), Err)
+        }
+    })();
+    let fits = done.is_ok() || done.is_err_and(|e| e.kind() == io::ErrorKind::StorageFull);
+    if !fits {
+        locks::keep(path, before.as_deref());
+    }
+    fits
 }
 
 /// Every line of a ZIP or RAR: its name with `/` between the parts, whether it is a folder, its size and its time.
 fn lines(zip: &str) -> io::Result<Vec<(String, bool, u64, u64)>> {
     let ticks = |t: Option<std::time::SystemTime>| t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| (d.as_secs() + 11_644_473_600) * 10_000_000);
     if is_rar(zip) {
-        return Ok(open_rar(zip)?.entries().iter().filter(|e| !e.is_link()).map(|e| (parts(&e.name), e.is_dir(), e.size, ticks(e.modified.as_ref().and_then(rar_time)))).collect());
+        return Ok(open_rar(zip, false)?.inner.entries().iter().filter(|e| !e.is_link()).map(|e| (parts(&e.name), e.is_dir(), e.size, ticks(e.modified.as_ref().and_then(rar_time)))).collect());
     }
     if is_seven(zip) {
         return Ok(open_seven(zip)?.archive().files.iter().map(|e| (parts(e.name()), e.is_directory(), e.size(), if e.has_last_modified_date { u64::from(e.last_modified_date()) } else { 0 })).collect());
@@ -763,11 +915,11 @@ fn below<'a>(name: &str, wanted: &'a [String]) -> Option<&'a String> {
 /// Answers where each one is now.
 pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -> bool) -> io::Result<Vec<String>> {
     if is_rar(zip) {
-        let mut archive = open_rar(zip)?;
+        let mut archive = open_rar(zip, true)?;
         let mut made = std::collections::HashSet::new();
         let mut out: Vec<String> = Vec::new();
-        for index in 0..archive.entries().len() {
-            let entry = archive.entries()[index].clone();
+        for index in 0..archive.inner.entries().len() {
+            let entry = archive.inner.entries()[index].clone();
             let name = parts(&entry.name);
             let Some(w) = below(&name, wanted).filter(|_| !entry.is_link()) else { continue };
             let keep = w.rfind('/').map_or(0, |i| i + 1);
@@ -781,11 +933,7 @@ pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -
             let path = place(folder, &name[keep..], entry.is_dir(), &mut made)?;
             if entry.is_file() {
                 let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(&path))?);
-                archive.extract(index, &mut to).map_err(|e| match e {
-                    rar_reader::Error::Output(e) | rar_reader::Error::Io(e) => e,
-                    rar_reader::Error::Unsupported(_) => other("this RAR is packed or locked in a way Kept does not read. Unpack it with the program that made it."),
-                    _ => other("this RAR is damaged"),
-                })?;
+                archive.extract(index, &mut to).map_err(|e| if e.kind() == io::ErrorKind::Unsupported { other("this RAR is packed or locked in a way Kept does not read. Unpack it with the program that made it.") } else { e })?;
                 to.flush()?;
             }
             if !each() {
@@ -859,6 +1007,7 @@ pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -
         return Err(io::Error::from(io::ErrorKind::NotFound));
     }
     readable(&chosen.iter().map(|c| c.0).collect::<Vec<_>>())?;
+    let word = locks::key(zip);
     let mut buffer = vec![0u8; 1 << 18];
     let mut made = std::collections::HashSet::new();
     let mut out: Vec<String> = Vec::new();
@@ -876,7 +1025,7 @@ pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -
         let path = place(folder, &name[keep..], folder_entry, &mut made)?;
         if !folder_entry {
             // Two names that are one to Windows ("README" and "Readme"): the first one stays, the rest still comes out.
-            match pull(&mut file, e, &path, &mut buffer) {
+            match pull(&mut file, e, &path, &mut buffer, word.as_deref()) {
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
                 other => other?,
             }
@@ -924,12 +1073,15 @@ fn run(mut c: std::process::Command, mut going: impl FnMut() -> bool) -> io::Res
 }
 
 fn seven_error(e: sevenz_rust2::Error) -> io::Error {
-    other(&format!("this 7z could not be read ({e})"))
+    match e {
+        sevenz_rust2::Error::PasswordRequired | sevenz_rust2::Error::MaybeBadPassword(_) => locks::wrong(),
+        e => other(&format!("this 7z could not be read ({e})")),
+    }
 }
 
 /// Unpacks a 7z into `folder`, which this makes.
 fn unseven(from: &str, folder: &str, each: &mut dyn FnMut() -> bool) -> io::Result<()> {
-    let mut reader = sevenz_rust2::ArchiveReader::open(open_path(from), sevenz_rust2::Password::empty()).map_err(seven_error)?;
+    let mut reader = open_seven(from)?;
     std::fs::create_dir(open_path(folder))?;
     let mut made = std::collections::HashSet::new();
     let mut failed: Option<io::Error> = None;
@@ -968,7 +1120,7 @@ fn unseven(from: &str, folder: &str, each: &mut dyn FnMut() -> bool) -> io::Resu
 pub fn count_in(from: &str) -> usize {
     match extension(from).as_str() {
         ".zip" => count(from).unwrap_or(1),
-        ".7z" => sevenz_rust2::ArchiveReader::open(open_path(from), sevenz_rust2::Password::empty()).map_or(1, |r| r.archive().files.len()),
+        ".7z" => open_seven(from).map_or(1, |r| r.archive().files.len()),
         _ => 1,
     }
 }
@@ -976,25 +1128,18 @@ pub fn count_in(from: &str) -> usize {
 /// Unpacks a RAR into `folder`, which this makes. What this reader does not know is said as "not read", so that
 /// Windows' own tar.exe gets a try at it.
 fn unrar(from: &str, folder: &str, each: &mut dyn FnMut() -> bool) -> io::Result<()> {
-    let not_read = |e: rar_reader::Error| match e {
-        rar_reader::Error::Output(e) => e, // the disk is full, or the like: no other reader would do better
-        _ => unknown(),
-    };
-    // The reader's own bounds on memory and on how far a file may grow stay; only the sizes are the PC owner's business.
-    let mut limits = rar_reader::Limits::default();
-    (limits.max_entry_size, limits.max_total_size) = (u64::MAX, u64::MAX);
-    let mut archive = rar_reader::Archive::open_path(open_path(from), limits).map_err(not_read)?;
+    let mut archive = open_rar(from, true)?;
     std::fs::create_dir(open_path(folder))?;
     let mut made = std::collections::HashSet::new();
-    for index in 0..archive.entries().len() {
-        let entry = archive.entries()[index].clone();
+    for index in 0..archive.inner.entries().len() {
+        let entry = archive.inner.entries()[index].clone();
         if entry.is_link() {
             continue; // never followed, never made
         }
         let path = place(folder, &entry.name, entry.is_dir(), &mut made)?;
         if entry.is_file() {
             let mut to = BufWriter::with_capacity(1 << 18, std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(&path))?);
-            archive.extract(index, &mut to).map_err(not_read)?;
+            archive.extract(index, &mut to)?;
             let to = to.into_inner().map_err(|e| e.into_error())?;
             if let Some(when) = entry.modified.as_ref().and_then(rar_time) {
                 _ = to.set_modified(when);

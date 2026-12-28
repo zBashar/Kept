@@ -31,6 +31,26 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+/// A locked archive and what is to happen once its password is there.
+pub struct Ask {
+    pub zip: String,
+    pub then: Then,
+    pub wrong: bool,
+    pub trying: bool,
+}
+
+pub enum Then {
+    Start(Box<Job>),
+    /// Its list is read again.
+    Look,
+    Nothing,
+}
+
+pub struct Tried {
+    zip: String,
+    fits: bool,
+}
+
 #[derive(Default)]
 pub struct Tab {
     /// A new folder was asked for and its files have not come yet.
@@ -138,6 +158,8 @@ pub enum Hot {
     Search,
     SearchClear,
     KeyField,
+    AskNo,
+    AskCard,
     Unlock,
     Scope,
     New,
@@ -387,6 +409,8 @@ pub struct Window {
     pub sheet_out: bool,
     /// The card with the code for a phone, while files are offered to one.
     pub sharing: Option<crate::share::Share>,
+    /// A locked archive waits for its password.
+    pub asking: Option<Ask>,
     /// The settings, open at the side.
     pub sheet: Option<crate::sheet::Sheet>,
     /// The text file that is previewed: what it is, and its first part.
@@ -775,6 +799,7 @@ impl Window {
                 look_out: false,
                 sheet_out: false,
                 sharing: None,
+                asking: None,
                 sheet: None,
                 peek_words: Default::default(),
                 waves: Default::default(),
@@ -941,7 +966,7 @@ impl Window {
                     if !matches!(edge as u32, HTCLIENT | HTCAPTION | HTSYSMENU | HTMINBUTTON | HTMAXBUTTON | HTCLOSE) {
                         return Some(edge);
                     }
-                    if self.looking || self.sharing.is_some() {
+                    if self.looking || self.sharing.is_some() || self.asking.is_some() {
                         return Some(HTCLIENT as isize);
                     }
                     let p = self.from_screen(l);
@@ -1156,6 +1181,10 @@ impl Window {
                 }
                 WM_SCROLLTO => {
                     self.scroll_asked(w.0);
+                    Some(0)
+                }
+                WM_WORD => {
+                    self.word_tried(*take::<Tried>(l));
                     Some(0)
                 }
                 WM_JOBDONE => {
@@ -1595,6 +1624,18 @@ impl Window {
         let anchored = t.anchor.map(|i| t.path_at(i));
         let was = t.focus;
         t.error = a.error;
+        if index == self.current && a.error == ERROR_WRONG_PASSWORD.0 && self.asking.is_none() {
+            let path = t.path.clone();
+            // Not while the tab is still being filled.
+            self.later(move |h| {
+                with(h, |w| {
+                    if let Some((zip, _)) = crate::archive::inside(&path) {
+                        w.ask_word(zip, Then::Look);
+                    }
+                });
+            });
+        }
+        let t = &mut self.tabs[index];
         t.items = a.items;
         regroup(t);
         if std::mem::take(&mut t.fresh) {
@@ -2151,6 +2192,9 @@ impl Window {
             }
             return;
         }
+        if let Some(zip) = a.locked {
+            return self.ask_word(zip, Then::Start(Box::new(a.job)));
+        }
         if !a.note.is_empty() {
             self.say(&a.note, !a.stopped);
         }
@@ -2470,6 +2514,49 @@ impl Window {
         self.sharing = None;
         self.stop_timer(T_SHARE);
         self.redraw();
+    }
+
+    /// Asks for the password of a locked archive, and goes on with `then` once it fits.
+    pub fn ask_word(&mut self, zip: String, then: Then) {
+        self.looking = false;
+        self.pdf_key.set("", false);
+        self.asking = Some(Ask { zip, then, wrong: false, trying: false });
+        self.focus(Some(Which::Key));
+    }
+
+    pub fn end_ask(&mut self) {
+        self.asking = None;
+        self.pdf_key.set("", false);
+        self.focus(None);
+    }
+
+    /// The password is tried in the background: finding out takes a moment, as long as whoever made the archive wanted.
+    pub(crate) fn try_word(&mut self) {
+        let (word, window) = (self.pdf_key.text(), self.win());
+        let Some(ask) = self.asking.as_mut().filter(|a| !a.trying && !word.is_empty()) else { return };
+        (ask.trying, ask.wrong) = (true, false);
+        let zip = ask.zip.clone();
+        std::thread::spawn(move || {
+            let fits = crate::archive::try_word(&zip, &word);
+            window.send(WM_WORD, 0, Tried { zip, fits });
+        });
+        self.redraw();
+    }
+
+    fn word_tried(&mut self, tried: Tried) {
+        let Some(ask) = self.asking.as_mut().filter(|a| a.zip == tried.zip) else { return };
+        if !tried.fits {
+            (ask.trying, ask.wrong) = (false, true);
+            self.pdf_key.set("", false);
+            return self.focus(Some(Which::Key));
+        }
+        let Some(ask) = self.asking.take() else { return };
+        self.end_ask();
+        match ask.then {
+            Then::Start(job) => self.start(*job),
+            Then::Look => self.load(self.current, false),
+            Then::Nothing => self.say(tr("Unlocked. Its files can be dragged out now."), true),
+        }
     }
 
     pub fn toggle_preview(&mut self) {

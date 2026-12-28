@@ -30,9 +30,13 @@ windows-core = "0.101"
 windows-numerics = "0.101"
 webp = { version = "0.3", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] } # this packer is over twice as fast as the usual one
-sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["compress"] }
+sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["compress", "aes256"] }
 qrcodegen = "1.8"
 rar-reader = "0.1.0" # reads RAR in safe Rust with nothing below it; Windows' own tar.exe spoils Arabic names
+aes = "0.9"
+sha2 = "0.11"
+sha1 = "0.11"
+hmac = "0.13"
 
 [dependencies.windows]
 version = "0.101"
