@@ -302,6 +302,8 @@ function Look($name, $lines) {
     $lines = @(Get-Content $env:KEPT_FRAMES | ForEach-Object { ,($_ -split ' ') }); $sizes = @($lines | ForEach-Object { $_[2] } | Select-Object -Unique).Count; $columns = @($lines | ForEach-Object { $_[3] } | Select-Object -Unique)
     function Middle($all, $part) { $s = @($all | ForEach-Object { [double]$_ } | Sort-Object); $s[[int](($s.Count - 1) * $part)] }
     "        pulled: $($took.Count) sizes sent, $($lines.Count) frames, columns $($columns -join ' '); a frame every $(Middle ($lines | % { $_[0] }) 0.5) ms (95 %: $(Middle ($lines | % { $_[0] }) 0.95)), drawn in $(Middle ($lines | % { $_[1] }) 0.5) ms (95 %: $(Middle ($lines | % { $_[1] }) 0.95)); the puller waits $([Math]::Round((Middle $took 0.5), 1)) ms (95 %: $([Math]::Round((Middle $took 0.95), 1)))"
+    "        the slowest answers to a size, in ms: $((@($took | Sort-Object -Descending) | Select-Object -First 12 | % { [Math]::Round($_, 1) }) -join ' ')"
+    "        frames slower than 8 ms (since the last, drawn, width, columns, after the size): $((@($lines | ? { [double]$_[1] -gt 8 }) | Select-Object -First 14 | % { $_ -join '/' }) -join '  ')"
     Check ($columns.Count -ge 3 -and $lines.Count -ge $sizes -and $sizes -ge 45) "while the window is pulled every size is drawn, through $($columns.Count) numbers of columns ($sizes sizes, $($lines.Count) frames)"
     $pull = [W]::Pull($h, 1024, 720, 1000, 520, 90); Burst "pull" 40; $pull.Wait(); Start-Sleep 1; Shot "pull-still"; [W]::MoveWindow($h, $was[0], $was[1], $was[2] - $was[0], $was[3] - $was[1], $true) | Out-Null; Keys "^l" 800; Keys "$work{ENTER}" 2500
   }
@@ -375,8 +377,8 @@ Look "arabic-dark" "style=0", "dark=1", "language=ar"
 Look "wheel" "kit_style=Windows", "kit_style_dark=1", "preview=1", "seen=1"
 Look "groups-icons" "style=0", "dark=0", "view=96`t0`t0`t1"
 Look "groups-dark" "style=0", "dark=1", "view=0`t1`t1`t2"
-Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
 $env:KEPT_FRAMES = "$env:TEMP\kept-frames.txt"; Look "pull" "kit_style=Windows", "kit_style_dark=1", "seen=1", "view=96`t0`t0`t1"; $env:KEPT_FRAMES = $null
+Look "tags" "style=0", "dark=0", "tag=5 C:\Work\Clients", "tag=16 C:\Work\Poster 2.png", "tag=66 C:\Work\notes.txt"
 # Tabs under the mouse: along the row, out into a window of their own, and into the row of another window.
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 foreach ($n in "One", "Two", "Three") { New-Item -ItemType Directory -Force "C:\Tabs\$n" | Out-Null }

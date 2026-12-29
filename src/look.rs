@@ -504,8 +504,13 @@ pub mod glyph {
 #[path = "glass.rs"]
 mod glass;
 
+/// By how much the pictures of a window grow at a time.
+const STEP: u32 = 256;
+
 struct Composed {
-    swap: IDXGISwapChain1,
+    swap: IDXGISwapChain2,
+    /// How large its pictures are. The window may use less of them, so that they are not made anew for every size.
+    room: Cell<(u32, u32)>,
     context: ID2D1DeviceContext,
     pace: IDXGIDevice1,
     _keep: (IDCompositionDevice, IDCompositionTarget, IDCompositionVisual),
@@ -707,7 +712,7 @@ impl Canvas {
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
             };
-            let swap = makes.CreateSwapChainForComposition(&d3d, &about, None)?;
+            let swap: IDXGISwapChain2 = makes.CreateSwapChainForComposition(&d3d, &about, None)?.cast()?;
             let device: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
             let on = device.CreateTargetForHwnd(self.window, true)?;
             let visual = device.CreateVisual()?;
@@ -715,7 +720,7 @@ impl Canvas {
             on.SetRoot(&visual)?;
             device.Commit()?;
             *self.target.borrow_mut() = Some(context.cast()?);
-            let c = Composed { swap, context, pace: dxgi, _keep: (device, on, visual) };
+            let c = Composed { swap, room: Cell::new((width, height)), context, pace: dxgi, _keep: (device, on, visual) };
             self.back_buffer(&c)?;
             *self.surface.borrow_mut() = Surface::Composed(c);
         }
@@ -767,8 +772,19 @@ impl Canvas {
         let ok = unsafe {
             match &*self.surface.borrow() {
                 Surface::Composed(c) => {
-                    c.context.SetTarget(None);
-                    c.swap.ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, Default::default()).and_then(|_| self.back_buffer(c)).is_ok()
+                    let (wide, high) = c.room.get();
+                    // New pictures only when these are too small, or far too large.
+                    let fits = width <= wide && height <= high && wide * high <= (width + STEP) * (height + STEP) * 2;
+                    let made = fits || {
+                        c.context.SetTarget(None);
+                        // Room for the next sizes too, while the window is being pulled.
+                        let most = |now: u32, was: u32| if now > was { now.next_multiple_of(STEP) } else { now };
+                        let room = (most(width, wide), most(height, high));
+                        c.room.set(room);
+                        c.swap.ResizeBuffers(0, room.0, room.1, DXGI_FORMAT_UNKNOWN, Default::default()).and_then(|_| self.back_buffer(c)).is_ok()
+                    };
+                    c.context.SetDpi(self.dpi.get(), self.dpi.get());
+                    made && c.swap.SetSourceSize(width, height).is_ok()
                 }
                 Surface::Plain(p) => {
                     p.SetDpi(self.dpi.get(), self.dpi.get());

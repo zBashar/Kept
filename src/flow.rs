@@ -126,13 +126,13 @@ impl Window {
     }
 }
 
-/// For the checks: with KEPT_FRAMES set, how far apart the frames were and how long each took goes into that file.
-pub fn note(apart: f32, took: f32, wide: f32, columns: usize, goes_on: bool) {
+/// For the checks: with KEPT_FRAMES set, how far apart the frames were and how long each took, and how long after the last size it was there, goes into that file.
+pub fn note(apart: f32, took: f32, wide: f32, columns: usize, sized: f32, goes_on: bool) {
     static TO: std::sync::LazyLock<Option<std::ffi::OsString>> = std::sync::LazyLock::new(|| std::env::var_os("KEPT_FRAMES"));
     static LINES: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
     let Some(to) = TO.as_ref() else { return };
     let mut lines = LINES.lock().unwrap();
-    *lines += &format!("{:.1} {:.1} {wide:.0} {columns}\r\n", apart * 1000., took * 1000.);
+    *lines += &format!("{:.1} {:.1} {wide:.0} {columns} {:.1}\r\n", apart * 1000., took * 1000., sized * 1000.);
     if !goes_on || lines.len() > 20_000 {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(to) {

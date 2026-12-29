@@ -966,7 +966,7 @@ impl Window {
         if self.moving.get() {
             self.redraw();
         }
-        crate::flow::note(passed, now.elapsed().as_secs_f32(), self.width, g.columns, self.moving.get());
+        crate::flow::note(passed, now.elapsed().as_secs_f32(), self.width, g.columns, self.sized.elapsed().as_secs_f32(), self.moving.get());
     }
 
     fn paint_title(&self) {
