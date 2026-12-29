@@ -283,6 +283,12 @@ function Look($name, $lines) {
   if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-settings"; Click 330 121 1200; Shot "arabic-settings-files"; Keys "{ESC}" 800 }
   # The colour wheel: its rim, the colour is worn at once and kept.
   if ($name -eq "wheel") { Click 934 122 1500; [W]::SetCursorPos(780, 500) | Out-Null; foreach ($n in 1..3) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }; Start-Sleep 1; Shot "wheel-before"; DragTo 670 590 700 560; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; $left = @(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=?*' }) -join ' '; Check ($left -match '=#?[0-9A-Fa-f]{6}$') "the colour wheel gives a colour, and it is kept: $left"
+    # The slider to black and back: the colour is still known. The wheel itself never gets darker.
+    function Colour { (@(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=*' }) -join ' ') -replace 'kit_style_colour=#?' }
+    function Hue { $x = Colour; if ($x -notmatch '^[0-9A-Fa-f]{6}$') { return -1 }; [Drawing.Color]::FromArgb([Convert]::ToInt32($x.Substring(0, 2), 16), [Convert]::ToInt32($x.Substring(2, 2), 16), [Convert]::ToInt32($x.Substring(4, 2), 16)).GetHue() }
+    $hue = Hue; DragTo 975 592 773 592; LetGo 1200; Shot "wheel-black"; $dark = Colour
+    DragTo 773 592 978 592; LetGo 1200; Shot "wheel-clear"; Check ($dark -match '^0[0-9A-Fa-f]0[0-9A-Fa-f]0[0-9A-Fa-f]$' -and $hue -ge 0 -and [Math]::Abs((Hue) - $hue) -le 4) "the slider goes to black and back to the same colour: $dark, then $(Colour), hue $hue then $(Hue)"
+    [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep 1; Shot "wheel-reset"; Click 823 593 1500; Shot "wheel-reset-done"; Check ((Colour) -eq "") "Reset colour gives the style its own colour back: [$(Colour)]"
     # Resting on a style or pointing at it with the keys changes nothing. Only a click or Enter takes it; Ctrl+Z brings back the one before.
     function Worn { (@(Get-Content $f | Where-Object { $_ -match '^kit_style=' }) -join ' ') -replace 'kit_style=' }
     # What the window wears, by its picture left of the settings.
