@@ -267,6 +267,21 @@ fn hand_over(request: &Request) -> bool {
     false
 }
 
+/// The sign-in is so early that Windows may not have its desktop yet. Until its taskbar shows there is nowhere to put
+/// a sign or a bar, so this waits for it, and never longer than a slow PC needs.
+fn await_desktop() {
+    let since = std::time::Instant::now();
+    loop {
+        let taskbar = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) };
+        let waited = since.elapsed().as_secs();
+        // There but not to be seen: something else has put it away, and that is no reason to wait on.
+        if taskbar.is_ok_and(|t| unsafe { IsWindowVisible(t) }.as_bool() || waited >= 3) || waited >= 30 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 /// Kept.exe                     the tabs from last time, or another window
 /// Kept.exe "C:\folder" ...     these folders. A file opens its folder and is selected there
 /// Kept.exe --window [folder]   in a window of its own
@@ -276,6 +291,19 @@ pub fn run() {
     let mut request = Request::default();
     let (mut wait, mut after) = (false, None);
     let mut words = std::env::args().skip(1);
+    // The task at the sign-in stands for what is under "Run" and would come much later.
+    let early = std::env::args().nth(1).is_some_and(|a| a == "--signin");
+    if early {
+        let wanted = |name| crate::switch::wanted_at_sign_in(name, own_path());
+        words.next();
+        wait = wanted("Kept") || wanted("KeptReady");
+        if !wait {
+            if wanted("KeptStart") {
+                crate::start::run();
+            }
+            return;
+        }
+    }
     while let Some(word) = words.next() {
         match word.as_str() {
             "--start" => return crate::start::run(),
@@ -329,6 +357,9 @@ pub fn run() {
         if windows::Win32::System::Ole::OleInitialize(None).is_err() {
             return;
         }
+        if early {
+            await_desktop();
+        }
         _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(w!("zBashar.Kept"));
 
         let instance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
@@ -359,6 +390,7 @@ pub fn run() {
                 window::with(window.hwnd(), |w| w.show(current));
             }
         }
+        index::LATER.store(wait, std::sync::atomic::Ordering::Relaxed);
         index::switch(find);
         explorer::start();
         {
