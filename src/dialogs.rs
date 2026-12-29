@@ -1064,6 +1064,9 @@ impl Window {
         }
         if !good_name(leaf(&path)) {
             self.focus(Some(Which::Save));
+            if !typed.is_empty() {
+                return self.say(tr("A name can't contain  \\ / : * ? \" < > |"), false);
+            }
             return self.say(tr("Give the file a name first."), false);
         }
         if !is_folder(parent(&path)) {

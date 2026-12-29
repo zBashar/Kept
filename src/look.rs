@@ -508,8 +508,10 @@ struct Composed {
     swap: RefCell<IDXGISwapChain1>,
     /// The pictures are new and not on the screen yet: until they hold the first one, the old ones stay there.
     fresh: Cell<bool>,
-    /// The ones before, until the screen has surely let go of them.
-    old: RefCell<Option<(IDXGISwapChain1, std::time::Instant)>>,
+    /// The layer that shows them, and the one with the pictures before: it stays below until the new ones have surely
+    /// come, as the screen may take them up a frame late.
+    layer: RefCell<Option<IDCompositionVisual>>,
+    old: RefCell<Option<(IDCompositionVisual, std::time::Instant)>>,
     makes: IDXGIFactory2,
     d3d: ID3D11Device,
     /// How large its pictures are. The window may use less of them, so that they are not made anew for every size.
@@ -538,13 +540,25 @@ impl Composed {
                     std::thread::yield_now();
                 }
             }
-            // Drawn is not yet handed to the screen: one round of it, and the first picture is there when the pictures change.
-            if self.old.borrow().is_some() {
-                _ = windows::Win32::Graphics::Dwm::DwmFlush();
-            }
-            self.shown.2.SetContent(&*self.swap.borrow())?;
+            self.let_go()?;
+            let layer = self.shown.0.CreateVisual()?;
+            layer.SetContent(&*self.swap.borrow())?;
+            let before = self.layer.replace(Some(layer.clone()));
+            self.shown.2.AddVisual(&layer, before.is_some(), before.as_ref())?;
+            *self.old.borrow_mut() = before.map(|b| (b, std::time::Instant::now()));
             self.shown.0.Commit()
         }
+    }
+
+    /// The layer before goes.
+    unsafe fn let_go(&self) -> Result<()> {
+        if let Some((layer, _)) = self.old.take() {
+            unsafe {
+                self.shown.2.RemoveVisual(&layer)?;
+                self.shown.0.Commit()?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -739,7 +753,7 @@ impl Canvas {
             let visual = device.CreateVisual()?;
             on.SetRoot(&visual)?;
             *self.target.borrow_mut() = Some(context.cast()?);
-            let c = Composed { swap: RefCell::new(swap), fresh: Cell::new(true), old: RefCell::new(None), makes, d3d, room: Cell::new((width, height)), context, pace: dxgi, shown: (device, on, visual) };
+            let c = Composed { swap: RefCell::new(swap), fresh: Cell::new(true), layer: RefCell::new(None), old: RefCell::new(None), makes, d3d, room: Cell::new((width, height)), context, pace: dxgi, shown: (device, on, visual) };
             self.back_buffer(&c)?;
             *self.surface.borrow_mut() = Surface::Composed(c);
         }
@@ -816,8 +830,7 @@ impl Canvas {
                         // New ones beside the old, never the old ones emptied: those are what the eye sees until then.
                         Self::pictures(&c.makes, &c.d3d, room.0, room.1).and_then(|swap| {
                             c.context.SetTarget(None);
-                            let old = c.swap.replace(swap);
-                            c.old.replace(Some((old, std::time::Instant::now())));
+                            c.swap.replace(swap);
                             c.fresh.set(true);
                             c.room.set(room);
                             self.back_buffer(c)
@@ -872,8 +885,8 @@ impl Canvas {
         if let Surface::Composed(c) = &*self.surface.borrow() {
             let fresh = c.fresh.get();
             ok = ok && unsafe { c.swap.borrow().Present(if self.hurry.get() || fresh { 0 } else { 1 }, DXGI_PRESENT(0)) }.is_ok();
-            if !fresh && c.old.borrow().as_ref().is_some_and(|o| o.1.elapsed().as_millis() > 200) {
-                c.old.replace(None);
+            if !fresh && c.old.borrow().as_ref().is_some_and(|o| o.1.elapsed().as_millis() > 50) {
+                _ = unsafe { c.let_go() };
             }
             if ok && fresh {
                 c.fresh.set(false);
@@ -884,6 +897,11 @@ impl Canvas {
             self.drop_all();
         }
         ok
+    }
+
+    /// Pictures from before still lie below the new ones: another frame is wanted soon, to take them away.
+    pub fn leaving(&self) -> bool {
+        matches!(&*self.surface.borrow(), Surface::Composed(c) if c.old.borrow().is_some())
     }
 
     fn t(&self) -> ID2D1RenderTarget {

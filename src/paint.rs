@@ -946,7 +946,7 @@ impl Window {
             // These styles have a line of their own around the window.
             self.canvas.stroke(rect(0., 0., self.width, self.height), self.look.panel_line, self.look.round(8.), self.look.edge);
         }
-        if !self.canvas.end() {
+        if !self.canvas.end() || self.canvas.leaving() {
             self.redraw();
         }
         if crate::describe::asked() {

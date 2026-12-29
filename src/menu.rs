@@ -906,7 +906,7 @@ impl Menu {
         } else if look.linux || look.kashkool || look.bare {
             c.stroke(all, look.panel_line, look.round(8.), look.edge);
         }
-        if !c.end() {
+        if !c.end() || c.leaving() {
             unsafe { _ = InvalidateRect(Some(l.pane.h), None, false) }
         }
         self.tell(index);

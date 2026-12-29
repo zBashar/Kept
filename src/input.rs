@@ -564,7 +564,7 @@ impl Window {
 
     pub fn char(&mut self, unit: u16) {
         if let Some(which) = self.field {
-            if matches!(which, Which::Rename | Which::Save) && unit >= 32 && "\\/:*?\"<>|".encode_utf16().any(|c| c == unit) {
+            if which == Which::Rename && unit >= 32 && "\\/:*?\"<>|".encode_utf16().any(|c| c == unit) {
                 self.say(tr("A name can't contain  \\ / : * ? \" < > |"), false);
                 return;
             }
