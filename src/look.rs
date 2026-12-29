@@ -504,16 +504,42 @@ pub mod glyph {
 #[path = "glass.rs"]
 mod glass;
 
-/// By how much the pictures of a window grow at a time.
-const STEP: u32 = 256;
-
 struct Composed {
-    swap: IDXGISwapChain1,
+    swap: RefCell<IDXGISwapChain1>,
+    /// The pictures are new and not on the screen yet: until they hold the first one, the old ones stay there.
+    fresh: Cell<bool>,
+    makes: IDXGIFactory2,
+    d3d: ID3D11Device,
     /// How large its pictures are. The window may use less of them, so that they are not made anew for every size.
     room: Cell<(u32, u32)>,
     context: ID2D1DeviceContext,
     pace: IDXGIDevice1,
-    _keep: (IDCompositionDevice, IDCompositionTarget, IDCompositionVisual),
+    shown: (IDCompositionDevice, IDCompositionTarget, IDCompositionVisual),
+}
+
+impl Composed {
+    /// Puts the new pictures on the screen in place of the old ones, once the first is drawn to its end. In one step:
+    /// there is no moment without the window.
+    unsafe fn change(&self) -> Result<()> {
+        unsafe {
+            let about = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
+            let mut drawn: Option<ID3D11Query> = None;
+            self.d3d.CreateQuery(&about, Some(&mut drawn))?;
+            if let Some(drawn) = drawn {
+                let context = self.d3d.GetImmediateContext()?;
+                context.End(&drawn);
+                context.Flush();
+                let begun = std::time::Instant::now();
+                let mut done = windows::core::BOOL(0);
+                while !done.as_bool() && begun.elapsed().as_millis() < 30 {
+                    _ = context.GetData(&drawn, Some(&mut done as *mut _ as *mut _), 4, 0);
+                    std::thread::yield_now();
+                }
+            }
+            self.shown.2.SetContent(&*self.swap.borrow())?;
+            self.shown.0.Commit()
+        }
+    }
 }
 
 enum Surface {
@@ -701,6 +727,20 @@ impl Canvas {
             let makes: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
             let context = self.factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let (width, height) = self.size();
+            let swap = Self::pictures(&makes, &d3d, width, height)?;
+            let device: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
+            let on = device.CreateTargetForHwnd(self.window, true)?;
+            let visual = device.CreateVisual()?;
+            on.SetRoot(&visual)?;
+            *self.target.borrow_mut() = Some(context.cast()?);
+            let c = Composed { swap: RefCell::new(swap), fresh: Cell::new(true), makes, d3d, room: Cell::new((width, height)), context, pace: dxgi, shown: (device, on, visual) };
+            self.back_buffer(&c)?;
+            *self.surface.borrow_mut() = Surface::Composed(c);
+        }
+        Ok(())
+    }
+
+    fn pictures(makes: &IDXGIFactory2, d3d: &ID3D11Device, width: u32, height: u32) -> Result<IDXGISwapChain1> {
             let about = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -712,24 +752,12 @@ impl Canvas {
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
             };
-            let swap = makes.CreateSwapChainForComposition(&d3d, &about, None)?;
-            let device: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
-            let on = device.CreateTargetForHwnd(self.window, true)?;
-            let visual = device.CreateVisual()?;
-            visual.SetContent(&swap)?;
-            on.SetRoot(&visual)?;
-            device.Commit()?;
-            *self.target.borrow_mut() = Some(context.cast()?);
-            let c = Composed { swap, room: Cell::new((width, height)), context, pace: dxgi, _keep: (device, on, visual) };
-            self.back_buffer(&c)?;
-            *self.surface.borrow_mut() = Surface::Composed(c);
-        }
-        Ok(())
+            unsafe { makes.CreateSwapChainForComposition(d3d, &about, None) }
     }
 
     fn back_buffer(&self, c: &Composed) -> Result<()> {
         unsafe {
-            let surface: IDXGISurface = c.swap.GetBuffer(0)?;
+            let surface: IDXGISurface = c.swap.borrow().GetBuffer(0)?;
             let dpi = self.dpi.get();
             let about = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
@@ -774,14 +802,19 @@ impl Canvas {
                 Surface::Composed(c) => {
                     let (wide, high) = c.room.get();
                     // New pictures only when these are too small, or far too large.
-                    let fits = width <= wide && height <= high && wide * high <= (width + STEP) * (height + STEP) * 2;
+                    let fits = width <= wide && height <= high && wide * high <= (width + 256) * (height + 256) * 3;
                     let made = fits || {
-                        c.context.SetTarget(None);
-                        // Room for the next sizes too, while the window is being pulled.
-                        let most = |now: u32, was: u32| if now > was { now.next_multiple_of(STEP) } else { now };
-                        let room = (most(width, wide), most(height, high));
-                        c.room.set(room);
-                        c.swap.ResizeBuffers(0, room.0, room.1, DXGI_FORMAT_UNKNOWN, Default::default()).and_then(|_| self.back_buffer(c)).is_ok()
+                        // Room for the next sizes too, while the window is being pulled, but no more than the screens have.
+                        let most = |now: u32, was: u32, all: i32| if now > was { (now + now / 2).min(all.max(0) as u32).max(now) } else { now };
+                        let room = (most(width, wide, GetSystemMetrics(SM_CXVIRTUALSCREEN)), most(height, high, GetSystemMetrics(SM_CYVIRTUALSCREEN)));
+                        // New ones beside the old, never the old ones emptied: those are what the eye sees until then.
+                        Self::pictures(&c.makes, &c.d3d, room.0, room.1).and_then(|swap| {
+                            c.context.SetTarget(None);
+                            c.swap.replace(swap);
+                            c.fresh.set(true);
+                            c.room.set(room);
+                            self.back_buffer(c)
+                        }).is_ok()
                     };
                     c.context.SetDpi(self.dpi.get(), self.dpi.get());
                     made // what is larger than the window is cut off at its edges, never scaled
@@ -830,7 +863,12 @@ impl Canvas {
     pub fn end(&self) -> bool {
         let mut ok = unsafe { self.t().EndDraw(None, None) }.is_ok();
         if let Surface::Composed(c) = &*self.surface.borrow() {
-            ok = ok && unsafe { c.swap.Present(if self.hurry.get() { 0 } else { 1 }, DXGI_PRESENT(0)) }.is_ok();
+            let fresh = c.fresh.get();
+            ok = ok && unsafe { c.swap.borrow().Present(if self.hurry.get() || fresh { 0 } else { 1 }, DXGI_PRESENT(0)) }.is_ok();
+            if ok && fresh {
+                c.fresh.set(false);
+                ok = unsafe { c.change() }.is_ok();
+            }
         }
         if !ok {
             self.drop_all();
