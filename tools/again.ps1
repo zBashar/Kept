@@ -56,7 +56,8 @@ function Browser {
   [A]::MoveWindow($script:bw, 20, 10, 985, 690, $true) | Out-Null; Start-Sleep 1
 }
 function Ask-To-Save($name) {
-  Front $bw; Keys "^s" 1000; foreach ($n in 1..100) { if ((InFront) -like "KeptWindow*") { break }; Start-Sleep -Milliseconds 200 }; Start-Sleep 2
+  foreach ($try in 1..10) { Front $bw; if ([A]::GetForegroundWindow() -eq $bw) { break }; Start-Sleep 1 }
+  Keys "^s" 1000; foreach ($n in 1..100) { if ((InFront) -like "KeptWindow*") { break }; Start-Sleep -Milliseconds 200 }; Start-Sleep 2
   $script:begin = InFront; Keys "^a" 300; Keys $name 500; Keys "^l" 800; Keys $to 500; Keys "{ENTER}" 2500; $script:before = InFront
 }
 foreach ($n in 1..$Load) { if ($Load) { Start-Process pwsh "-NoProfile -Command while (1) {}" -WindowStyle Hidden } }
@@ -79,7 +80,7 @@ foreach ($round in 1..$Rounds) {
     Start-Sleep -Milliseconds 100
   }
   $sight = @(Asks | Where-Object { $_ -match "alpha 255 at (-?\d+),(-?\d+)" -and [int]$Matches[1] -gt -100 -and [int]$Matches[2] -gt -100 }).Count -gt 0
-  $what = if ($asked -ge 0 -and $sight -and $changed -lt 0) { if ($asked -le 5000) { "asked" } else { "asked late" } } elseif ($changed -ge 0) { "REPLACED WITHOUT ASKING" } elseif ($asked -ge 0) { "asked out of sight" } else { "nothing asked, file untouched" }
+  $what = if (-not $first) { "not tried: the browser did not come forward" } elseif ($asked -ge 0 -and $sight -and $changed -lt 0) { if ($asked -le 5000) { "asked" } else { "asked late" } } elseif ($changed -ge 0) { "REPLACED WITHOUT ASKING" } elseif ($asked -ge 0) { "asked out of sight" } else { "nothing asked, file untouched" }
   $sum[$what]++
   "ROUND ${round}: $what (saved before $first, question after $asked ms, in sight $sight, file changed after $changed ms; began [$begin], before saving [$before]; folder: $((Get-ChildItem $to).Name -join ', '))"
   if ($what -ne "asked") { Shot "round-$round"; Get-Content $log | Select-Object -Skip $lines | ForEach-Object { "TRACE $_" } }

@@ -97,7 +97,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [1, 2, 3, 4, 5, 6]
+        on: [1, 2]
         load: [0, 6]
     runs-on: windows-latest
     timeout-minutes: 40

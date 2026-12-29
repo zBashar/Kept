@@ -81,7 +81,15 @@ pub fn bring_back(dialog: HWND) {
     unsafe {
         if IsWindow(Some(dialog)).as_bool() {
             _ = SetWindowPos(dialog, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-            _ = SetForegroundWindow(dialog);
+            // While it asks something, such as whether to replace a file, the keyboard belongs to that question: the
+            // window itself takes no key then.
+            if windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(dialog).as_bool() {
+                _ = SetForegroundWindow(dialog);
+            } else if let Ok(question) = GetWindow(dialog, GW_ENABLEDPOPUP)
+                && question != dialog
+            {
+                _ = SetForegroundWindow(question);
+            }
             // A question it asked while out of sight, such as whether to replace a file, comes along.
             extern "system" fn each(h: HWND, about: LPARAM) -> BOOL {
                 unsafe {

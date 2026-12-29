@@ -558,9 +558,12 @@ Check (@(Get-ChildItem "$work\Fresh\saved here\named in kept*" -File).Count -eq 
 $flashed = @(Get-Content $eye | Where-Object { $_ -match "SHOWS (\d+)x(\d+)" -and [int]$Matches[2] -ge 350 })
 # Over a file that is there already: Windows asks whether to replace it, and that question must be in sight.
 $there = "$work\Fresh\saved here\named in kept.html"; Set-Content $there "the work of someone"; $was = (Get-FileHash $there).Hash
-Front $bw; Keys "^s" 7000; Keys "^a" 300; Keys "named in kept" 500; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 5000; Shot "save-replace"
+Front $bw; Keys "^s" 7000; Keys "^a" 300; Keys "named in kept" 500; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 3000
+# On a busy PC Windows takes up to nine seconds for its first question.
+foreach ($n in 1..30) { if ([St]::FindWindow("#32770", "Confirm Save As") -ne [IntPtr]::Zero) { break }; "waiting for the question"; Start-Sleep 1 }; Start-Sleep 2; Shot "save-replace"
 $front = [St]::FindWindow("#32770", "Confirm Save As"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
 Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen, at $($place.Left), $($place.Top)"
+Check ([St]::GetForegroundWindow() -eq $front) "and it has the keyboard, so Y, N and Esc answer it"
 Check ((Get-FileHash $there).Hash -eq $was) "and until it is answered the file is as it was: $((Get-ChildItem "$work\Fresh\saved here").Name -join ', ')"
 Keys "{ESC}" 1500; Keys "{ESC}" 1500
 Get-Process Kept, notepad, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
