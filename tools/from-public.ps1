@@ -23,6 +23,6 @@ Check (-not $q.HasExited -and $q.MainWindowTitle -like "*Kept") "the new version
 Check ((Get-Item "$home2\Kept.exe").VersionInfo.ProductVersion -like "$($offer.version)*" -or $got) "and it is version $($offer.version)"
 $q.CloseMainWindow() | Out-Null; Start-Sleep 3; Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
 $now = Get-Content "$data\settings.txt"
-Check (($now -contains "style=1") -and ($now -contains "dark=1") -and (@($now | Where-Object { $_ -like "pin=*Projects" }).Count -eq 1) -and (@($now | Where-Object { $_ -like "color=EE8B3A*" }).Count -eq 1)) "the look, the pinned folder and the folder's colour are as they were"
+Check ((($now -contains "kit_style=Mac") -and ($now -contains "kit_style_dark=1")) -and (@($now | Where-Object { $_ -like "pin=*Projects" }).Count -eq 1) -and (@($now | Where-Object { $_ -like "color=EE8B3A*" }).Count -eq 1)) "the look (now the shared style Mac, dark), the pinned folder and the folder's colour are as they were: $(@($now | Where-Object { $_ -match 'style|dark|pin=|color=' }) -join ' | ')"
 "$fails failed"
 if ($fails) { exit 1 }

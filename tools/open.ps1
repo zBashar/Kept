@@ -63,7 +63,8 @@ Start-Process $Exe "C:\Open"; Start-Sleep 6; [O]::Place(150, 100, 660, 440); Sta
 $fails = 0
 foreach ($push in $false, $true) {
   $name = if ($push) { "given size after size" } else { "alone" }; $bad = 0; $came = 0; $times = @()
-  foreach ($round in 1..$Rounds) {
+  $many = if ($push) { $Rounds * 3 } else { $Rounds }
+  foreach ($round in 1..$many) {
     Start-Process $Exe "C:\Open"
     $all = [O]::Watch(3500, $push)
     $first = -1; for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i][1] -lt 60) { $first = $i; break } }
@@ -75,8 +76,8 @@ foreach ($push in $false, $true) {
     }
     [O]::Close(); Start-Sleep -Milliseconds 1500
   }
-  $good = $bad -eq 0 -and $came -eq $Rounds
-  "$(if ($good) { 'ok     ' } elseif ($Report) { 'SEEN   ' } else { 'FAILED ' }) a window that opens $name never goes missing ($came of $Rounds seen, $bad frames without it)"; if (-not $good) { $fails++ }
+  $good = $bad -eq 0 -and $came -eq $many
+  "$(if ($good) { 'ok     ' } elseif ($Report) { 'SEEN   ' } else { 'FAILED ' }) a window that opens $name never goes missing ($came of $many seen, $bad frames without it)"; if (-not $good) { $fails++ }
 }
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Stop-Process $ground.Id -Force -ErrorAction SilentlyContinue
 if ($fails -and -not $Report) { exit 1 }; exit 0
