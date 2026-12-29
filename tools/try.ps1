@@ -311,7 +311,7 @@ function Look($name, $lines) {
     $pull = [W]::Pull($h, 1024, 720, 1000, 520, 90); Burst "pull" 40; $pull.Wait(); Start-Sleep 1; Shot "pull-still"; [W]::MoveWindow($h, $was[0], $was[1], $was[2] - $was[0], $was[3] - $was[1], $true) | Out-Null; Start-Sleep 1; $off = Differs $first (Screen) ([Math]::Max(0, $was[0]) + 12) ([Math]::Max(0, $was[1]) + 12) ([Math]::Min(1024, $was[2]) - 12) ([Math]::Min(720, $was[3]) - 12); Shot "pull-back"; Check ($off -lt 1.5) "back at its first size the window looks as it did before it was pulled ($off % differs)"; Keys "^l" 800; Keys "$work{ENTER}" 2500
   }
   # The colour wheel: its rim, the colour is worn at once and kept.
-  if ($name -eq "wheel") { Click 934 122 1500; [W]::SetCursorPos(780, 500) | Out-Null; foreach ($n in 1..3) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }; Start-Sleep 1; Shot "wheel-before"; DragTo 670 590 700 560; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; $left = @(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=?*' }) -join ' '; Check ($left -match '=#?[0-9A-Fa-f]{6}$') "the colour wheel gives a colour, and it is kept: $left"
+  if ($name -eq "wheel") { Click 934 122 2500; [W]::SetCursorPos(780, 499) | Out-Null; Start-Sleep -Milliseconds 300; [W]::SetCursorPos(780, 500) | Out-Null; Start-Sleep -Milliseconds 700; foreach ($n in 1..3) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }; Start-Sleep 1; Shot "wheel-before"; DragTo 670 590 700 560; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; $left = @(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=?*' }) -join ' '; Check ($left -match '=#?[0-9A-Fa-f]{6}$') "the colour wheel gives a colour, and it is kept: $left"
     # The slider to black and back: the colour is still known. The wheel itself never gets darker.
     function Colour { (@(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=*' }) -join ' ') -replace 'kit_style_colour=#?' }
     function Hue { $x = Colour; if ($x -notmatch '^[0-9A-Fa-f]{6}$') { return -1 }; [Drawing.Color]::FromArgb([Convert]::ToInt32($x.Substring(0, 2), 16), [Convert]::ToInt32($x.Substring(2, 2), 16), [Convert]::ToInt32($x.Substring(4, 2), 16)).GetHue() }
@@ -421,6 +421,8 @@ public static class St {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int how);
+  public static bool Veiled(IntPtr h) { return (GetWindowLong(h, -20) & 0x80000) != 0; }
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
@@ -520,7 +522,7 @@ $ask = Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`""
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Select-Object -Last 12 | ForEach-Object { "TRACE $_" }
 Check (Small) "a window with a tick box, round buttons, a field and a list goes through Kept"
 # Kept writes where each of the program's options stands on the screen; they are pressed there, as a person would.
-function Options { @(Get-Content "$env:TEMP\kept-dialogs.txt" | Where-Object { $_ -match " EXTRA " } | Select-Object -Last 9 | ForEach-Object { if ($_ -match "EXTRA (\w+) (-?\d+) (-?\d+) \[(.*)\]") { [pscustomobject]@{ Kind = $Matches[1]; X = [int]$Matches[2]; Y = [int]$Matches[3]; Text = $Matches[4] } } }) }
+function Options { $all = @(Get-Content "$env:TEMP\kept-dialogs.txt"); $from = 0; for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i] -match " KIND \[") { $from = $i } }; @($all | Select-Object -Skip $from | ForEach-Object { if ($_ -match "EXTRA (\w+) (-?\d+) (-?\d+) \[(.*)\] on=(\w+) chosen=(\d+) enabled=(\w+)") { [pscustomobject]@{ Kind = $Matches[1]; X = [int]$Matches[2]; Y = [int]$Matches[3]; Text = $Matches[4]; On = $Matches[5] -eq "true"; Chosen = [int]$Matches[6]; Usable = $Matches[7] -eq "true" } } }) }
 function Press($kind, $text, $which = 0) { $o = @(Options | Where-Object { $_.Kind -eq $kind -and ($text -eq "" -or $_.Text -eq $text) })[$which]; if ($o) { Click $o.X $o.Y 1500 } else { "no option $kind $text $which"; $script:fails++ } }
 Options | ForEach-Object { "OPTION $($_.Kind) $($_.X) $($_.Y) [$($_.Text)]" }
 Check (@(Options).Count -eq 9) "all the program's options show in Kept: kinds of file, tick box, two round choices, field and list, each with its words"
@@ -537,6 +539,57 @@ $said = "$(Get-Content $asked -ErrorAction SilentlyContinue)"; "ASKED $said"
 Check ($said -like "tick=True round=2 field=second list=3 *") "the program saves with every choice made in Kept: the tick, the round choice, the field and the list"
 Check ($said -like "*path=$work\drawing.jpg kind=2 *") "and with the kind of file chosen in Kept, the name following it"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force
+# Something hides Kept's window while a program waits for it, as an assistant does with programs it does not work with: the window of Windows is back, to be seen.
+foreach ($how in 0, 6) {
+  Remove-Item $asked -ErrorAction SilentlyContinue
+  Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`"" | Out-Null; Start-Sleep 4; foreach ($n in 1..25) { if (Small) { break }; Start-Sleep 1 }; Start-Sleep 1
+  $was = Small; [St]::ShowWindowAsync([St]::GetForegroundWindow(), $how) | Out-Null; Start-Sleep 4
+  $d = [St]::FindWindow("#32770", "Save As"); $at = New-Object St+RECT; [St]::GetWindowRect($d, [ref]$at) | Out-Null; Shot "pick-put-away-$how"
+  Check ($was -and [St]::IsWindowVisible($d) -and $at.Left -gt -5000 -and $at.Top -gt -5000 -and -not [St]::Veiled($d)) "with Kept's window $(if ($how) { 'made small' } else { 'hidden' }) by another program, the window of Windows is there to be used (at $($at.Left), $($at.Top))"
+  Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+}
+# Windows' own windows leave out what does not fit, and so does Kept. A program that answers late, with two round buttons Windows does not know to belong together.
+$kinds = "C:\Kinds"; New-Item -ItemType Directory -Force "$kinds\sub", "C:\Kinds away" | Out-Null; foreach ($n in "a.ai", "b.pdf", "c.png", "d.jpg", "e.txt") { Set-Content "$kinds\$n" $n }
+$links = New-Object -ComObject WScript.Shell; foreach ($l in @("away", "C:\Kinds away"), @("text", "$kinds\e.txt")) { $k = $links.CreateShortcut("$kinds\$($l[0]).lnk"); $k.TargetPath = $l[1]; $k.Save() }
+function Listed { "$(Get-Content "$env:TEMP\kept-dialogs.txt" | Where-Object { $_ -match " LIST " } | Select-Object -Last 1)" -replace "^.*LIST ", "" }
+function Ask($how) { Remove-Item $asked -ErrorAction SilentlyContinue; Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "$how `"$asked`" `"$kinds`"" | Out-Null; Start-Sleep 4; foreach ($n in 1..25) { if (Small) { break }; Start-Sleep 1 }; Start-Sleep 3 }
+function State { (Options | Where-Object { $_.Kind -ne "Label" } | ForEach-Object { "$($_.Kind) $($_.Text) $(if ($_.Kind -eq 'Combo') { $_.Chosen } else { $_.On })$(if (-not $_.Usable) { ' greyed' })" }) -join ", " }
+function Said { "$(Get-Content $asked -ErrorAction SilentlyContinue)" }
+function One($text) { Options | Where-Object { $_.Text -eq $text } | Select-Object -First 1 }
+Ask "options"; Shot "kinds-ai"; "STATE $(State)"; "LISTED $(Listed)"
+Check ((Listed) -eq "3 of 8 [sub|a.ai|away.lnk]") "with drawings chosen, only drawings, folders and a shortcut to a folder show: $(Listed)"
+Check ((One "All").On -and -not (One "Range:").On -and -not (One "1-9").Usable) "All is chosen, Range is not, and its field is greyed, as in the program"
+Press "Radio" "Range:"; Start-Sleep 1; "STATE $(State)"; Shot "kinds-range"
+Check ((One "Range:").On -and -not (One "All").On -and (One "1-9").Usable) "choosing Range clears All, though the program does so late, and its field can be used"
+Press "Radio" "All"; Start-Sleep 1; "STATE $(State)"
+Check ((One "All").On -and -not (One "Range:").On -and -not (One "1-9").Usable) "and choosing All again clears Range"
+Press "Radio" "Range:"; Press "Field" "1-9"; Keys "^a" 300; Keys "2-4" 500
+Press "Radio" "Print"; Start-Sleep 1; "STATE $(State)"
+Check ((One "Print").On -and -not (One "Screen").On -and (One "Range:").On) "the second pair of round buttons is a pair of its own"
+Press "Check" "Use artboards"; Start-Sleep 1; "STATE $(State)"
+Check (-not (One "Print").Usable -and -not (One "Screen").Usable) "a tick taken away in the program greys what depends on it, in Kept too"
+Press "Check" "Use artboards"; Start-Sleep 1; Check ((One "Print").Usable -and (One "Use artboards").On) "and the tick brings it back"
+Press "Combo" "" 0; Keys "{DOWN}{DOWN}{ENTER}" 2500; "STATE $(State)"; "LISTED $(Listed)"; Shot "kinds-pictures"
+Check ((Listed) -eq "4 of 8 [sub|away.lnk|c.png|d.jpg]" -and (One "Suffix")) "with pictures chosen the list follows at once, and the option that is there only for pictures shows: $(Listed)"
+Press "Check" "Suffix"; "STATE $(State)"; Shot "kinds-before"; Keys "^s" 5000; "ASKED $(Said)"
+Check ((Said) -like "all=False range=True field=2-4 heard=2-4 suffix=True artboards=True for=2 kind=2 path=$kinds\poster.*") "the program has exactly what Kept showed"
+Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+# A program whose two choices both keep their mark: Kept does not pretend, the window of Windows comes back.
+Ask "stuck"; Press "Radio" "Range:"; Start-Sleep 4; Shot "kinds-stuck"; $d = [St]::FindWindow("#32770", "Export"); $at = New-Object St+RECT; [St]::GetWindowRect($d, [ref]$at) | Out-Null
+Check ([St]::IsWindowVisible($d) -and $at.Left -gt -5000 -and -not [St]::Veiled($d)) "where two choices stay marked, the program's own window comes back instead of a wrong picture"
+Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+# Several files at once, a name typed, a pattern typed, and a folder.
+Ask "several"; Shot "kinds-several"; "LISTED $(Listed)"; Keys "c" 700; Keys "+{DOWN}" 700; Shot "kinds-two"; Keys "{ENTER}" 4000; "ASKED $(Said)"
+Check ((Said) -eq "2 [$kinds\c.png|$kinds\d.jpg]") "two files chosen in Kept both go to the program: $(Said)"
+Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+Remove-Item "$kinds\c.png", "$kinds\d.jpg"; Ask "several"; Shot "kinds-none"; "LISTED $(Listed)"; Keys "{ESC}" 2500; Check ((Said) -like "closed:*") "Esc cancels"
+Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+Ask "folder"; Shot "kinds-folder"; "TREE of the window for a folder"; [St]::Tree([St]::FindWindow("#32770", "Where to keep it")) -split "`n" | Where-Object { $_ -like "*in=#32770*" }; "LISTED $(Listed)"
+Check ((Listed) -eq "2 of 6 [sub|away.lnk]") "a program that asks for a folder sees only folders: $(Listed)"
+Keys "s" 700; Shot "kinds-folder-chosen"; $k = Options; $r = New-Object St+RECT; [St]::GetWindowRect([St]::GetForegroundWindow(), [ref]$r) | Out-Null; "FOLDER window $($r.Left) $($r.Top) $($r.Right) $($r.Bottom)"
+Click ($r.Right - 160) ($r.Bottom - 53) 4000; Shot "kinds-folder-given"; "ASKED $(Said)"
+Check ((Said) -eq "1 [$kinds\sub]") "and gets the folder that is selected: $(Said)"
+Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 # A program that saves a file lying in a folder: Kept's window begins in that folder, not in Downloads.
 function Begins { "$(Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "begins in \[" } | Select-Object -Last 1)" }
 New-Item -ItemType Directory -Force "C:\Beside the file" | Out-Null; Remove-Item $asked -ErrorAction SilentlyContinue

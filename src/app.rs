@@ -237,6 +237,13 @@ pub fn restart(hidden: bool) {
     new.args(["--after", &std::process::id().to_string()]);
     if hidden {
         new.arg("--wait");
+    } else if unsafe {
+        // Somebody is at another program: the new copy does not come in front of it.
+        let mut front = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front));
+        front != std::process::id()
+    } {
+        new.arg("--behind");
     }
     if new.spawn().is_ok() {
         window::each(|w| w.remember());
@@ -312,6 +319,7 @@ pub fn run() {
             "--default" => return explorer::by_installer(words.next().as_deref() != Some("off")),
             "--wait" => wait = true,
             "--window" => request.window = true,
+            "--behind" => window::BEHIND.set(true),
             "--after" => after = words.next().and_then(|p| p.parse::<u32>().ok()),
             "::pc" => request.paths.push(String::new()),
             // The Recycle Bin, by the names other programs know it by. Dockt opens it this way.

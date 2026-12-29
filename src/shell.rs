@@ -279,6 +279,17 @@ pub fn resolve(typed: &str, current: &str) -> Option<String> {
     }
 }
 
+/// Where a shortcut leads, and whether that is a folder. Only what is written in it: nothing is looked for.
+pub fn link_words(path: &str) -> Option<(String, bool)> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>().ok()?.Load(&h(path), STGM_READ).ok()?;
+        let (mut target, mut about) = ([0u16; 1024], windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW::default());
+        link.GetPath(&mut target, &mut about, 0).ok()?;
+        Some((text(&target), about.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0)).filter(|t| !t.0.is_empty())
+    }
+}
+
 /// The folder a shortcut points to.
 pub fn link_target(path: &str) -> Option<String> {
     if extension(path) != ".lnk" {

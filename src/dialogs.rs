@@ -6,7 +6,7 @@ use crate::app::*;
 use crate::base::*;
 use crate::look::*;
 use crate::window::*;
-use crate::words::tr;
+use crate::words::{tr, trf};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
@@ -24,7 +24,26 @@ pub struct Pick {
     pub save: bool,
     /// What the program added to its window, and the word on its own button.
     pub extras: Vec<crate::extras::Extra>,
+    /// The most marks one group of round choices had when the window came: where a program keeps two rows in one
+    /// group, two are right.
+    pub marks: usize,
     pub button: String,
+    /// What its window is called: "Place", "Export".
+    pub title: String,
+    /// The kind of file that is chosen, and what of the files it lets through; empty is every file.
+    pub kind: String,
+    pub only: Vec<String>,
+    /// It asks for a folder.
+    pub folders: bool,
+    /// The files whose names went into the strip last, and what was written there for them.
+    pub followed: Vec<String>,
+    pub named: String,
+}
+
+/// A window that asks for a folder has one plain field for it, and no kinds of file.
+fn asks_for_folder(dialog: HWND) -> bool {
+    let kinds = unsafe { GetDlgItem(Some(dialog), 0x470) }.is_ok_and(|k| unsafe { IsWindowVisible(k) }.as_bool());
+    !kinds && name_field(dialog).is_some_and(|f| unsafe { GetDlgCtrlID(f) } == 0x480)
 }
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -356,6 +375,10 @@ pub fn offer(dialog: HWND) {
     let program = String::from_utf16_lossy(&title[..n.max(0) as usize]);
     // A Save window of the newer kind has its name in a box of its own; what is written there is the name to begin with.
     let (mut save, mut name) = (false, String::new());
+    let folders = asks_for_folder(dialog);
+    let mut caption = [0u16; 200];
+    let n = unsafe { GetWindowTextW(dialog, &mut caption) };
+    let title = String::from_utf16_lossy(&caption[..n.max(0) as usize]);
     if let Some(field) = name_field(dialog) {
         unsafe {
             save = class_of(GetParent(GetParent(field).unwrap_or_default()).unwrap_or_default()) == "FloatNotifySink";
@@ -380,7 +403,11 @@ pub fn offer(dialog: HWND) {
     TAKEN.store(dialog.0 as isize, Ordering::Relaxed);
     with(window.hwnd(), |w| {
         let read = crate::extras::read(dialog);
-        w.pick = Some(Pick { dialog: dialog.0 as isize, program, save, extras: read.extras, button: read.button });
+        let marks = read.extras.iter().map(|e| crate::extras::marked(&read.extras, e.group)).max().unwrap_or(0);
+        w.pick = Some(Pick { dialog: dialog.0 as isize, program, save, marks, extras: read.extras, button: read.button, title, only: crate::files::patterns(&read.kind).unwrap_or_default(), kind: read.kind, folders, followed: Vec::new(), named: leaf(&name).to_string() });
+        w.extras_told();
+        w.load(w.current, true); // once more, now with only what the program wants
+        (w.quiet, w.wrong) = (0, 0);
         w.save_window = save;
         if save {
             // As in the window of Windows: the name is ready to be typed over, up to its ending.
@@ -388,14 +415,18 @@ pub fn offer(dialog: HWND) {
             w.save_name.set(name, false);
             w.save_name.select(0, stem(name).encode_utf16().count());
             w.focus(Some(Which::Save));
+        } else {
+            w.save_name.set(if folders || name.contains(['*', '?']) { "" } else { leaf(&name) }, false);
+            if let Some(p) = w.pick.as_mut() {
+                p.named = w.save_name.text();
+            }
         }
         w.redraw();
         // The program's window is still being put together when it shows, and when it is done it takes the keyboard
         // back, which would leave Kept's window lying behind the program. So Kept's stays above all others, and for
         // a few seconds it looks whether it still is the one being typed in.
-        w.front_tries = 0;
+        (w.front_tries, w.unseen) = (0, 0);
         w.timer(T_FRONT, 350);
-        w.extras_told();
     });
     unsafe { _ = SetWindowPos(window.hwnd(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
     forward(window.hwnd(), dialog);
@@ -534,8 +565,14 @@ impl Window {
             self.add(Hot::Pick, button, id, "");
             right = button.l - 8.;
         }
-        if pick.save {
-            let words = tr("File name:");
+        // What the program calls its window stands at the top, where there is room beside the tabs.
+        let row = self.tab_row();
+        let (from, to) = (row.start + row.each * self.tabs.len() as f32 + 56., row.start + row.room + 36.);
+        if !pick.title.is_empty() && c.measure(&pick.title, Font::Body) + 8. < to - from {
+            c.text_in(&pick.title, rect(from, 0., to, TITLE), Font::Body, if look.title.a > 0. { look.on_title } else { look.dim }, Align::Right, false);
+        }
+        {
+            let words = if pick.folders { tr("Folder:") } else { tr("File name:") };
             let label = c.measure(words, Font::Body) + 12.;
             let field = rect(r.l + 14. + label, r.t + 10., right - 4., r.b - 10.);
             c.text_in(words, rect(r.l + 14., r.t, field.l - 8., r.b), Font::Body, look.text, Align::Left, false);
@@ -550,21 +587,34 @@ impl Window {
     /// Only while the program itself is the one in front: someone who went to another program is left alone.
     pub(crate) fn pick_front(&mut self) {
         self.front_tries += 1;
-        let Some(dialog) = self.pick.as_ref().map(|p| HWND(p.dialog as *mut _)).filter(|_| self.front_tries <= 20) else { return self.stop_timer(T_FRONT) };
+        let Some(dialog) = self.pick.as_ref().map(|p| HWND(p.dialog as *mut _)) else { return self.stop_timer(T_FRONT) };
         unsafe {
+            if !IsWindowVisible(dialog).as_bool() {
+                return self.tidy_pick();
+            }
+            // Someone put Kept's window away, such as an assistant that hides the programs it does not work with. The
+            // program would wait for a window nobody sees: the one of Windows comes back in its place.
+            let owner = GetWindow(dialog, GW_OWNER).unwrap_or_default();
+            if (!IsWindowVisible(self.hwnd).as_bool() || IsIconic(self.hwnd).as_bool()) && (owner.is_invalid() || !IsIconic(owner).as_bool()) {
+                self.unseen += 1;
+                if self.unseen >= 2 {
+                    trace("Kept's window was put away: the window of Windows is back");
+                    self.pick_back();
+                }
+                return;
+            }
+            self.unseen = 0;
+            self.extras_look();
+            if self.pick.is_none() {
+                return;
+            }
+            if self.front_tries > 20 {
+                return;
+            }
             let front = GetForegroundWindow();
             let (mut theirs, mut in_front) = (0, 0);
             GetWindowThreadProcessId(dialog, Some(&mut theirs));
             GetWindowThreadProcessId(front, Some(&mut in_front));
-            // A program may add its options a moment after its window shows: they are read again meanwhile.
-            let read = crate::extras::read(dialog);
-            if read.known && self.pick.as_ref().is_some_and(|p| p.extras.len() != read.extras.len()) {
-                if let Some(p) = self.pick.as_mut() {
-                    p.extras = read.extras;
-                }
-                self.redraw();
-                self.extras_told();
-            }
             if front != self.hwnd && theirs == in_front {
                 trace("the program took the keyboard back: Kept comes forward again");
                 forward(self.hwnd, dialog);
@@ -614,10 +664,11 @@ impl Window {
             return;
         }
         let Some(pick) = &self.pick else { return };
+        trace(&format!("KIND [{}] only [{}] folders {} title [{}]", pick.kind, pick.only.join(";"), pick.folders, pick.title));
         let top = self.height - STATUS - self.pick_tall();
         for (e, r) in pick.extras.iter().zip(self.extras_places().0) {
             let at = self.to_screen(dot((r.l + r.r) / 2., top + (r.t + r.b) / 2.));
-            trace(&format!("EXTRA {:?} {} {} [{}] on={} chosen={}", e.kind, at.x, at.y, e.text, e.on, e.chosen));
+            trace(&format!("EXTRA {:?} {} {} [{}] on={} chosen={} enabled={}", e.kind, at.x, at.y, e.text, e.on, e.chosen, e.enabled));
         }
     }
 
@@ -640,45 +691,115 @@ impl Window {
     /// What was typed goes into the program's own field.
     pub(crate) fn extra_flush(&mut self) {
         let text = self.extra_text.text();
-        if let Some(e) = self.pick.as_mut().and_then(|p| p.extras.get_mut(self.extra_at)) {
-            crate::extras::write(e.h, &text);
-            e.text = text;
+        let Some((h, before)) = self.pick.as_ref().and_then(|p| p.extras.get(self.extra_at)).map(|e| (e.h, e.text.clone())) else { return };
+        if text == before {
+            return;
         }
+        let took = crate::extras::write(h, &text);
+        self.extras_again(took, &|_| true);
     }
 
-    /// The program may have changed other parts in answer to a change: they are read once more.
-    fn extras_again(&mut self) {
+    /// What the program's window has now is what Kept shows. A program that greys, hides, renames or adds a part is
+    /// followed; when it did not answer, everything stays as it was.
+    fn extras_take(&mut self, read: crate::extras::Read) {
+        let typing = self.field == Some(Which::Extra);
         let Some(pick) = self.pick.as_mut() else { return };
-        let read = crate::extras::read(HWND(pick.dialog as *mut _));
-        if read.known {
-            pick.extras = read.extras;
+        if !read.sound || (pick.extras == read.extras && pick.button == read.button && pick.kind == read.kind) {
+            return;
+        }
+        let other = (pick.kind != read.kind).then(|| crate::files::patterns(&read.kind).unwrap_or_default());
+        pick.kind = read.kind;
+        let at = pick.extras.get(self.extra_at).map(|e| e.h);
+        (pick.extras, pick.button) = (read.extras, read.button);
+        if typing {
+            // The field somebody types in may stand elsewhere now, or be gone or greyed.
+            match pick.extras.iter().position(|e| Some(e.h) == at && e.kind == crate::extras::Kind::Field && e.enabled) {
+                Some(i) => self.extra_at = i,
+                None => self.field = None,
+            }
         }
         self.redraw();
         self.extras_told();
+        if let Some(only) = other {
+            self.pick_show_only(only);
+        }
+    }
+
+    /// Whether Kept shows a state that cannot be: two marks in a group that had one, or a part it does not know.
+    fn extras_wrong(&self, read: &crate::extras::Read) -> bool {
+        let Some(pick) = &self.pick else { return false };
+        !read.known || read.extras.iter().any(|e| crate::extras::marked(&read.extras, e.group) > pick.marks.max(1))
+    }
+
+    /// After a change the program may change other parts: all of them are read again, once it is done. A change that
+    /// did not take, or a state that cannot be, is never shown as if all were well: the program's window comes back.
+    fn extras_again(&mut self, took: bool, right: &dyn Fn(&crate::extras::Read) -> bool) {
+        let Some(dialog) = self.pick.as_ref().map(|p| HWND(p.dialog as *mut _)) else { return };
+        let read = crate::extras::settled(dialog, &|r| right(r) && !self.extras_wrong(r));
+        if !took || !read.sound || self.extras_wrong(&read) {
+            trace(&format!("an option did not take (took {took}, answered {}, known {}): the window of Windows is back", read.sound, read.known));
+            return self.pick_back();
+        }
+        self.extras_take(read);
+    }
+
+    /// Looks again a few times a second: a program may change its options by itself, or late.
+    fn extras_look(&mut self) {
+        let Some(dialog) = self.pick.as_ref().map(|p| HWND(p.dialog as *mut _)) else { return };
+        if self.quiet > 0 {
+            self.quiet -= 1;
+            return;
+        }
+        let read = crate::extras::read(dialog);
+        if !read.sound {
+            self.quiet = 10; // busy: it is left in peace for a while
+            return;
+        }
+        if self.extras_wrong(&read) {
+            self.wrong += 1;
+            if self.wrong >= 4 {
+                trace("the options do not fit together: the window of Windows is back");
+                self.pick_back();
+            }
+            return;
+        }
+        self.wrong = 0;
+        self.extras_take(read);
     }
 
     /// A press on one of the program's additions: a tick box and a choice are pressed there, a list opens here.
     pub(crate) fn extra_click(&mut self, i: usize) {
         use crate::extras::Kind;
-        let Some(extra) = self.pick.as_ref().and_then(|p| p.extras.get(i)).cloned() else { return };
+        let Some(extra) = self.pick.as_ref().and_then(|p| p.extras.get(i)).filter(|e| e.enabled).cloned() else { return };
+        let h = extra.h;
         match extra.kind {
             Kind::Check => {
-                crate::extras::tick(extra.h, !extra.on, true);
-                self.extras_again();
+                let took = crate::extras::tick(h, !extra.on);
+                self.extras_again(took, &|_| true);
             }
             Kind::Radio => {
-                // Pressed as a person presses it: the others standing with it lose their tick by themselves.
-                crate::extras::tick(extra.h, true, true);
-                self.extras_again();
+                // Pressed as a person presses it: the others standing with it lose their mark by themselves, in some
+                // programs a moment later. Where one keeps it, the choice is clicked once more.
+                let crowded = |r: &[crate::extras::Extra]| crate::extras::marked(r, extra.group) > 1;
+                let (before, dialog) = self.pick.as_ref().map(|p| (crowded(&p.extras), p.dialog)).unwrap_or_default();
+                if extra.on && !before {
+                    return;
+                }
+                let mut took = crate::extras::tick(h, true);
+                if took && crowded(&crate::extras::settled(HWND(dialog as *mut _), &|r| !crowded(&r.extras)).extras) {
+                    took = crate::extras::click(h, true);
+                }
+                self.extras_again(took, &|r| !crowded(&r.extras));
             }
             Kind::Combo => {
                 let lines: Vec<crate::shell::Line> = extra.items.iter().enumerate().map(|(k, text)| crate::shell::check(3000 + k as u32, text, k == extra.chosen)).collect();
                 let place = self.extras_places().0.get(i).copied().unwrap_or_default();
                 let at = self.to_screen(dot(place.l, self.height - STATUS - self.pick_tall() + place.b + 2.));
-                self.later(move |h| {
-                    let id = crate::shell::popup(h, &lines, at);
+                self.later(move |window| {
+                    let id = crate::shell::popup(window, &lines, at);
                     if id >= 3000 {
-                        with(h, |w| w.extra_choose(i, (id - 3000) as usize));
+                        let line = (id - 3000) as usize;
+                        with(window, |w| w.extra_choose(h, line, &extra.items[line]));
                     }
                 });
             }
@@ -686,12 +807,19 @@ impl Window {
         }
     }
 
-    fn extra_choose(&mut self, i: usize, line: usize) {
+    fn extra_choose(&mut self, h: isize, line: usize, words: &str) {
         let Some(pick) = self.pick.as_ref() else { return };
-        let Some(extra) = pick.extras.get(i) else { return };
+        // The list may have changed while it was open here: only a line that is still there is chosen.
+        let Some(extra) = pick.extras.iter().find(|e| e.h == h && e.kind == crate::extras::Kind::Combo && e.enabled) else { return };
+        if extra.items.get(line).is_none_or(|w| w != words) {
+            return;
+        }
         let (dialog, save) = (HWND(pick.dialog as *mut _), pick.save);
-        crate::extras::choose(extra.h, line);
-        self.extras_again();
+        let took = crate::extras::choose(h, line);
+        self.extras_again(took, &|_| true);
+        if self.pick.is_none() {
+            return;
+        }
         // Another kind of file gives the name another ending in the program's window: the name here follows.
         if save && let Some(field) = name_field(dialog) {
             let mut text = [0u16; 520];
@@ -701,33 +829,126 @@ impl Window {
             let (ending, mine) = (extension_of(leaf(&theirs)).to_string(), self.save_name.text());
             if !ending.is_empty() && !mine.is_empty() && !extension_of(&mine).eq_ignore_ascii_case(&ending) {
                 self.save_name.set(&format!("{}{ending}", stem(&mine)), false);
+                if let Some(p) = self.pick.as_mut() {
+                    p.named = self.save_name.text();
+                }
             }
         }
         self.redraw();
     }
 
-    /// The button "Open": the file that is selected, or else the folder that is open (which is what a program that
-    /// asks for a folder, or an older Save window, wants).
+    /// Leaves out what the program does not want, as the window of Windows does: files of another kind, and every file
+    /// when it asks for a folder. Folders stay, and shortcuts to them. Says how many were left out.
+    pub(crate) fn pick_only(&self, tab: usize, items: &mut Vec<crate::files::Item>) -> usize {
+        let Some(pick) = &self.pick else { return 0 };
+        let t = &self.tabs[tab];
+        if (pick.only.is_empty() && !pick.folders) || crate::net::root(&t.path) || crate::device::is(&t.path) {
+            return 0;
+        }
+        let before = items.len();
+        items.retain(|i| {
+            if i.folder() || (!pick.folders && crate::files::fits(&i.name, &pick.only)) {
+                return true;
+            }
+            extension_of(&i.name).eq_ignore_ascii_case(".lnk") && crate::shell::link_words(&t.path_of(i)).is_some_and(|(to, folder)| folder || (!pick.folders && crate::files::fits(leaf(&to), &pick.only)))
+        });
+        trace(&format!("LIST {} of {before} [{}]", items.len(), items.iter().take(12).map(|i| i.name.as_str()).collect::<Vec<_>>().join("|")));
+        before - items.len()
+    }
+
+    /// What an empty list says when files were left out of it.
+    pub(crate) fn pick_none(&self) -> String {
+        let Some(pick) = &self.pick else { return String::new() };
+        let endings: Vec<&str> = pick.only.iter().filter_map(|p| p.strip_prefix('*')).filter(|p| p.starts_with('.') && !p.contains(['*', '?'])).collect();
+        match endings.len() {
+            _ if pick.folders => tr("No folders here").into(),
+            n if (1..=3).contains(&n) && n == pick.only.len() => trf("No {} files here", &[&endings.join(", ")]),
+            _ => tr("No files of this kind here").into(),
+        }
+    }
+
+    /// Shows only these from now on, in every tab.
+    fn pick_show_only(&mut self, only: Vec<String>) {
+        let Some(pick) = self.pick.as_mut().filter(|p| p.only != only) else { return };
+        trace(&format!("shows only [{}]", only.join(";")));
+        pick.only = only;
+        for i in 0..self.tabs.len() {
+            self.load(i, true);
+        }
+    }
+
+    /// The name in the strip is the file that is selected, as in the windows of Windows; several stand there in quotes.
+    pub(crate) fn pick_follow(&mut self) {
+        let Some(pick) = &self.pick else { return };
+        let t = self.tab();
+        let chosen: Vec<String> = t.items.iter().filter(|i| i.selected && i.folder() == pick.folders).map(|i| t.path_of(i)).collect();
+        if chosen == pick.followed || t.packed || t.drives() {
+            return;
+        }
+        let name = match &chosen[..] {
+            [] => None,
+            [one] => Some(leaf(one).to_string()),
+            _ if pick.save => None,
+            several => Some(several.iter().map(|p| format!("\"{}\"", leaf(p))).collect::<Vec<_>>().join(" ")),
+        };
+        // What no longer is selected leaves the name, unless something else was typed there or it is the name to save as.
+        let gone = chosen.is_empty() && !pick.save && self.save_name.text() == pick.named;
+        if let Some(pick) = self.pick.as_mut() {
+            pick.followed = chosen;
+            if name.is_some() || gone {
+                pick.named = name.clone().unwrap_or_default();
+            }
+        }
+        if let Some(name) = name {
+            self.save_name.set(&name, false);
+        } else if gone {
+            self.save_name.set("", false);
+        }
+        self.redraw();
+    }
+
+    /// The button that does it.
+    pub(crate) fn pick_button(&mut self) {
+        let Some(pick) = &self.pick else { return };
+        // What stands in the name counts, when it was typed; else what is selected in the list.
+        let typed = self.save_name.text();
+        if pick.save || (!typed.trim().is_empty() && (typed != pick.named || pick.followed.is_empty())) {
+            self.answer_save();
+        } else {
+            self.pick_open();
+        }
+    }
+
+    /// The button "Open": the files that are selected, or else the folder that is open (which is what a program that
+    /// asks for a folder wants).
     pub fn pick_open(&mut self) {
-        if self.field == Some(Which::Extra) {
+        if matches!(self.field, Some(Which::Extra | Which::Save)) {
             self.focus(None); // what was typed in a field of the program goes there first
         }
+        let Some(folders) = self.pick.as_ref().map(|p| p.folders) else { return };
         let chosen = self.tab().selected();
-        match chosen.first() {
-            Some(path) if is_folder(path) => {
-                let path = path.clone();
-                self.go(&path);
-            }
-            Some(path) => {
-                let path = path.clone();
-                self.answer_pick(Some(&path));
-            }
-            None => {
-                let folder = self.tab().path.clone();
-                if folder.is_empty() {
-                    return;
+        let files: Vec<String> = chosen.iter().filter(|p| !is_folder(p)).cloned().collect();
+        match &chosen[..] {
+            [path, ..] if folders => self.answer_pick(Some(path)),
+            [one] if files.is_empty() => self.go(one),
+            [_] => {
+                if let Some(at) = self.tab().items.iter().position(|i| i.selected) {
+                    self.open(at, false);
                 }
-                self.answer_pick(Some(&folder));
+            }
+            [_, ..] => {
+                if let [one] = &files[..] {
+                    self.answer_pick(Some(one));
+                } else if !files.is_empty() {
+                    let all: Vec<String> = files.iter().map(|f| format!("\"{f}\"")).collect();
+                    self.hand_over(&all.join(" "));
+                }
+            }
+            [] => {
+                let folder = self.tab().path.clone();
+                if !folder.is_empty() {
+                    self.answer_pick(Some(&folder));
+                }
             }
         }
     }
@@ -751,6 +972,7 @@ impl Window {
         }
         let dialog = HWND(pick.dialog as *mut _);
         match path {
+            Some(path) if pick.folders && give(dialog, path) => {}
             Some(path) if std::path::Path::new(path).is_dir() && give_folder(dialog, path) => bring_back(dialog), // the name is typed and Save pressed there
             Some(path) if !std::path::Path::new(path).is_dir() && give(dialog, path) => {}
             Some(_) => {
@@ -767,24 +989,71 @@ impl Window {
         self.pick_done();
     }
 
-    /// Saves under the name in the strip, in the folder that is open. The window of Windows gets the whole path and
-    /// its own Save button is pressed: what it then has to ask, such as whether to replace a file, it asks itself.
+    /// Takes what stands in the strip, as the windows of Windows do: a name, several in quotes, a whole path, a folder
+    /// to go to, or a pattern such as *.png that leaves the rest out. Saving, the window of Windows gets the whole path
+    /// and its own button is pressed: what it then has to ask, such as whether to replace a file, it asks itself.
     pub fn answer_save(&mut self) {
         if self.field == Some(Which::Extra) {
             self.focus(None); // what was typed in a field of the program goes there first
         }
-        let (folder, name) = (self.tab().path.clone(), self.save_name.text().trim().to_string());
-        if folder.is_empty() || self.tab().packed || !self.tab().query.is_empty() {
+        let Some((save, folders)) = self.pick.as_ref().map(|p| (p.save, p.folders)) else { return };
+        let (folder, typed) = (self.tab().path.clone(), self.save_name.text().trim().to_string());
+        if typed.is_empty() && !save {
+            return self.pick_open();
+        }
+        if !typed.contains(['\\', '/']) && typed.contains(['*', '?']) && !folders {
+            let only = crate::files::patterns(&typed).unwrap_or_default();
+            return self.pick_show_only(only);
+        }
+        let whole = typed.contains(['\\', '/', ':', '%']) || typed == "..";
+        if !whole && (folder.is_empty() || self.tab().packed || !self.tab().query.is_empty()) {
             return self.say(tr("Open the folder to save in first."), false);
         }
-        if !good_name(&name) {
+        let place = |name: &str| {
+            let name = crate::tools::filled(name).replace('/', "\\");
+            match () {
+                _ if name == ".." => parent(&folder).to_string(),
+                _ if name.starts_with("\\\\") || name.get(1..2) == Some(":") => name,
+                _ if name.starts_with('\\') => format!("{}{name}", folder.get(..2).unwrap_or("")),
+                _ if folder.is_empty() => name,
+                _ => join(&folder, &name),
+            }
+        };
+        // Several names in quotes: all of them, for a program that takes more than one.
+        let quoted: Vec<&str> = typed.split('"').map(|p| p.trim()).filter(|p| !p.is_empty()).collect();
+        if !save && typed.starts_with('"') && quoted.len() > 1 {
+            let all: Vec<String> = quoted.iter().map(|n| format!("\"{}\"", place(n))).collect();
+            self.focus(None);
+            return self.hand_over(&all.join(" "));
+        }
+        let path = place(quoted.first().copied().unwrap_or_default());
+        if is_folder(&path) {
+            if folders {
+                return self.answer_pick(Some(&path));
+            }
+            // A folder: Kept goes there, and the name to save as is back in the strip.
+            let name = self.pick.as_ref().map(|p| p.named.clone()).filter(|_| save).unwrap_or_default();
+            self.go(&path);
+            self.save_name.set(&name, false);
+            return;
+        }
+        if !good_name(leaf(&path)) {
             self.focus(Some(Which::Save));
             return self.say(tr("Give the file a name first."), false);
         }
-        let Some(pick) = self.pick.take() else { return };
+        if !is_folder(parent(&path)) {
+            self.focus(Some(Which::Save));
+            return self.say(&trf("{} is not there", &[parent(&path)]), false);
+        }
         self.focus(None);
+        self.hand_over(&path);
+    }
+
+    /// Gives the window of Windows the name or names, presses its button, and is done.
+    fn hand_over(&mut self, what: &str) {
+        let Some(pick) = self.pick.take() else { return };
         let dialog = HWND(pick.dialog as *mut _);
-        if !give(dialog, &join(&folder, &name)) {
+        if !give(dialog, what) {
             bring_back(dialog);
             unsafe { _ = SetForegroundWindow(dialog) }
             self.say(tr("That window did not take the file from Kept. Choose it there instead."), false);

@@ -325,6 +325,11 @@ fn own_keys() {
 }
 
 fn names() {
+    let kinds = |words: &str| patterns(words).map(|p| p.join(" "));
+    check!(kinds("JPEG (*.JPG;*.JPEG)").as_deref() == Some("*.jpg *.jpeg") && kinds("All files (*.*)").as_deref() == Some("") && kinds("PNG picture").is_none());
+    check!(kinds("All readable (*.ai, *.pdf, ...)").is_none() && kinds("*.tar.gz").as_deref() == Some("*.tar.gz"));
+    let only = patterns("Drawing (*.AI;scan?.pdf)").unwrap();
+    check!(fits("Poster.ai", &only) && fits("Scan1.PDF", &only) && !fits("Poster.pdf", &only) && !fits("Poster.ai.bak", &only) && fits("anything", &[]));
     check!(patterned("Poster ##", "old", 7).as_deref() == Some("Poster 07") && patterned("* final", "logo", 1).as_deref() == Some("logo final"));
     check!(patterned("#-*-###", "a", 12).as_deref() == Some("12-a-012") && patterned("plain", "a", 1).is_none());
     check!(join("C:\\", "a") == "C:\\a" && join("C:\\a", "b") == "C:\\a\\b");
@@ -1308,6 +1313,180 @@ fn asks(beside: Option<&str>) -> String {
     }
 }
 
+/// A Save window as programs for design build it: parts of their own put straight into it, which answer a moment
+/// later. "All" and "Range" are two round buttons Windows does not know to belong together: the program itself clears
+/// the other one, 400 ms after the press (or never, when `stuck`). The field counts only for "Range", the tick box
+/// "Use artboards" greys a second pair of round buttons, and "Suffix" is there only for pictures. Comes back with
+/// what the program knows when Save is pressed.
+fn options(folder: &str, stuck: bool) -> String {
+    use windows::Win32::System::Com::*;
+    use windows::Win32::System::Ole::IOleWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::*;
+    static SAID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    static HEARD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    static STUCK: AtomicBool = AtomicBool::new(false);
+    STUCK.store(stuck, std::sync::atomic::Ordering::Relaxed);
+    fn written(h: HWND) -> String {
+        let mut text = [0u16; 100];
+        let n = unsafe { GetWindowTextW(h, &mut text) };
+        String::from_utf16_lossy(&text[..n as usize])
+    }
+    fn marked(h: HWND, id: i32) -> bool {
+        unsafe { SendDlgItemMessageW(h, id, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == 1 }
+    }
+    unsafe extern "system" fn hears(h: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        unsafe {
+            let (id, code) = ((w.0 & 0xFFFF) as i32, w.0 >> 16);
+            if message == WM_COMMAND && code == 0 && matches!(id, 3001 | 3002) {
+                _ = SendDlgItemMessageW(h, id, BM_SETCHECK, WPARAM(1), LPARAM(0));
+                if !STUCK.load(std::sync::atomic::Ordering::Relaxed) {
+                    SetTimer(Some(h), 7000 + (6003 - id) as usize, 400, None);
+                }
+            }
+            if message == WM_COMMAND && id == 3003 && code == EN_KILLFOCUS as usize {
+                *HEARD.lock().unwrap() = written(GetDlgItem(Some(h), 3003).unwrap_or_default());
+            }
+            if message == WM_TIMER && (10001..=10002).contains(&w.0) {
+                _ = KillTimer(Some(h), w.0);
+                _ = SendDlgItemMessageW(h, w.0 as i32 - 7000, BM_SETCHECK, WPARAM(0), LPARAM(0));
+                _ = EnableWindow(GetDlgItem(Some(h), 3003).unwrap_or_default(), w.0 == 10001);
+                return LRESULT(0);
+            }
+            DefSubclassProc(h, message, w, l)
+        }
+    }
+    #[implement(IFileDialogEvents, IFileDialogControlEvents)]
+    struct Hears;
+    impl IFileDialogEvents_Impl for Hears_Impl {
+        fn OnFileOk(&self, dialog: Ref<'_, IFileDialog>) -> Result<()> {
+            if let Some(dialog) = dialog.as_ref() {
+                unsafe {
+                    let h = dialog.cast::<IOleWindow>()?.GetWindow()?;
+                    let own: IFileDialogCustomize = dialog.cast()?;
+                    let field = GetDlgItem(Some(h), 3003).unwrap_or_default();
+                    *SAID.lock().unwrap() = format!(
+                        "all={} range={} field={} heard={} suffix={} artboards={} for={}",
+                        marked(h, 3001), marked(h, 3002), written(field), HEARD.lock().unwrap(), marked(h, 3004), own.GetCheckButtonState(101)?.as_bool(), own.GetSelectedControlItem(107)?
+                    );
+                }
+            }
+            Ok(())
+        }
+        fn OnFolderChanging(&self, _: Ref<'_, IFileDialog>, _: Ref<'_, IShellItem>) -> Result<()> {
+            Ok(())
+        }
+        fn OnFolderChange(&self, dialog: Ref<'_, IFileDialog>) -> Result<()> {
+            let Some(dialog) = dialog.as_ref() else { return Ok(()) };
+            unsafe {
+                let h = dialog.cast::<IOleWindow>()?.GetWindow()?;
+                if GetDlgItem(Some(h), 3001).is_ok() {
+                    return Ok(());
+                }
+                _ = SetWindowSubclass(h, Some(hears), 1, 0);
+                let shown = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
+                for (class, words, style, id, x, wide) in [
+                    (w!("Button"), w!("All"), shown | WS_GROUP | WINDOW_STYLE(BS_RADIOBUTTON as u32), 3001, 10, 50),
+                    (w!("Button"), w!("Range:"), shown | WS_GROUP | WINDOW_STYLE(BS_RADIOBUTTON as u32), 3002, 70, 60),
+                    (w!("Edit"), w!("1-9"), shown | WS_BORDER | WS_DISABLED, 3003, 140, 60),
+                    (w!("Button"), w!("Suffix"), WS_CHILD | WS_TABSTOP | WS_GROUP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32), 3004, 210, 70),
+                ] {
+                    CreateWindowExW(WINDOW_EX_STYLE(0), class, words, style, x, 4, wide, 20, Some(h), Some(HMENU(id as *mut _)), None, None)?;
+                }
+                _ = SendDlgItemMessageW(h, 3001, BM_SETCHECK, WPARAM(1), LPARAM(0));
+            }
+            Ok(())
+        }
+        fn OnSelectionChange(&self, _: Ref<'_, IFileDialog>) -> Result<()> {
+            Ok(())
+        }
+        fn OnShareViolation(&self, _: Ref<'_, IFileDialog>, _: Ref<'_, IShellItem>) -> Result<FDE_SHAREVIOLATION_RESPONSE> {
+            Ok(FDESVR_DEFAULT)
+        }
+        fn OnTypeChange(&self, dialog: Ref<'_, IFileDialog>) -> Result<()> {
+            if let Some(dialog) = dialog.as_ref() {
+                unsafe {
+                    let h = dialog.cast::<IOleWindow>()?.GetWindow()?;
+                    let pictures = dialog.GetFileTypeIndex()? == 2;
+                    _ = ShowWindow(GetDlgItem(Some(h), 3004).unwrap_or_default(), if pictures { SW_SHOWNA } else { SW_HIDE });
+                }
+            }
+            Ok(())
+        }
+        fn OnOverwrite(&self, _: Ref<'_, IFileDialog>, _: Ref<'_, IShellItem>) -> Result<FDE_OVERWRITE_RESPONSE> {
+            Ok(FDEOR_DEFAULT)
+        }
+    }
+    impl IFileDialogControlEvents_Impl for Hears_Impl {
+        fn OnItemSelected(&self, _: Ref<'_, IFileDialogCustomize>, _: u32, _: u32) -> Result<()> {
+            Ok(())
+        }
+        fn OnButtonClicked(&self, _: Ref<'_, IFileDialogCustomize>, _: u32) -> Result<()> {
+            Ok(())
+        }
+        fn OnCheckButtonToggled(&self, own: Ref<'_, IFileDialogCustomize>, id: u32, on: BOOL) -> Result<()> {
+            if let Some(own) = own.as_ref().filter(|_| id == 101) {
+                unsafe { own.SetControlState(107, if on.as_bool() { CDCS_ENABLEDVISIBLE } else { CDCS_VISIBLE })? };
+            }
+            Ok(())
+        }
+        fn OnControlActivating(&self, _: Ref<'_, IFileDialogCustomize>, _: u32) -> Result<()> {
+            Ok(())
+        }
+    }
+    unsafe {
+        _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let run = || -> Result<String> {
+            let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)?;
+            let own: IFileDialogCustomize = dialog.cast()?;
+            own.AddCheckButton(101, w!("Use artboards"), true)?;
+            own.AddRadioButtonList(107)?;
+            own.AddControlItem(107, 1, w!("Screen"))?;
+            own.AddControlItem(107, 2, w!("Print"))?;
+            own.SetSelectedControlItem(107, 1)?;
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Drawing (*.AI)"), pszSpec: w!("*.ai") }, COMDLG_FILTERSPEC { pszName: w!("Pictures (*.PNG;*.JPG)"), pszSpec: w!("*.png;*.jpg") }, COMDLG_FILTERSPEC { pszName: w!("All files (*.*)"), pszSpec: w!("*.*") }])?;
+            dialog.SetDefaultExtension(w!("ai"))?;
+            dialog.SetFileName(w!("poster.ai"))?;
+            dialog.SetTitle(w!("Export"))?;
+            dialog.SetFolder(&SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(folder), None)?)?;
+            dialog.SetOkButtonLabel(w!("Export"))?;
+            let hears: IFileDialogEvents = Hears.into();
+            dialog.Advise(&hears)?;
+            dialog.Show(None)?;
+            Ok(format!("{} kind={} path={}", SAID.lock().unwrap(), dialog.GetFileTypeIndex()?, dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?.to_string()?))
+        };
+        run().unwrap_or_else(|e| format!("closed: {e}"))
+    }
+}
+
+/// An Open window for several pictures, or one for a folder: what it was given, in the order it came.
+fn opens(folder: &str, folders: bool) -> String {
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let run = || -> Result<String> {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+            dialog.SetOptions(dialog.GetOptions()? | if folders { FOS_PICKFOLDERS } else { FOS_ALLOWMULTISELECT })?;
+            if !folders {
+                dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures (*.PNG;*.JPG)"), pszSpec: w!("*.png;*.jpg") }])?;
+            }
+            dialog.SetTitle(if folders { w!("Where to keep it") } else { w!("Place") })?;
+            dialog.SetFolder(&SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(folder), None)?)?;
+            dialog.Show(None)?;
+            let all = dialog.GetResults()?;
+            let mut out = Vec::new();
+            for i in 0..all.GetCount()? {
+                out.push(all.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH)?.to_string()?);
+            }
+            Ok(format!("{} [{}]", out.len(), out.join("|")))
+        };
+        run().unwrap_or_else(|e| format!("closed: {e}"))
+    }
+}
+
 fn main() {
     let given: Vec<String> = std::env::args().skip(1).collect();
     if given.first().is_some_and(|w| w == "update") {
@@ -1323,6 +1502,15 @@ fn main() {
     // `tests.exe asks <file>` shows it and writes into the file what it was answered.
     if given.first().is_some_and(|w| w == "asks") {
         std::fs::write(&given[1], asks(given.get(2).map(|f| f.as_str()))).unwrap();
+        return;
+    }
+    // `options` or `stuck`, `several`, `folder`: other windows of the kind, with the folder they begin in.
+    if given.len() == 3 && matches!(given[0].as_str(), "options" | "stuck" | "several" | "folder") {
+        let said = match given[0].as_str() {
+            "several" | "folder" => opens(&given[2], given[0] == "folder"),
+            kind => options(&given[2], kind == "stuck"),
+        };
+        std::fs::write(&given[1], said).unwrap();
         return;
     }
     // What a person can see of Windows' own file windows: `tests.exe seen <file> <class>` writes a line for every

@@ -481,6 +481,39 @@ pub fn sizes_in_background(window: Win, message: u32, tab: usize, serial: u32, f
     });
 }
 
+/// What a kind of file lets through, from the words a program has for it: "JPEG (*.JPG;*.JPEG)". Empty: every file.
+/// None when the words do not say.
+pub fn patterns(kind: &str) -> Option<Vec<String>> {
+    let lower = kind.to_lowercase();
+    if lower.contains('\u{2026}') || lower.contains("...") {
+        return None; // cut short: some of them are not to be seen
+    }
+    let all: Vec<String> = lower
+        .split([';', ',', ' ', '(', ')', '[', ']', '|'])
+        .map(|p| p.trim())
+        .filter(|p| p.contains(['*', '?']))
+        .map(String::from)
+        .collect();
+    match () {
+        _ if all.is_empty() => None,
+        _ if all.iter().any(|p| p == "*" || p == "*.*") => Some(Vec::new()),
+        _ => Some(all),
+    }
+}
+
+/// Whether a name fits one of them, as Windows' own windows decide it. No patterns let every name through.
+pub fn fits(name: &str, patterns: &[String]) -> bool {
+    fn one(name: &[char], pattern: &[char]) -> bool {
+        match pattern.split_first() {
+            None => name.is_empty(),
+            Some(('*', rest)) => (0..=name.len()).any(|i| one(&name[i..], rest)),
+            Some((p, rest)) => name.first().is_some_and(|n| *p == '?' || n == p) && one(&name[1..], rest),
+        }
+    }
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    patterns.is_empty() || patterns.iter().any(|p| one(&name, &p.chars().collect::<Vec<_>>()))
+}
+
 const MOST: usize = 20000;
 
 /// Looks below a folder. What the list of all names knows comes at once. Then the disk itself is asked, level by level, so

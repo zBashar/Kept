@@ -55,6 +55,8 @@ pub struct Tried {
 pub struct Tab {
     /// A new folder was asked for and its files have not come yet.
     pub fresh: bool,
+    /// Files that are here but not shown, as the program that asks wants another kind.
+    pub held: usize,
     /// When the files of a new folder came, so that they can fade in.
     pub arrived: u64,
     pub id: usize,
@@ -366,6 +368,11 @@ pub struct Window {
     pub pdf_path: RefCell<String>,
     pub extra_at: usize,
     pub front_tries: u32,
+    /// How often in a row it was found put away while a program waits for it.
+    pub unseen: u32,
+    /// Rounds the options of a busy program are not read, and how often in a row they did not fit together.
+    pub quiet: u32,
+    pub wrong: u32,
     /// A small window that is only there to choose a file for another program. It closes when that is done.
     pub small: bool,
     /// It was made for saving. Where something was saved is not where the next file to open is looked for.
@@ -598,6 +605,8 @@ fn high(l: LPARAM) -> i32 {
 thread_local! {
     /// The next window to be made is a small one, for choosing a file.
     pub static SMALL: Cell<bool> = const { Cell::new(false) };
+    /// The next window comes back by itself and must not come to the front.
+    pub static BEHIND: Cell<bool> = const { Cell::new(false) };
     /// Where the next window is to be: left, top, width and height on the screen.
     pub static AT: Cell<Option<[i32; 4]>> = const { Cell::new(None) };
 }
@@ -784,6 +793,9 @@ impl Window {
                 pdf_path: Default::default(),
                 extra_at: 0,
                 front_tries: 0,
+                unseen: 0,
+                quiet: 0,
+                wrong: 0,
                 small,
                 save_window: false,
                 field: None,
@@ -861,8 +873,18 @@ impl Window {
             _ = AddClipboardFormatListener(h);
             let target: IDropTarget = crate::drop::Target::new(h).into();
             _ = RegisterDragDrop(h, &target);
-            _ = ShowWindow(h, if maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL });
-            _ = SetForegroundWindow(h);
+            let before = GetForegroundWindow();
+            if BEHIND.take() && !before.is_invalid() {
+                // It comes back by itself, and somebody is at another window: it goes below that one.
+                _ = ShowWindow(h, if maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
+                _ = SetWindowPos(h, Some(before), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if GetForegroundWindow() != before {
+                    _ = SetForegroundWindow(before);
+                }
+            } else {
+                _ = ShowWindow(h, if maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL });
+                _ = SetForegroundWindow(h);
+            }
             Some(Win::of(h))
         }
     }
@@ -1099,11 +1121,13 @@ impl Window {
                 }
                 WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                     self.press(at, message == WM_LBUTTONDBLCLK);
+                    self.pick_follow();
                     Some(0)
                 }
                 WM_LBUTTONUP => {
                     if self.captured() {
                         self.let_go(at);
+                        self.pick_follow();
                     }
                     Some(0)
                 }
@@ -1166,9 +1190,14 @@ impl Window {
                     Some(1)
                 }
 
-                WM_KEYDOWN | WM_SYSKEYDOWN => self.key(VIRTUAL_KEY(w.0 as u16)).then_some(0),
+                WM_KEYDOWN | WM_SYSKEYDOWN => {
+                    let taken = self.key(VIRTUAL_KEY(w.0 as u16));
+                    self.pick_follow();
+                    taken.then_some(0)
+                }
                 WM_CHAR => {
                     self.char(w.0 as u16);
+                    self.pick_follow();
                     Some(0)
                 }
                 WM_SYSCHAR => (w.0 != 32).then_some(0), // no beep for Alt+D and the like
@@ -1635,7 +1664,9 @@ impl Window {
                 sizes_in_background(Win::of(self.hwnd), WM_SIZED, t.id, t.serial, t.path.clone(), names, t.cancel.clone());
             }
         }
+        let held = self.pick_only(index, &mut a.items);
         let t = &mut self.tabs[index];
+        t.held = if a.more { t.held + held } else { held };
         t.loading = !a.done;
         t.packed = a.packed;
         if a.more {
@@ -1805,7 +1836,11 @@ impl Window {
         let Some(item) = t.items.get(index) else { return };
         let path = t.path_of(item);
         if self.pick.is_some() && !item.folder() && !new_tab && !t.packed {
-            return self.answer_pick(Some(&path)); // a program is waiting for this file
+            // A program is waiting for this file. A shortcut to a folder leads there.
+            return match shell::link_target(&path) {
+                Some(folder) => self.go(&folder),
+                None => self.answer_pick(Some(&path)),
+            };
         }
         if t.packed && !item.folder() {
             return self.take(vec![path], "open");
@@ -1824,6 +1859,9 @@ impl Window {
         let which: Vec<usize> = self.tab().items.iter().enumerate().filter(|(_, i)| i.selected).map(|(i, _)| i).collect();
         if let [one] = which[..] {
             return self.open(one, false);
+        }
+        if self.pick.is_some() {
+            return self.pick_open();
         }
         if which.len() <= 15 {
             which.into_iter().for_each(|i| self.open(i, true));

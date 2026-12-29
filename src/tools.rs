@@ -37,7 +37,7 @@ pub struct Tool {
     pub actions: Vec<Action>,
 }
 
-fn filled(text: &str) -> String {
+pub(crate) fn filled(text: &str) -> String {
     let mut out = [0u16; 4096];
     let n = unsafe { ExpandEnvironmentStringsW(&h(text), Some(&mut out)) } as usize;
     if n > 0 && n <= out.len() { crate::base::text(&out) } else { text.into() }

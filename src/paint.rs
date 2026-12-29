@@ -1530,6 +1530,8 @@ impl Window {
             if ticks() - t.asked > 250 { if crate::net::root(&t.path) { tr("Looking for computers\u{2026}") } else if t.query.is_empty() { tr("Opening\u{2026}") } else { tr("Searching\u{2026}") }.into() } else { String::new() }
         } else if crate::net::root(&t.path) {
             tr("No computers found. Type \\\\name in the address bar to open one.").into()
+        } else if t.query.is_empty() && t.held > 0 {
+            self.pick_none()
         } else if t.query.is_empty() {
             tr("This folder is empty").into()
         } else {

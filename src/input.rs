@@ -977,8 +977,7 @@ impl Window {
             Hot::Play => self.play(),
             Hot::Pick if z.index == 2 => {}
             Hot::Pick if z.index >= 10 => self.extra_click(z.index - 10),
-            Hot::Pick if z.index == 0 && self.pick.as_ref().is_some_and(|p| p.save) => self.answer_save(),
-            Hot::Pick if z.index == 0 => self.pick_open(),
+            Hot::Pick if z.index == 0 => self.pick_button(),
             Hot::Pick => self.answer_pick(None),
             Hot::Leaf => self.pdf_go(z.index),
             Hot::Seek => self.seek(self.mouse.x),
