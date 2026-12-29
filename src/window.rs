@@ -292,8 +292,6 @@ pub const T_UPDATING: usize = 9;
 pub const T_FRONT: usize = 10;
 /// Looks now and then whether another Kashkool program gave all of them a new style.
 pub const T_STYLE: usize = 11;
-/// The mouse has rested on a style for a moment: the window tries it on.
-pub const T_TRY: usize = 12;
 
 type Later = Box<dyn FnOnce(HWND)>;
 
@@ -316,8 +314,8 @@ pub struct Window {
     pub wheel: RefCell<Option<(u32, ID2D1Bitmap)>>,
     pub wheel_places: Cell<(Rect, Rect)>,
     pub wheel_at: Option<(f32, f32, f32)>,
-    /// The style that is only tried on, by its place in the list. Nothing of it is kept.
-    pub trying: Option<usize>,
+    /// The style the arrow keys point at, by its place in the list. The window does not wear it.
+    pub pointed: Option<usize>,
     /// A tab of another window would be put here.
     pub tab_slot: Option<usize>,
     pub width: f32,
@@ -750,7 +748,7 @@ impl Window {
                 wheel: Default::default(),
                 wheel_places: Default::default(),
                 wheel_at: None,
-                trying: None,
+                pointed: None,
                 width: 0.,
                 height: 0.,
                 sidebar,
@@ -890,11 +888,11 @@ impl Window {
             a.settings.theme.clone()
         };
         self.timer(T_STYLE, 2000);
-        self.trying = None;
+        self.pointed = None;
         self.wear(&theme);
     }
 
-    /// Puts a look on this window, whether it is the chosen one or one that is only tried on.
+    /// Puts a look on this window.
     pub fn wear(&mut self, theme: &crate::look::Theme) {
         self.look = Look::read(theme);
         crate::shell::menus_dark(self.look.dark);
@@ -1075,9 +1073,6 @@ impl Window {
                     if !self.captured() {
                         self.hot = Zone::default();
                         self.mouse = dot(-1., -1.);
-                        if self.trying.is_some() {
-                            self.timer(T_TRY, 120);
-                        }
                         self.redraw();
                     }
                     Some(0)
@@ -1277,10 +1272,6 @@ impl Window {
         match id {
             T_BLINK => self.redraw(),
             T_FRONT => self.pick_front(),
-            T_TRY => {
-                self.stop_timer(T_TRY);
-                self.try_on(crate::sheet::style_under(&self.hot));
-            }
             T_WORK => {
                 if jobs::running() == 0 {
                     self.stop_timer(T_WORK);
