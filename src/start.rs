@@ -84,6 +84,8 @@ static E_DOWN: AtomicBool = AtomicBool::new(false);
 /// first time; after a longer silence it is a new press, also when the letting go was never heard of.
 static E_AT: AtomicU64 = AtomicU64::new(0);
 const HELD: u64 = 1300;
+/// A key that Windows keeps free and no program answers to.
+const NOTHING: u8 = 0xE8;
 static HOME: AtomicIsize = AtomicIsize::new(0);
 /// What the settings ask of the Windows key.
 static WIN_E_ON: AtomicBool = AtomicBool::new(false);
@@ -112,6 +114,10 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let silent = now.saturating_sub(E_AT.swap(now, Ordering::Relaxed)) > HELD;
                     if !E_DOWN.swap(true, Ordering::Relaxed) || silent {
                         _ = PostMessageW(Some(HWND(HOME.load(Ordering::Relaxed) as *mut _)), WM_HOTKEY, WPARAM(HOTKEY as usize), LPARAM(0));
+                        // Windows does not hear of the E. Whoever lets go of the Windows key first would get Windows'
+                        // own Start on top of Kept, as for the key alone. A key without a meaning in between prevents it.
+                        keybd_event(NOTHING, 0, Default::default(), OURS);
+                        keybd_event(NOTHING, 0, KEYEVENTF_KEYUP, OURS);
                     }
                     // Other programs that watch the keys still hear of the E: one that opens something on the
                     // Windows key alone (a search, a menu) would otherwise take this for the key alone and open

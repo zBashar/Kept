@@ -438,7 +438,9 @@ Stop-Process -Id $watcher.Id -Force -ErrorAction SilentlyContinue
 # The letting go of the E gets lost, as on a PC that is busy for a moment: the next Windows + E has to open Kept all the same.
 function Windows-Of-Kept { [St]::Count("KeptWindow") }
 $had = Windows-Of-Kept; [W]::keybd_event(0x5B, 0, 0, 0); Start-Sleep -Milliseconds 60; [W]::keybd_event(0x45, 0, 0, 0); Start-Sleep -Milliseconds 60; [W]::keybd_event(0x5B, 0, 2, 0); Start-Sleep 4
-$one = Windows-Of-Kept; Tap @(0x5B, 0x45); Start-Sleep 4; $two = Windows-Of-Kept
+$one = Windows-Of-Kept; $t = New-Object Text.StringBuilder 300; [St]::GetWindowText([St]::GetForegroundWindow(), $t, 300) | Out-Null; Shot "win-first"
+Check ("$t" -like "* - Kept") "and Windows' own Start does not come when the Windows key is let go before the E (in front: $t)"
+Tap @(0x5B, 0x45); Start-Sleep 4; $two = Windows-Of-Kept
 Check ($one -eq $had + 1 -and $two -eq $had + 2) "Windows + E opens Kept again when the letting go of the E was never heard ($had, $one, $two)"
 Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "* - Kept" } | Stop-Process -Force; Start-Sleep 2
 Tap @(0x11, 0x12, 0x4B); Start-Sleep 5
