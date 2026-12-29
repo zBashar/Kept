@@ -508,7 +508,7 @@ mod glass;
 const STEP: u32 = 256;
 
 struct Composed {
-    swap: IDXGISwapChain2,
+    swap: IDXGISwapChain1,
     /// How large its pictures are. The window may use less of them, so that they are not made anew for every size.
     room: Cell<(u32, u32)>,
     context: ID2D1DeviceContext,
@@ -712,7 +712,7 @@ impl Canvas {
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
             };
-            let swap: IDXGISwapChain2 = makes.CreateSwapChainForComposition(&d3d, &about, None)?.cast()?;
+            let swap = makes.CreateSwapChainForComposition(&d3d, &about, None)?;
             let device: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
             let on = device.CreateTargetForHwnd(self.window, true)?;
             let visual = device.CreateVisual()?;
@@ -784,7 +784,7 @@ impl Canvas {
                         c.swap.ResizeBuffers(0, room.0, room.1, DXGI_FORMAT_UNKNOWN, Default::default()).and_then(|_| self.back_buffer(c)).is_ok()
                     };
                     c.context.SetDpi(self.dpi.get(), self.dpi.get());
-                    made && c.swap.SetSourceSize(width, height).is_ok()
+                    made // what is larger than the window is cut off at its edges, never scaled
                 }
                 Surface::Plain(p) => {
                     p.SetDpi(self.dpi.get(), self.dpi.get());

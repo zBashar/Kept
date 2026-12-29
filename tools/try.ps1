@@ -66,6 +66,9 @@ function DragTo($x, $y, $tx, $ty) {
   # The first drag takes Windows a moment to start. Rest on the spot, as a hand does, so that it has caught up before the button goes up.
   Start-Sleep -Milliseconds 600; [W]::SetCursorPos($tx, $ty) | Out-Null; [W]::mouse_event(1,0,1,0,0); Start-Sleep -Milliseconds 300
 }
+# What part of the screen differs between two pictures, in percent.
+function Screen { $b = New-Object Drawing.Bitmap 1024, 720; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b }
+function Differs($a, $b, $l, $t, $r, $d) { $n = 0; $all = 0; for ($y = $t; $y -lt $d; $y += 3) { for ($x = $l; $x -lt $r; $x += 3) { $all++; $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y); if ([Math]::Abs($p.R - $q.R) + [Math]::Abs($p.G - $q.G) + [Math]::Abs($p.B - $q.B) -gt 30) { $n++ } } }; [Math]::Round(100 * $n / $all, 2) }
 function LetGo($wait = 2000) { [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
 function RightClick($x, $y, $wait = 1500) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 80; [W]::mouse_event(8,0,0,0,0); [W]::mouse_event(16,0,0,0,0); Start-Sleep -Milliseconds $wait }
 
@@ -296,7 +299,7 @@ function Look($name, $lines) {
   # Pulled wider and narrower by another program: the files glide to their new columns, and every size is drawn.
   if ($name -eq "pull") {
     New-Item -ItemType Directory -Force "C:\Pull" | Out-Null; foreach ($n in 1..14) { Copy-Item "$work\Poster $(($n % 4) + 1).png" "C:\Pull\Picture $n.png" }
-    Keys "^l" 800; Keys "C:\Pull{ENTER}" 4000; $h = $q.MainWindowHandle; Shot "pull-before"
+    Keys "^l" 800; Keys "C:\Pull{ENTER}" 4000; $h = $q.MainWindowHandle; Shot "pull-before"; [W]::SetCursorPos(1020, 740) | Out-Null; Start-Sleep 1; $first = Screen
     Remove-Item $env:KEPT_FRAMES -ErrorAction SilentlyContinue; $was = [W]::Place($h)
     $pull = [W]::Pull($h, 1024, 720, 1000, 520, 90); $took = $pull.GetAwaiter().GetResult(); Start-Sleep 1; Shot "pull-after"
     $lines = @(Get-Content $env:KEPT_FRAMES | ForEach-Object { ,($_ -split ' ') }); $sizes = @($lines | ForEach-Object { $_[2] } | Select-Object -Unique).Count; $columns = @($lines | ForEach-Object { $_[3] } | Select-Object -Unique)
@@ -305,7 +308,7 @@ function Look($name, $lines) {
     "        the slowest answers to a size, in ms: $((@($took | Sort-Object -Descending) | Select-Object -First 12 | % { [Math]::Round($_, 1) }) -join ' ')"
     "        frames slower than 8 ms (since the last, drawn, width, columns, after the size): $((@($lines | ? { [double]$_[1] -gt 8 }) | Select-Object -First 14 | % { $_ -join '/' }) -join '  ')"
     Check ($columns.Count -ge 3 -and $lines.Count -ge $sizes -and $sizes -ge 45) "while the window is pulled every size is drawn, through $($columns.Count) numbers of columns ($sizes sizes, $($lines.Count) frames)"
-    $pull = [W]::Pull($h, 1024, 720, 1000, 520, 90); Burst "pull" 40; $pull.Wait(); Start-Sleep 1; Shot "pull-still"; [W]::MoveWindow($h, $was[0], $was[1], $was[2] - $was[0], $was[3] - $was[1], $true) | Out-Null; Keys "^l" 800; Keys "$work{ENTER}" 2500
+    $pull = [W]::Pull($h, 1024, 720, 1000, 520, 90); Burst "pull" 40; $pull.Wait(); Start-Sleep 1; Shot "pull-still"; [W]::MoveWindow($h, $was[0], $was[1], $was[2] - $was[0], $was[3] - $was[1], $true) | Out-Null; Start-Sleep 1; $off = Differs $first (Screen) ([Math]::Max(0, $was[0]) + 12) ([Math]::Max(0, $was[1]) + 12) ([Math]::Min(1024, $was[2]) - 12) ([Math]::Min(720, $was[3]) - 12); Shot "pull-back"; Check ($off -lt 1.5) "back at its first size the window looks as it did before it was pulled ($off % differs)"; Keys "^l" 800; Keys "$work{ENTER}" 2500
   }
   # The colour wheel: its rim, the colour is worn at once and kept.
   if ($name -eq "wheel") { Click 934 122 1500; [W]::SetCursorPos(780, 500) | Out-Null; foreach ($n in 1..3) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }; Start-Sleep 1; Shot "wheel-before"; DragTo 670 590 700 560; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; $left = @(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=?*' }) -join ' '; Check ($left -match '=#?[0-9A-Fa-f]{6}$') "the colour wheel gives a colour, and it is kept: $left"
