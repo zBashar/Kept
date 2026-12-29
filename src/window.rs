@@ -402,7 +402,10 @@ pub struct Window {
 
     pub pictures: HashMap<String, Cached>,
     pub frame: u64,
-    pub painted: u64,
+    pub painted: std::time::Instant,
+    /// When the window last got another size.
+    pub sized: std::time::Instant,
+    pub flow: RefCell<crate::flow::Flow>,
 
     pub cut: HashSet<String>,
     /// The clipboard as it was when a cut was pasted.
@@ -802,7 +805,9 @@ impl Window {
                 dragging: false,
                 pictures: HashMap::new(),
                 frame: 0,
-                painted: 0,
+                painted: std::time::Instant::now(),
+                sized: std::time::Instant::now(),
+                flow: Default::default(),
                 cut: HashSet::new(),
                 pasted: 0,
                 notice: String::new(),
@@ -1041,11 +1046,23 @@ impl Window {
                 }
                 WM_PAINT => {
                     _ = ValidateRect(Some(self.hwnd), None);
+                    // While the window is pulled to another size, the next size goes first: a frame in between waits
+                    // for its turn on the screen, but steps aside at once when a size comes.
+                    let pulled = self.sized.elapsed().as_millis() < 120;
+                    if pulled && self.size_comes() {
+                        self.redraw();
+                        return Some(0);
+                    }
+                    self.canvas.hurry.set(pulled);
                     self.paint();
                     Some(0)
                 }
                 WM_SIZE => {
                     if w.0 as u32 != SIZE_MINIMIZED {
+                        // Shown with the next picture of the screen, without waiting for it here: whoever pulls
+                        // the window waits for this answer.
+                        self.sized = std::time::Instant::now();
+                        self.canvas.hurry.set(true);
                         self.canvas.resize();
                         self.paint();
                     }
@@ -2629,6 +2646,16 @@ impl Window {
             t.scroll_to = top + g.height - g.area.h() + 4.;
         }
         self.redraw();
+    }
+
+    /// Waits until the screen can take the next frame. True: something else was sent to the window before that.
+    fn size_comes(&self) -> bool {
+        let mut about = DWM_TIMING_INFO { cbSize: size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+        let known = unsafe { DwmGetCompositionTimingInfo(HWND::default(), &mut about) }.is_ok();
+        let (parts, whole) = (about.rateRefresh.uiDenominator, about.rateRefresh.uiNumerator);
+        let frame = if known && parts > 0 && whole > 0 { (parts as f32 / whole as f32).clamp(0.002, 0.034) } else { 1. / 60. };
+        let left = frame - self.painted.elapsed().as_secs_f32();
+        left > 0.001 && unsafe { MsgWaitForMultipleObjectsEx(None, (left * 1000.) as u32, QS_SENDMESSAGE | QS_POSTMESSAGE | QS_INPUT, MWMO_INPUTAVAILABLE) } != WAIT_TIMEOUT
     }
 
     pub fn grid(&self, t: &Tab) -> paint::Grid {

@@ -520,6 +520,8 @@ pub struct Canvas {
     window: HWND,
     dpi: Cell<f32>,
     composed: Cell<bool>,
+    /// Show the next frame without waiting for the screen's turn.
+    pub hurry: Cell<bool>,
     factory: ID2D1Factory1,
     write: IDWriteFactory,
     fonts: RefCell<Vec<IDWriteTextFormat>>,
@@ -581,6 +583,7 @@ impl Canvas {
                 window,
                 dpi: Cell::new(dots(window)),
                 composed: Cell::new(true),
+                hurry: Cell::new(false),
                 factory,
                 write,
                 fonts: RefCell::default(),
@@ -800,7 +803,7 @@ impl Canvas {
     pub fn end(&self) -> bool {
         let mut ok = unsafe { self.t().EndDraw(None, None) }.is_ok();
         if let Surface::Composed(c) = &*self.surface.borrow() {
-            ok = ok && unsafe { c.swap.Present(1, DXGI_PRESENT(0)) }.is_ok();
+            ok = ok && unsafe { c.swap.Present(if self.hurry.get() { 0 } else { 1 }, DXGI_PRESENT(0)) }.is_ok();
         }
         if !ok {
             self.drop_all();

@@ -7,6 +7,7 @@ pub mod archive;
 pub mod bin;
 pub mod device;
 pub mod net;
+pub mod flow;
 pub mod ftp;
 pub mod base;
 pub mod colour;

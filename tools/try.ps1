@@ -22,6 +22,18 @@ public static class W {
   public static IntPtr[] Windows() { var all = new System.Collections.Generic.List<IntPtr>(); IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "KeptWindow", null)) != IntPtr.Zero) if (IsWindowVisible(h)) all.Add(h); return all.ToArray(); }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   public static string Title(IntPtr h) { var s = new StringBuilder(300); GetWindowText(h, s, 300); return s.ToString(); }
+  // Pulls the left edge of a window there and back, one size for each frame of a 60 Hz screen, as Dockt does between two windows. Gives back how long each size took.
+  public static System.Threading.Tasks.Task<double[]> Pull(IntPtr h, int right, int tall, int from, int to, int steps) {
+    return System.Threading.Tasks.Task.Run(() => {
+      var took = new double[steps * 2]; var all = System.Diagnostics.Stopwatch.StartNew(); var one = new System.Diagnostics.Stopwatch();
+      for (int i = 0; i < steps * 2; i++) {
+        double p = i < steps ? i / (double)steps : 2 - i / (double)steps; p = p * p * (3 - 2 * p);
+        int w = (int)(from + (to - from) * p);
+        one.Restart(); MoveWindow(h, right - w, 0, w, tall, true); took[i] = one.Elapsed.TotalMilliseconds;
+        while (all.Elapsed.TotalMilliseconds < (i + 1) * 16.667) System.Threading.Thread.Sleep(1);
+      }
+      return took; });
+  }
   // How many levels of Kept's own menu can be seen. It keeps a few of its windows ready, unseen.
   public static int Menus() { int n = 0; IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "KeptMenu", null)) != IntPtr.Zero) if (IsWindowVisible(h)) n++; return n; }
 }
@@ -281,14 +293,26 @@ function Look($name, $lines) {
   if ($name -eq "groups-icons") { New-Item -ItemType Directory -Force "C:\Hollow" | Out-Null; Keys "^l" 800; Keys "C:\Hollow{ENTER}" 3000; Shot "empty-folder"; $q.Refresh(); Check ($q.MainWindowTitle -eq "Hollow - Kept") "an empty folder opens: $($q.MainWindowTitle)"; Keys "%{LEFT}" 2000 }
   if ($name -eq "tags") { Click 75 503 2000; Shot "tagged" }
   if ($name -eq "arabic") { Click 332 122 1500; Shot "arabic-more"; Keys "{ESC}" 500; RightClick 600 549 4000; Shot "arabic-menu"; Keys "{ESC}" 500; Keys "{ESC}" 500; Click 86 122 1500; Shot "arabic-settings"; Click 330 121 1200; Shot "arabic-settings-files"; Keys "{ESC}" 800 }
+  # Pulled wider and narrower by another program: the files glide to their new columns, and every size is drawn.
+  if ($name -eq "pull") {
+    New-Item -ItemType Directory -Force "C:\Pull" | Out-Null; foreach ($n in 1..14) { Copy-Item "$work\Poster $(($n % 4) + 1).png" "C:\Pull\Picture $n.png" }
+    Keys "^l" 800; Keys "C:\Pull{ENTER}" 4000; $h = $q.MainWindowHandle; Shot "pull-before"
+    Remove-Item $env:KEPT_FRAMES -ErrorAction SilentlyContinue
+    $pull = [W]::Pull($h, 1024, 720, 1000, 520, 90); $took = $pull.GetAwaiter().GetResult(); Start-Sleep 1; Shot "pull-after"
+    $lines = @(Get-Content $env:KEPT_FRAMES | ForEach-Object { ,($_ -split ' ') }); $sizes = @($lines | ForEach-Object { $_[2] } | Select-Object -Unique).Count; $columns = @($lines | ForEach-Object { $_[3] } | Select-Object -Unique)
+    function Middle($all, $part) { $s = @($all | ForEach-Object { [double]$_ } | Sort-Object); $s[[int](($s.Count - 1) * $part)] }
+    "        pulled: $($took.Count) sizes sent, $($lines.Count) frames, columns $($columns -join ' '); a frame every $(Middle ($lines | % { $_[0] }) 0.5) ms (95 %: $(Middle ($lines | % { $_[0] }) 0.95)), drawn in $(Middle ($lines | % { $_[1] }) 0.5) ms (95 %: $(Middle ($lines | % { $_[1] }) 0.95)); the puller waits $([Math]::Round((Middle $took 0.5), 1)) ms (95 %: $([Math]::Round((Middle $took 0.95), 1)))"
+    Check ($columns.Count -ge 3 -and $lines.Count -ge $sizes -and $sizes -ge 100) "while the window is pulled every size is drawn, through $($columns.Count) numbers of columns ($sizes sizes, $($lines.Count) frames)"
+    $pull = [W]::Pull($h, 1024, 720, 1000, 520, 90); Burst "pull" 40; $pull.Wait(); Start-Sleep 1; Shot "pull-still"
+  }
   # The colour wheel: its rim, the colour is worn at once and kept.
   if ($name -eq "wheel") { Click 934 122 1500; [W]::SetCursorPos(780, 500) | Out-Null; foreach ($n in 1..3) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }; Start-Sleep 1; Shot "wheel-before"; DragTo 670 590 700 560; Shot "wheel-held"; LetGo 1200; Shot "wheel-after"; $left = @(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=?*' }) -join ' '; Check ($left -match '=#?[0-9A-Fa-f]{6}$') "the colour wheel gives a colour, and it is kept: $left"
     # The slider to black and back: the colour is still known. The wheel itself never gets darker.
     function Colour { (@(Get-Content $f | Where-Object { $_ -like 'kit_style_colour=*' }) -join ' ') -replace 'kit_style_colour=#?' }
     function Hue { $x = Colour; if ($x -notmatch '^[0-9A-Fa-f]{6}$') { return -1 }; [Drawing.Color]::FromArgb([Convert]::ToInt32($x.Substring(0, 2), 16), [Convert]::ToInt32($x.Substring(2, 2), 16), [Convert]::ToInt32($x.Substring(4, 2), 16)).GetHue() }
-    $hue = Hue; DragTo 975 592 773 592; LetGo 1200; Shot "wheel-black"; $dark = Colour
-    DragTo 773 592 978 592; LetGo 1200; Shot "wheel-clear"; Check ($dark -match '^0[0-9A-Fa-f]0[0-9A-Fa-f]0[0-9A-Fa-f]$' -and $hue -ge 0 -and [Math]::Abs((Hue) - $hue) -le 4) "the slider goes to black and back to the same colour: $dark, then $(Colour), hue $hue then $(Hue)"
-    [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep 1; Shot "wheel-reset"; Click 823 593 1500; Shot "wheel-reset-done"; Check ((Colour) -eq "") "Reset colour gives the style its own colour back: [$(Colour)]"
+    $hue = Hue; DragTo 980 532 768 532; LetGo 1200; Shot "wheel-black"; $dark = Colour
+    DragTo 771 532 986 532; LetGo 1200; Shot "wheel-clear"; Check ($dark -match '^0[0-9A-Fa-f]0[0-9A-Fa-f]0[0-9A-Fa-f]$' -and $hue -ge 0 -and [Math]::Abs((Hue) - $hue) -le 4) "the slider goes to black and back to the same colour: $dark, then $(Colour), hue $hue then $(Hue)"
+    [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep 1; Shot "wheel-reset"; Click 817 516 1500; Shot "wheel-reset-done"; Check ((Colour) -eq "") "Reset colour gives the style its own colour back: [$(Colour)]"
     # Resting on a style or pointing at it with the keys changes nothing. Only a click or Enter takes it; Ctrl+Z brings back the one before.
     function Worn { (@(Get-Content $f | Where-Object { $_ -match '^kit_style=' }) -join ' ') -replace 'kit_style=' }
     # What the window wears, by its picture left of the settings.
@@ -348,6 +372,7 @@ $now = Get-Content "$env:LOCALAPPDATA\Kept\settings.txt"
 Check ($now -contains "kit_style=Linux") "Kept takes the style another Kashkool program made universal, while it is open: $(@($now | Where-Object { $_ -like 'kit_style*' }) -join ' ')"
 $q.CloseMainWindow() | Out-Null; Start-Sleep 2; Remove-Item "$shared\style.txt" -ErrorAction SilentlyContinue
 Look "arabic-dark" "style=0", "dark=1", "language=ar"
+$env:KEPT_FRAMES = "$env:TEMP\kept-frames.txt"; Look "pull" "kit_style=Windows", "kit_style_dark=1", "seen=1", "view=96`t0`t0`t1"; $env:KEPT_FRAMES = $null
 Look "wheel" "kit_style=Windows", "kit_style_dark=1", "preview=1", "seen=1"
 Look "groups-icons" "style=0", "dark=0", "view=96`t0`t0`t1"
 Look "groups-dark" "style=0", "dark=1", "view=0`t1`t1`t2"

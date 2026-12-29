@@ -81,8 +81,12 @@ impl Grid {
             g.columns = (((space - 24.) / g.width) as usize).max(1);
             if t.drives() {
                 g.width = g.width.min(space - 24.);
-            } else if count >= g.columns {
-                g.width += (space - 24. - g.columns as f32 * g.width) / g.columns as f32; // share the room that is left
+            } else {
+                // Share the room that is left. A few files share it too, but do not drift far apart.
+                let most = t.groups.iter().enumerate().map(|(k, (from, _))| t.groups.get(k + 1).map_or(count, |g| g.0) - from).max().unwrap_or(count);
+                let among = g.columns.min(most.max(1));
+                let even = (space - 24.) / among as f32;
+                g.width = if among < g.columns { even.min(g.width * 1.4) } else { even };
             }
             (g.left, g.top) = (8., 8.);
         }
@@ -802,8 +806,8 @@ impl Window {
             return;
         }
         (self.width, self.height) = (r.right as f32 / self.canvas.scale(), r.bottom as f32 / self.canvas.scale());
-        let now = ticks();
-        let passed = if self.moving.get() { ((now - self.painted) as f32 / 1000.).min(0.05) } else { 0.016 };
+        let now = std::time::Instant::now();
+        let passed = if self.moving.get() { (now - self.painted).as_secs_f32().min(0.05) } else { 0.016 };
         self.step.set(passed);
         // The preview pane slides in and out, and the files make room as it comes.
         self.painted = now;
@@ -838,6 +842,7 @@ impl Window {
         self.wanted.borrow_mut().clear();
 
         let g = self.grid(self.tab());
+        self.hold_top(&g);
         let most = (g.all - g.seen()).max(0.);
         let mut moving = false;
         let t = self.tab_mut();
@@ -853,6 +858,7 @@ impl Window {
         if moving {
             self.moving.set(true);
         }
+        self.flow_on(&g);
         // What the mouse is over lights up over a few frames, and what it left fades a little slower.
         if self.frame % 120 == 1 {
             self.lively = crate::rules::animations();
@@ -960,6 +966,7 @@ impl Window {
         if self.moving.get() {
             self.redraw();
         }
+        crate::flow::note(passed, now.elapsed().as_secs_f32(), self.width, g.columns, self.moving.get());
     }
 
     fn paint_title(&self) {
@@ -1480,8 +1487,8 @@ impl Window {
         let count = t.items.len();
         let (first, last) = g.range(t);
         // The title of each group: its words, how many, and a thin line to the edge.
-        for (down, title, many) in g.heads(t) {
-            let y = g.area.t + g.top + down - t.scroll;
+        for (k, (down, title, many)) in g.heads(t).into_iter().enumerate() {
+            let y = self.flowing(count + k, rect(0., g.area.t + g.top + down - t.scroll, 0., 0.)).t;
             if y + GROUP_HEAD < g.area.t || y > g.area.b {
                 continue;
             }
@@ -1501,8 +1508,8 @@ impl Window {
         // Those put by hand are drawn last, above the rows, wherever they are.
         let placed = if g.free { crate::spots::of(&t.path) } else { Default::default() };
         let loose: Vec<usize> = if g.free && !placed.is_empty() { (0..count).filter(|&i| placed.contains_key(&t.items[i].name)).collect() } else { Vec::new() };
-        for i in (first..last).filter(|i| !loose.contains(i)).chain(loose.iter().copied()) {
-            let r = g.place(t, i);
+        for i in self.leaving(first, last).into_iter().chain(first..last).filter(|i| !loose.contains(i)).chain(loose.iter().copied()) {
+            let r = self.flowing(i, g.place(t, i));
             if r.b < g.area.t || r.t > g.area.b {
                 continue;
             }
