@@ -146,6 +146,29 @@ jobs:
         env:
           KEPT_QUIET: 1
         run: ./tools/pictures.ps1 build\Kept.exe
+  # Pictures over coloured wallpapers for the films, only when a commit asks for them. Publishes nothing.
+  film:
+    if: contains(github.event.head_commit.message, '[film]')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - uses: actions/checkout@v7
+        with:
+          ref: pictures
+          path: portfolio
+      - uses: actions/checkout@v7
+        with:
+          path: own
+      - shell: pwsh
+        env:
+          KEPT_QUIET: 1
+        run: |
+          Copy-Item own\tools\stage tools\stage -Recurse
+          ./tools/film.ps1 build\Kept.exe
   publish:
     needs: [build, test, setup-test, open]
     if: needs.build.outputs.publish == 'true'
