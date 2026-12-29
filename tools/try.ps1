@@ -587,6 +587,14 @@ $meant += (Flashes) - $before
 Ask "several"; Shot "kinds-several"; "LISTED $(Listed)"; Check ((Listed) -eq "4 of 8 [sub|away.lnk|c.png|d.jpg]") "a window for opening shows only its kind of file: $(Listed)"; Keys "c" 700; Keys "+{DOWN}" 700; Shot "kinds-two"; Keys "{ENTER}" 4000; "ASKED $(Said)"
 Check ((Said) -eq "2 [$kinds\c.png|$kinds\d.jpg]") "two files chosen in Kept both go to the program: $(Said)"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+# What is typed in the name: a pattern, a folder to go to, and a whole path. And a search in the window.
+Ask "several"; $r = New-Object St+RECT; [St]::GetWindowRect([St]::GetForegroundWindow(), [ref]$r) | Out-Null
+function Name($text) { Click ($r.Left + 300) ($r.Bottom - 53) 500; Keys "^a" 300; Keys "$text{ENTER}" 2500 }
+Keys "^f" 800; Keys "kept no such" 200; Keys "^a" 200; Keys "b.pdf" 3000; Shot "kinds-search"; "LISTED $(Listed)"; Check ((Listed) -like "0 of *") "a search in the window leaves out the other kinds too: $(Listed)"; Keys "{ESC}" 1500
+Name "*.ai"; "LISTED $(Listed)"; Check ((Listed) -eq "3 of 8 [sub|a.ai|away.lnk]") "a pattern typed as the name shows only what fits it: $(Listed)"
+Name "sub"; "LISTED $(Listed)"; Shot "kinds-typed-folder"; Check ((Small) -and (Listed) -like "0 of 0*") "a folder typed as the name is gone to"
+Name "$kinds\c.png"; Start-Sleep 2; "ASKED $(Said)"; Check ((Said) -eq "1 [$kinds\c.png]") "a whole path typed as the name goes to the program: $(Said)"
+Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 Remove-Item "$kinds\c.png", "$kinds\d.jpg"; Ask "several"; Remove-Item "$kinds\sub", "$kinds\away.lnk" -Recurse; Start-Sleep 2; Shot "kinds-none"; "LISTED $(Listed)"; Keys "{ESC}" 2500; New-Item -ItemType Directory "$kinds\sub" | Out-Null; Check ((Said) -like "closed:*") "Esc cancels"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 Ask "folder"; Shot "kinds-folder"; "TREE of the window for a folder"; [St]::Tree([St]::FindWindow("#32770", "Where to keep it")) -split "`n" | Where-Object { $_ -like "*in=#32770*" }; "LISTED $(Listed)"
