@@ -99,7 +99,7 @@ $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\M
 foreach ($which in @(@($Old, "before"), @($Exe, "now"))) {
   if (-not $which[0]) { continue }
   $script:count = $which[1] -eq "now"; End-Kept; Copy-Item $which[0] $kept -Force
-  Start-Process $kept "--default" -Wait; Start-Sleep 2
+  Start-Process $kept "--default"; Start-Sleep 5 # not -Wait: that waits for the helper too, which stays
   Ways $which[1]
   if ($Dockt) { Beside-Dockt $which[1] }
 }
