@@ -1508,7 +1508,7 @@ impl Window {
         // Those put by hand are drawn last, above the rows, wherever they are.
         let placed = if g.free { crate::spots::of(&t.path) } else { Default::default() };
         let loose: Vec<usize> = if g.free && !placed.is_empty() { (0..count).filter(|&i| placed.contains_key(&t.items[i].name)).collect() } else { Vec::new() };
-        for i in self.leaving(first, last).into_iter().chain(first..last).filter(|i| !loose.contains(i)).chain(loose.iter().copied()) {
+        for i in self.in_order(first, last).into_iter().filter(|i| !loose.contains(i)).chain(loose.iter().copied()) {
             let r = self.flowing(i, g.place(t, i));
             if r.b < g.area.t || r.t > g.area.b {
                 continue;

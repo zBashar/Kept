@@ -111,11 +111,17 @@ impl Window {
         on(self.flow.borrow().ways.get(&i), r)
     }
 
-    /// Files that are on their way and no longer belong to those in sight.
-    pub fn leaving(&self, first: usize, last: usize) -> Vec<usize> {
+    /// The files to draw: those in sight and those still leaving it. The furthest from their places come first, so
+    /// that they pass below the ones that hardly move.
+    pub fn in_order(&self, first: usize, last: usize) -> Vec<usize> {
+        let flow = self.flow.borrow();
+        if flow.ways.is_empty() {
+            return (first..last).collect();
+        }
         let count = self.tab().items.len();
-        let mut all: Vec<usize> = self.flow.borrow().ways.keys().copied().filter(|&i| i < count && (i < first || i >= last)).collect();
-        all.sort_unstable();
+        let far = |i: &usize| flow.ways.get(i).map_or(0, |w| (w[0].0.abs() + w[1].0.abs()) as i32);
+        let mut all: Vec<usize> = (first..last).chain(flow.ways.keys().copied().filter(|&i| i < count && (i < first || i >= last))).collect();
+        all.sort_unstable_by_key(|i| (-far(i), *i));
         all
     }
 }

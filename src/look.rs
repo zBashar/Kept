@@ -507,6 +507,7 @@ mod glass;
 struct Composed {
     swap: IDXGISwapChain1,
     context: ID2D1DeviceContext,
+    pace: IDXGIDevice1,
     _keep: (IDCompositionDevice, IDCompositionTarget, IDCompositionVisual),
 }
 
@@ -521,7 +522,7 @@ pub struct Canvas {
     dpi: Cell<f32>,
     composed: Cell<bool>,
     /// Show the next frame without waiting for the screen's turn.
-    pub hurry: Cell<bool>,
+    hurry: Cell<bool>,
     factory: ID2D1Factory1,
     write: IDWriteFactory,
     fonts: RefCell<Vec<IDWriteTextFormat>>,
@@ -701,7 +702,7 @@ impl Canvas {
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
+                BufferCount: 3, // one on the screen, one next, and one free, so that a size never waits
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
@@ -714,7 +715,7 @@ impl Canvas {
             on.SetRoot(&visual)?;
             device.Commit()?;
             *self.target.borrow_mut() = Some(context.cast()?);
-            let c = Composed { swap, context, _keep: (device, on, visual) };
+            let c = Composed { swap, context, pace: dxgi, _keep: (device, on, visual) };
             self.back_buffer(&c)?;
             *self.surface.borrow_mut() = Surface::Composed(c);
         }
@@ -748,6 +749,16 @@ impl Canvas {
         *self.target.borrow_mut() = None;
         *self.surface.borrow_mut() = Surface::None;
         self.lost.set(true);
+    }
+
+    /// One frame ahead at most, so that all follows the mouse closely; more only while the size changes, where a frame
+    /// that is overtaken by the next must not hold it up.
+    pub fn hurry(&self, on: bool) {
+        if self.hurry.replace(on) != on
+            && let Surface::Composed(c) = &*self.surface.borrow()
+        {
+            unsafe { _ = c.pace.SetMaximumFrameLatency(if on { 3 } else { 1 }) }
+        }
     }
 
     pub fn resize(&self) {

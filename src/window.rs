@@ -1053,7 +1053,7 @@ impl Window {
                         self.redraw();
                         return Some(0);
                     }
-                    self.canvas.hurry.set(pulled);
+                    self.canvas.hurry(pulled);
                     self.paint();
                     Some(0)
                 }
@@ -1062,7 +1062,7 @@ impl Window {
                         // Shown with the next picture of the screen, without waiting for it here: whoever pulls
                         // the window waits for this answer.
                         self.sized = std::time::Instant::now();
-                        self.canvas.hurry.set(true);
+                        self.canvas.hurry(true);
                         self.canvas.resize();
                         self.paint();
                     }
