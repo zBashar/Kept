@@ -314,6 +314,8 @@ pub struct Window {
     pub wheel: RefCell<Option<(u32, ID2D1Bitmap)>>,
     pub wheel_places: Cell<(Rect, Rect)>,
     pub wheel_at: Option<(f32, f32, f32)>,
+    /// Where it was let go.
+    pub wheel_last: Option<(f32, f32, f32)>,
     /// The style the arrow keys point at, by its place in the list. The window does not wear it.
     pub pointed: Option<usize>,
     /// A tab of another window would be put here.
@@ -748,6 +750,7 @@ impl Window {
                 wheel: Default::default(),
                 wheel_places: Default::default(),
                 wheel_at: None,
+                wheel_last: None,
                 pointed: None,
                 width: 0.,
                 height: 0.,

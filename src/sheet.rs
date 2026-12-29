@@ -153,9 +153,9 @@ impl Pen<'_> {
         let size = 148.;
         let round = rect(self.l, self.y, self.l + size, self.y + size);
         let now = own.unwrap_or(crate::look::number(look.accent));
-        let (turn, out, light) = self.w.wheel_at.unwrap_or_else(|| crate::colour::place(now));
+        let (turn, out, light) = self.w.on_wheel(own);
         let middle = dot((round.l + round.r) / 2., (round.t + round.b) / 2.);
-        if let Some(b) = self.w.wheel_picture(light) {
+        if let Some(b) = self.w.wheel_picture() {
             c.image(&b, round, 1.);
         }
         c.ring(middle, size / 2. - 0.5, look.field_line, 1.);
@@ -188,7 +188,9 @@ impl Pen<'_> {
         c.circle(knob, 5.5, rgb(now, 1.));
         self.w.add(Hot::Set, rect(bar.l - 8., bar.t - 8., bar.r + 8., bar.b + 8.), SHADE, "");
         self.w.wheel_places.set((rect(middle.x, middle.y, middle.x + size / 2. - 8., 0.), bar));
-        self.w.pill(Hot::Set, OWN_COLOUR, tr("The style's own"), x, round.t + 112., own.is_none(), "");
+        if own.is_some() {
+            self.w.pill(Hot::Set, OWN_COLOUR, tr("Reset colour"), x, round.t + 112., false, tr("Back to the colour of the style"));
+        }
         self.y += size + 18.;
     }
 
@@ -659,13 +661,28 @@ impl Window {
         }
     }
 
-    /// The wheel as a picture, for how light the colours are now.
-    fn wheel_picture(&self, light: f32) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap> {
-        let key = (light * 48.).round() as u32 | (self.canvas.mirrored() as u32) << 16;
+    /// Where the colour is on the wheel, and the slider. A black says no more which colour it came from, so the last
+    /// place is remembered for as long as it is the colour's. Without a colour of one's own the slider is at its clear end.
+    fn on_wheel(&self, own: Option<u32>) -> (f32, f32, f32) {
+        if let Some(held) = self.wheel_at {
+            return held;
+        }
+        match own {
+            Some(own) => self.wheel_last.filter(|l| crate::colour::wheel(l.0, l.1, l.2) == own).unwrap_or_else(|| crate::colour::place(own)),
+            None => {
+                let (turn, out, _) = crate::colour::place(crate::look::number(self.look.accent));
+                (turn, out, 1.)
+            }
+        }
+    }
+
+    /// The wheel as a picture, always in its clear colours, whatever is chosen.
+    fn wheel_picture(&self) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap> {
+        let key = self.canvas.mirrored() as u32;
         let mut kept = self.wheel.borrow_mut();
         if kept.as_ref().is_none_or(|k| k.0 != key) {
             const SIDE: i32 = 148;
-            let (half, light) = (SIDE as f32 / 2., (key & 0xFFFF) as f32 / 48.);
+            let half = SIDE as f32 / 2.;
             let mut pixels = Vec::with_capacity((SIDE * SIDE * 4) as usize);
             for y in 0..SIDE {
                 for x in 0..SIDE {
@@ -674,7 +691,7 @@ impl Window {
                     let dx = if self.canvas.mirrored() { -dx } else { dx };
                     let far = (dx * dx + dy * dy).sqrt();
                     let much = (half - far).clamp(0., 1.);
-                    let c = if much > 0. { crate::colour::wheel(dy.atan2(dx) / std::f32::consts::TAU, (far / (half - 8.)).min(1.), light) } else { 0 };
+                    let c = if much > 0. { crate::colour::wheel(dy.atan2(dx) / std::f32::consts::TAU, (far / (half - 8.)).min(1.), 1.) } else { 0 };
                     for shift in [0, 8, 16] {
                         pixels.push(((c >> shift & 255) as f32 * much) as u8);
                     }
@@ -691,12 +708,12 @@ impl Window {
     pub fn turn_wheel(&mut self, what: usize, at: Dot) {
         let (wheel, bar) = self.wheel_places.get();
         let now = app().settings.theme.clone();
-        let (mut turn, mut out, mut light) = self.wheel_at.unwrap_or_else(|| crate::colour::place(now.kit.colour.unwrap_or(crate::look::number(self.look.accent))));
+        let (mut turn, mut out, mut light) = self.on_wheel(now.kit.colour);
         if what == WHEEL {
             let (dx, dy) = (at.x - wheel.l, at.y - wheel.t);
             (turn, out) = ((dy.atan2(dx) / std::f32::consts::TAU).rem_euclid(1.), ((dx * dx + dy * dy).sqrt() / wheel.w()).min(1.));
-            if self.wheel_at.is_none() && !(0.25..0.9).contains(&light) {
-                light = 0.5; // from black or white every colour of the wheel would be the same
+            if self.wheel_at.is_none() && light < 0.25 {
+                light = 1.; // near black every colour of the wheel would be the same
             }
         } else {
             light = ((at.x - bar.l) / bar.w()).clamp(0., 1.);
@@ -714,6 +731,7 @@ impl Window {
 
     pub fn keep_wheel(&mut self) {
         if let Some((turn, out, light)) = self.wheel_at.take() {
+            self.wheel_last = Some((turn, out, light));
             self.later(move |_| choose(None, Some(Some(crate::colour::wheel(turn, out, light))), None));
         }
     }

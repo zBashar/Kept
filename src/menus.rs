@@ -259,7 +259,10 @@ impl Window {
     fn look_lines(&self) -> Vec<Line> {
         let t = app().settings.theme.clone();
         let group = |text: &str, below: Vec<Line>| Line { text: text.into(), below, ..Default::default() };
-        let colour = vec![check(COLOUR_OWN, tr("The style's own"), t.kit.colour.is_none()), check(COLOUR_WHEEL, tr("Choose on the wheel\u{2026}"), t.kit.colour.is_some())];
+        let mut colour = vec![check(COLOUR_WHEEL, tr("Choose on the wheel\u{2026}"), t.kit.colour.is_some())];
+        if t.kit.colour.is_some() {
+            colour.push(line(COLOUR_OWN, tr("Reset colour")));
+        }
         let sizes = SIZES.iter().enumerate().map(|(i, s)| check(SIZE + i as u32, tr(s.1), (t.text - s.0).abs() < 0.02)).collect();
         let mut fonts = vec![check(FONT, tr("As Windows"), t.font.is_empty())];
         if !t.font.is_empty() {
