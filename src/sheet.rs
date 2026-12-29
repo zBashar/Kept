@@ -24,6 +24,7 @@ const WIDE: f32 = 420.;
 /// Numbers for `Window::slide`: the sheet itself, and from there on one for each switch.
 pub(crate) const SLIDE_SHEET: usize = 9000;
 const SLIDE_SWITCH: usize = 9100;
+const SLIDE_TILE: usize = 9_000_000;
 const HEAD: f32 = 96.;
 /// The room of the version and its button, under every page.
 const FOOT: f32 = 56.;
@@ -79,11 +80,6 @@ fn choose(look: Option<&str>, colour: Option<Option<u32>>, dark: Option<Option<b
             worn.remove(0);
         }
     }
-}
-
-/// The style whose tile the mouse is on.
-pub(crate) fn style_under(hot: &Zone) -> Option<usize> {
-    (hot.hot == Hot::Set && (PRESET..PRESET + crate::kit::STYLES.len()).contains(&hot.index)).then(|| hot.index - PRESET)
 }
 
 /// Where the next line of the sheet goes.
@@ -214,8 +210,10 @@ impl Pen<'_> {
             }
             let x = self.l + (i % each) as f32 * (wide + gap);
             let r = rect(x, self.y, x + wide, self.y + 52.);
-            let (on, over) = (now == Some(i), self.w.is(Hot::Set, first + i) || first == PRESET && self.w.trying == Some(i));
-            let lift = if over && !on { 2. } else { 0. };
+            let (on, pointed) = (now == Some(i), first == PRESET && self.w.pointed == Some(i));
+            let over = self.w.is(Hot::Set, first + i) || pointed;
+            let up = if over && !on { 2. } else { 0. };
+            let lift = self.w.glide(SLIDE_TILE + first + i, up, up, 0.14);
             let r = rect(r.l, r.t - lift, r.r, r.b - lift);
             let round = if look.radius < 1. { 0. } else { (look.radius + 2.).min(10.) };
             let cut = c.within(r, round);
@@ -223,7 +221,7 @@ impl Pen<'_> {
             if cut {
                 c.whole();
             }
-            c.stroke(r, if on { look.accent } else if over { look.dim } else { look.field_line }, round, if on { 2. } else { 1. });
+            c.stroke(r, if on { look.accent } else if pointed { look.text } else if over { look.dim } else { look.field_line }, round, if on || pointed { 2. } else { 1. });
             let name = &if on { format!("✓ {name}") } else { name.to_string() };
             c.text_in(name, rect(x - 4., self.y + 56., x + wide + 4., self.y + 74.), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
             self.w.add(Hot::Set, rect(x, self.y, x + wide, self.y + 74.), first + i, "");
@@ -261,7 +259,7 @@ impl Window {
         // It leaves the way it came, a little quicker; asked for again on its way out, it turns round.
         if self.sheet.is_some() {
             self.sheet_out = !self.sheet_out;
-            self.try_on(None);
+            self.point_at(None);
         } else {
             self.slides.borrow_mut().remove(&SLIDE_SHEET);
             (self.sheet, self.sheet_out) = (Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false }), false);
@@ -740,7 +738,7 @@ impl Window {
         match id {
             CLOSE => {
                 self.sheet_out = true;
-                self.try_on(None);
+                self.point_at(None);
             }
             BEFORE => self.wear_before(),
             _ if (PAGE..PAGE + PAGES.len()).contains(&id) => {
@@ -816,18 +814,10 @@ impl Window {
         self.redraw();
     }
 
-    /// The window wears a style without keeping it, so that one can look before choosing. None: back to the chosen one.
-    pub fn try_on(&mut self, style: Option<usize>) {
-        if style == self.trying || self.wheel_at.is_some() {
-            return;
-        }
-        let mut theme = app().settings.theme.clone();
-        if let Some(i) = style {
-            theme.kit.look = crate::kit::STYLES[i].name.into();
-            theme.kit.colour = None;
-        }
-        self.trying = style;
-        self.wear(&theme);
+    /// The style the arrow keys point at. It is only marked: the window changes when it is taken, never before.
+    pub fn point_at(&mut self, style: Option<usize>) {
+        self.pointed = style;
+        self.redraw();
     }
 
     /// The look from before the last change, step by step.
@@ -836,16 +826,16 @@ impl Window {
         self.later(move |_| menus::restyle(|t| t.choose(Some(&was.look), Some(was.colour), Some(was.dark))));
     }
 
-    /// The arrow keys try the styles on one after another, Enter takes one, Esc goes back to the chosen one.
+    /// The arrow keys go from style to style, Enter takes the marked one, Esc takes the mark away.
     fn style_key(&mut self, key: VIRTUAL_KEY) -> bool {
         let all = crate::kit::STYLES.len();
-        let at = self.trying.or_else(|| crate::kit::find(&app().settings.theme.kit.look).map(|f| f.0)).unwrap_or(0);
+        let at = self.pointed.or_else(|| crate::kit::find(&app().settings.theme.kit.look).map(|f| f.0)).unwrap_or(0);
         let ahead = if crate::words::arabic() { VK_LEFT } else { VK_RIGHT };
         match key {
-            VK_LEFT | VK_RIGHT => self.try_on(Some(if key == ahead { (at + 1) % all } else { (at + all - 1) % all })),
-            VK_UP | VK_DOWN => self.try_on(Some((at + all / 2) % all)),
-            VK_RETURN if self.trying.is_some() => self.set(PRESET + at),
-            VK_ESCAPE if self.trying.is_some() => self.try_on(None),
+            VK_LEFT | VK_RIGHT => self.point_at(Some(if key == ahead { (at + 1) % all } else { (at + all - 1) % all })),
+            VK_UP | VK_DOWN => self.point_at(Some((at + all / 2) % all)),
+            VK_RETURN if self.pointed.is_some() => self.set(PRESET + at),
+            VK_ESCAPE if self.pointed.is_some() => self.point_at(None),
             _ if key.0 == 0x5A && crate::field::down(VK_CONTROL) && !WORN.lock().unwrap().is_empty() => self.wear_before(),
             _ => return false,
         }

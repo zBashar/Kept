@@ -631,9 +631,6 @@ impl Window {
             unsafe { SendMessageW(self.tips, TTM_POP, None, None) };
         }
         self.hot = z;
-        if crate::sheet::style_under(&self.hot) != self.trying && !self.sheet_out {
-            self.timer(T_TRY, 120);
-        }
         self.redraw();
     }
 
