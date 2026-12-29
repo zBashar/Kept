@@ -57,6 +57,7 @@ jobs:
             tests/samples/*
             tests/locked/*
   test:
+    if: ${{ !contains(github.event.head_commit.message, '[again]') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test' }}
     needs: build
     strategy:
       fail-fast: false
@@ -89,6 +90,24 @@ jobs:
         env:
           KEPT_QUIET: 1 # the settings do not open by themselves on the first start
         run: ${{ matrix.run }}
+  # One check many times over, for a fault that shows only now and then. Only when a commit asks for it, in place of the others.
+  again:
+    if: contains(github.event.head_commit.message, '[again]') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [1, 2, 3, 4]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: pwsh
+        env:
+          KEPT_QUIET: 1
+        run: ./tools/again.ps1 build\Kept.exe -Rounds 25
   # Pictures of every style for films and front pages, only when a commit asks for them. Publishes nothing.
   pictures:
     if: contains(github.event.head_commit.message, '[pictures]')
@@ -130,6 +149,7 @@ jobs:
   # The installer: the same Kept.exe with a small program in front of it. It is built, tried on a real Windows desktop
   # and added to whatever the publish job above has published.
   setup:
+    if: ${{ !contains(github.event.head_commit.message, '[again]') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test' }}
     needs: build
     runs-on: ubuntu-24.04
     steps:
