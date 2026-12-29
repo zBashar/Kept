@@ -1487,6 +1487,29 @@ fn opens(folder: &str, folders: bool) -> String {
     }
 }
 
+fn plain() {
+    use windows::Win32::Graphics::Gdi::{COLOR_WINDOWTEXT, HBRUSH};
+    unsafe extern "system" fn hears(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe {
+            if message == WM_DESTROY {
+                PostQuitMessage(0);
+            }
+            DefWindowProcW(h, message, w, l)
+        }
+    }
+    unsafe {
+        let class = WNDCLASSW { lpszClassName: w!("PlainWindow"), lpfnWndProc: Some(hears), hbrBackground: HBRUSH((COLOR_WINDOWTEXT.0 + 1) as *mut _), ..Default::default() };
+        RegisterClassW(&class);
+        let h = CreateWindowExW(WINDOW_EX_STYLE(0), class.lpszClassName, w!("Plain"), WS_OVERLAPPEDWINDOW, 150, 100, 660, 440, None, None, None, None).unwrap();
+        _ = ShowWindow(h, SW_SHOWNORMAL);
+        _ = ShowWindow(h, SW_SHOWNORMAL); // the first follows what the starting program wished, hidden
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            DispatchMessageW(&m);
+        }
+    }
+}
+
 fn main() {
     let given: Vec<String> = std::env::args().skip(1).collect();
     if given.first().is_some_and(|w| w == "update") {
@@ -1521,6 +1544,10 @@ fn main() {
     // Everything Windows says about windows of a kind, for finding out how one comes to be: `tests.exe heard <file> <class>`.
     if given.first().is_some_and(|w| w == "heard") {
         return heard(&given[1], &given[2]);
+    }
+    // A window with nothing in it but one colour, to compare with: `tests.exe plain`.
+    if given.first().is_some_and(|w| w == "plain") {
+        return plain();
     }
     // The small server alone, for the checks that look at the window: `tests.exe ftp 2121`.
     if given.first().is_some_and(|w| w == "ftp") {

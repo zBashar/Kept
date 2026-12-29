@@ -1,7 +1,7 @@
 # Does a window of Kept ever go missing while it opens? A bright window stands behind, a line across the place of the
 # window is read again and again, and the frames are counted in which the bright one shows through after Kept was there.
 # Alone, and with another program that gives the window size after size from its first moment on, as an arranger of windows does.
-param([string]$Exe = ".\Kept.exe", [int]$Rounds = 6, [switch]$Report)
+param([string]$Exe = ".\Kept.exe", [int]$Rounds = 6, [switch]$Report, [switch]$Plain)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -18,7 +18,8 @@ public static class O {
   [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr h, IntPtr o);
   [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int fx, int fy, uint how);
   [DllImport("dwmapi.dll")] static extern int DwmFlush();
-  public static IntPtr Kept() { IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "KeptWindow", null)) != IntPtr.Zero) if (IsWindowVisible(h)) return h; return IntPtr.Zero; }
+  public static string Kind = "KeptWindow";
+  public static IntPtr Kept() { IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, Kind, null)) != IntPtr.Zero) if (IsWindowVisible(h)) return h; return IntPtr.Zero; }
   public static void Close() { var h = Kept(); if (h != IntPtr.Zero) PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
   public static void Place(int x, int y, int w, int t) { SetWindowPos(Kept(), IntPtr.Zero, x, y, w, t, 0x14); }
   // Every frame for a while: how much of the line is the bright colour behind, 0 to 100, and when.
@@ -61,11 +62,13 @@ New-Item -ItemType Directory -Force "C:\Open", "$env:LOCALAPPDATA\Kept" | Out-Nu
 # The size it opens with next time.
 Start-Process $Exe "C:\Open"; Start-Sleep 6; [O]::Place(150, 100, 660, 440); Start-Sleep 2; [O]::Close(); Start-Sleep 2
 $fails = 0
+# For comparison: a plain window of Windows' own kind, with one colour and nothing of Kept in it, opened and pushed the same way.
+$what, $with = $Exe, "C:\Open"; if ($Plain) { $what, $with = (Join-Path (Split-Path $Exe) "tests.exe"), "plain"; [O]::Kind = "PlainWindow" }
 foreach ($push in $false, $true) {
   $name = if ($push) { "given size after size" } else { "alone" }; $bad = 0; $came = 0; $times = @()
   $many = if ($push) { $Rounds * 3 } else { $Rounds }
   foreach ($round in 1..$many) {
-    Start-Process $Exe "C:\Open"
+    if ($Plain) { Start-Process $what $with -WindowStyle Hidden } else { Start-Process $what $with }
     $all = [O]::Watch(3500, $push)
     $first = -1; for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i][1] -lt 60) { $first = $i; break } }
     if ($first -ge 0) {
@@ -77,7 +80,7 @@ foreach ($push in $false, $true) {
     [O]::Close(); Start-Sleep -Milliseconds 1500
   }
   $good = $bad -eq 0 -and $came -eq $many
-  "$(if ($good) { 'ok     ' } elseif ($Report) { 'SEEN   ' } else { 'FAILED ' }) a window that opens $name never goes missing ($came of $many seen, $bad frames without it)"; if (-not $good) { $fails++ }
+  "$(if ($good) { 'ok     ' } elseif ($Report) { 'SEEN   ' } else { 'FAILED ' }) $(if ($Plain) { "for comparison, a plain window" } else { "a window" }) that opens $name never goes missing ($came of $many seen, $bad frames without it)"; if (-not $good) { $fails++ }
 }
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Stop-Process $ground.Id -Force -ErrorAction SilentlyContinue
 if ($fails -and -not $Report) { exit 1 }; exit 0

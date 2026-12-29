@@ -123,9 +123,7 @@ jobs:
         env:
           KEPT_QUIET: 1
         run: |
-          Invoke-WebRequest https://github.com/zBashar/Kept/releases/latest/download/Kept.exe -OutFile Public.exe
-          New-Item -ItemType Directory -Force public | Out-Null; Move-Item Public.exe public\Kept.exe
-          ./tools/open.ps1 (Resolve-Path public\Kept.exe) -Report
+          ./tools/open.ps1 (Resolve-Path build\Kept.exe) -Report -Plain -Rounds 20
       - shell: pwsh
         env:
           KEPT_QUIET: 1
