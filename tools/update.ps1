@@ -4,7 +4,7 @@ New-Item -ItemType Directory -Force served, installed | Out-Null
 Copy-Item build\Kept.exe served\Kept.exe; [IO.File]::AppendAllText("$PWD\served\Kept.exe", "newer")
 $hash = (Get-FileHash served\Kept.exe -Algorithm SHA256).Hash.ToLower()
 $server = Start-Process python "-m http.server 8123 --bind 127.0.0.1 --directory served" -PassThru -WindowStyle Hidden
-Start-Sleep 3
+foreach ($n in 1..60) { try { Invoke-WebRequest http://127.0.0.1:8123/ -UseBasicParsing -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep 1 } } # a busy machine needs its time to bring the server up
 function Offer($version, $sha) { [IO.File]::WriteAllText("$PWD\served\kept.json", "{`"version`":`"$version`",`"sha256`":`"$sha`"}") }
 function Try-Update { Copy-Item build\Kept.exe installed\Kept.exe -Force; build\tests.exe update http://127.0.0.1:8123 "$PWD\installed\Kept.exe" 0.1.0-test.5 }
 $bad = 0

@@ -83,6 +83,17 @@ pub fn start_with_windows(name: &str, command: Option<&str>) {
     }
 }
 
+/// Asked by the task at the sign-in, which is long before Windows gets to what stands under "Run": whether that value
+/// would start the program in this very file. The value stays the switch, and so does the list of Windows itself
+/// (Settings > Apps > Startup, Task Manager), whose no is an odd first number.
+pub fn wanted_at_sign_in(name: &str, program: &str) -> bool {
+    let mut mark = [0u8; 64];
+    let mut size = mark.len() as u32;
+    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
+    let said = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, &HSTRING::from(name), RRF_RT_REG_BINARY, None, Some(mark.as_mut_ptr() as *mut _), Some(&mut size)) } == ERROR_SUCCESS;
+    read(START, name).is_some_and(|v| v.to_lowercase().contains(&program.to_lowercase())) && !(said && size > 0 && mark[0] & 1 == 1)
+}
+
 /// Where Kept is, while the switch is on.
 pub fn program() -> Option<String> {
     read(OWN, "Program").filter(|p| !p.is_empty())

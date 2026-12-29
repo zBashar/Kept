@@ -28,6 +28,8 @@ struct Names {
     folders: HashMap<u64, u32>,
 }
 
+/// Kept was started without a window: reading the drives is in no hurry.
+pub static LATER: AtomicBool = AtomicBool::new(false);
 static ALL: RwLock<Option<Names>> = RwLock::new(None);
 static READY: AtomicBool = AtomicBool::new(false);
 static COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -489,7 +491,8 @@ pub fn switch(on: bool) {
             *ALL.write().unwrap() = Some(names);
             READY.store(true, Ordering::Relaxed);
             old = true;
-            std::thread::sleep(Duration::from_secs(4)); // the window comes first
+            // The window comes first; and when Kept only gets ready, all that starts with Windows does.
+            std::thread::sleep(Duration::from_secs(if LATER.load(Ordering::Relaxed) { 45 } else { 4 }));
         }
         let still = || ROUND.load(Ordering::Relaxed) == round;
         if !old || age() > Duration::from_secs(3600) {
