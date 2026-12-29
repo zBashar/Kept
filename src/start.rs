@@ -3,7 +3,7 @@
 //! so nothing can be left broken. (It once also showed a Start menu of Kept's own; that was taken out.)
 use crate::base::*;
 use crate::settings::Settings;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -80,6 +80,10 @@ pub fn sync(settings: &Settings) -> bool {
 
 /// The E is down, so that a held key does not open window after window.
 static E_DOWN: AtomicBool = AtomicBool::new(false);
+/// When Windows last told of the E going down. A held key is told of again and again, at the latest a second after the
+/// first time; after a longer silence it is a new press, also when the letting go was never heard of.
+static E_AT: AtomicU64 = AtomicU64::new(0);
+const HELD: u64 = 1300;
 static HOME: AtomicIsize = AtomicIsize::new(0);
 /// What the settings ask of the Windows key.
 static WIN_E_ON: AtomicBool = AtomicBool::new(false);
@@ -104,7 +108,9 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     && [VK_CONTROL, VK_SHIFT, VK_MENU].iter().all(|&key| GetAsyncKeyState(key.0 as i32) >= 0)
                 {
                     // Windows + E, and nothing else held: Kept opens, and File Explorer does not hear of it.
-                    if !E_DOWN.swap(true, Ordering::Relaxed) {
+                    let now = ticks();
+                    let silent = now.saturating_sub(E_AT.swap(now, Ordering::Relaxed)) > HELD;
+                    if !E_DOWN.swap(true, Ordering::Relaxed) || silent {
                         _ = PostMessageW(Some(HWND(HOME.load(Ordering::Relaxed) as *mut _)), WM_HOTKEY, WPARAM(HOTKEY as usize), LPARAM(0));
                     }
                     // Other programs that watch the keys still hear of the E: one that opens something on the
@@ -135,6 +141,13 @@ fn watch_again() {
     }
 }
 
+/// Starts Kept away from the thread that listens to the keys. The first start after signing in can take seconds, and a
+/// thread that does not answer in that time is passed over by Windows: it then missed the letting go of the E, and the
+/// next Windows + E was taken for a key still held.
+fn start_kept(how: &'static str) {
+    std::thread::spawn(move || _ = std::process::Command::new(own_path()).arg(how).spawn());
+}
+
 /// Takes from the settings what the keys should do. With nothing to do, the helper ends.
 fn read_settings(h: HWND) {
     let settings = Settings::load();
@@ -156,7 +169,7 @@ unsafe extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> L
         match message {
             WM_READ => read_settings(h),
             // The person's own keys, or Windows + E: a window of Kept.
-            WM_HOTKEY => _ = crate::shell::open_with(None, None, own_path(), "--window", ""),
+            WM_HOTKEY => start_kept("--window"),
             // Awake again (PBT_APMRESUMEAUTOMATIC 18, PBT_APMRESUMESUSPEND 7).
             WM_POWERBROADCAST if matches!(w.0, 7 | 18) => watch_again(),
             // A look every half minute costs nothing and covers what sends no word: unlocking, an administrator's question.
@@ -165,7 +178,7 @@ unsafe extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> L
                 // While Kept stands in place of File Explorer it has to be there, waiting without a window: only a
                 // running Kept takes over what Windows opens in File Explorer directly, such as the Recycle Bin.
                 if crate::explorer::is_on() && FindWindowW(crate::app::HOME, None).is_err() {
-                    crate::shell::open_with(None, None, own_path(), "--wait", "");
+                    start_kept("--wait");
                 }
             }
             WM_CLOSE => _ = DestroyWindow(h),

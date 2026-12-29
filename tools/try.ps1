@@ -393,6 +393,10 @@ public static class St {
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  public static int Count(string name) {
+    int n = 0; EnumWindows((h, l) => { var c = new System.Text.StringBuilder(64); GetClassName(h, c, 64); if (c.ToString() == name && IsWindowVisible(h)) n++; return true; }, IntPtr.Zero); return n;
+  }
   // Every part of a window, for a look at what a program put into its Save window.
   public static string Tree(IntPtr top) {
     var all = new System.Text.StringBuilder();
@@ -431,6 +435,11 @@ Check ((Kepts) -eq 1) "Windows + E opens Kept ($(Kepts))"
 $heard = @(Get-Content $lone -ErrorAction SilentlyContinue)
 Check ($heard.Count -ge 3 -and $heard[1] -eq "lone" -and $heard[-1] -eq "combo") "a program that opens on the Windows key alone hears Windows + E as two keys, not as the key alone (heard: $($heard -join ' '))"
 Stop-Process -Id $watcher.Id -Force -ErrorAction SilentlyContinue
+# The letting go of the E gets lost, as on a PC that is busy for a moment: the next Windows + E has to open Kept all the same.
+function Windows-Of-Kept { [St]::Count("KeptWindow") }
+$had = Windows-Of-Kept; [W]::keybd_event(0x5B, 0, 0, 0); Start-Sleep -Milliseconds 60; [W]::keybd_event(0x45, 0, 0, 0); Start-Sleep -Milliseconds 60; [W]::keybd_event(0x5B, 0, 2, 0); Start-Sleep 4
+$one = Windows-Of-Kept; Tap @(0x5B, 0x45); Start-Sleep 4; $two = Windows-Of-Kept
+Check ($one -eq $had + 1 -and $two -eq $had + 2) "Windows + E opens Kept again when the letting go of the E was never heard ($had, $one, $two)"
 Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "* - Kept" } | Stop-Process -Force; Start-Sleep 2
 Tap @(0x11, 0x12, 0x4B); Start-Sleep 5
 Check ((Kepts) -eq 1) "keys of one's own open Kept from anywhere ($(Kepts))"
