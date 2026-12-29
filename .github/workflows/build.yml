@@ -128,6 +128,25 @@ jobs:
         env:
           KEPT_QUIET: 1
         run: ./tools/open.ps1 (Resolve-Path build\Kept.exe) -Rounds ${{ contains(github.event.head_commit.message, '[open]') && 24 || 6 }}
+  # However Kept is opened, it comes in front of the program in use. With [front] the newest public version is tried the
+  # same way first, to see that the checks find the fault it had.
+  front:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: pwsh
+        env:
+          KEPT_QUIET: 1
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download test --repo zBashar/Dockt --pattern Dockt.exe --output Dockt.exe
+          $old = ""
+          if ("${{ contains(github.event.head_commit.message, '[front]') }}" -eq "true") { gh release download --repo zBashar/Kept --pattern Kept.exe --output Before.exe; $old = "Before.exe" }
+          ./tools/front.ps1 (Resolve-Path build\Kept.exe) -Dockt (Resolve-Path Dockt.exe) -Old $old
   # Pictures of every style for films and front pages, only when a commit asks for them. Publishes nothing.
   pictures:
     if: contains(github.event.head_commit.message, '[pictures]')
@@ -147,7 +166,7 @@ jobs:
           KEPT_QUIET: 1
         run: ./tools/pictures.ps1 build\Kept.exe
   publish:
-    needs: [build, test, setup-test, open]
+    needs: [build, test, setup-test, open, front]
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:

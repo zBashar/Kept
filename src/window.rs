@@ -883,7 +883,7 @@ impl Window {
                 }
             } else {
                 _ = ShowWindow(h, if maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL });
-                _ = SetForegroundWindow(h);
+                crate::front::front(h);
             }
             Some(Win::of(h))
         }

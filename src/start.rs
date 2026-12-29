@@ -16,7 +16,7 @@ const CLASS: PCWSTR = w!("KeptStart");
 const WM_READ: u32 = WM_APP + 4;
 const HOTKEY: i32 = 1;
 /// Marks keys pressed by a program of ours, so that this one does not answer to them.
-const OURS: usize = 0x4B53_7472;
+pub const OURS: usize = 0x4B53_7472;
 
 // ---------------------------------------------------------------- on and off, used by Kept
 
@@ -85,7 +85,7 @@ static E_DOWN: AtomicBool = AtomicBool::new(false);
 static E_AT: AtomicU64 = AtomicU64::new(0);
 const HELD: u64 = 1300;
 /// A key that Windows keeps free and no program answers to.
-const NOTHING: u8 = 0xE8;
+pub const NOTHING: u8 = 0xE8;
 static HOME: AtomicIsize = AtomicIsize::new(0);
 /// What the settings ask of the Windows key.
 static WIN_E_ON: AtomicBool = AtomicBool::new(false);

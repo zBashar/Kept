@@ -176,12 +176,7 @@ pub(crate) fn open(request: Request) {
     }
     match last {
         Some(window) if !request.window => {
-            unsafe {
-                if IsIconic(window.hwnd()).as_bool() {
-                    _ = ShowWindow(window.hwnd(), SW_RESTORE);
-                }
-                _ = SetForegroundWindow(window.hwnd());
-            }
+            crate::front::front(window.hwnd());
             window::with(window.hwnd(), |w| w.open_tabs(wanted));
         }
         _ => _ = Window::create(wanted),
