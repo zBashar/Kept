@@ -508,6 +508,8 @@ struct Composed {
     swap: RefCell<IDXGISwapChain1>,
     /// The pictures are new and not on the screen yet: until they hold the first one, the old ones stay there.
     fresh: Cell<bool>,
+    /// The ones before, until the screen has surely let go of them.
+    old: RefCell<Option<(IDXGISwapChain1, std::time::Instant)>>,
     makes: IDXGIFactory2,
     d3d: ID3D11Device,
     /// How large its pictures are. The window may use less of them, so that they are not made anew for every size.
@@ -531,10 +533,14 @@ impl Composed {
                 context.Flush();
                 let begun = std::time::Instant::now();
                 let mut done = windows::core::BOOL(0);
-                while !done.as_bool() && begun.elapsed().as_millis() < 30 {
+                while !done.as_bool() && begun.elapsed().as_millis() < 100 {
                     _ = context.GetData(&drawn, Some(&mut done as *mut _ as *mut _), 4, 0);
                     std::thread::yield_now();
                 }
+            }
+            // Drawn is not yet handed to the screen: one round of it, and the first picture is there when the pictures change.
+            if self.old.borrow().is_some() {
+                _ = windows::Win32::Graphics::Dwm::DwmFlush();
             }
             self.shown.2.SetContent(&*self.swap.borrow())?;
             self.shown.0.Commit()
@@ -733,7 +739,7 @@ impl Canvas {
             let visual = device.CreateVisual()?;
             on.SetRoot(&visual)?;
             *self.target.borrow_mut() = Some(context.cast()?);
-            let c = Composed { swap: RefCell::new(swap), fresh: Cell::new(true), makes, d3d, room: Cell::new((width, height)), context, pace: dxgi, shown: (device, on, visual) };
+            let c = Composed { swap: RefCell::new(swap), fresh: Cell::new(true), old: RefCell::new(None), makes, d3d, room: Cell::new((width, height)), context, pace: dxgi, shown: (device, on, visual) };
             self.back_buffer(&c)?;
             *self.surface.borrow_mut() = Surface::Composed(c);
         }
@@ -810,7 +816,8 @@ impl Canvas {
                         // New ones beside the old, never the old ones emptied: those are what the eye sees until then.
                         Self::pictures(&c.makes, &c.d3d, room.0, room.1).and_then(|swap| {
                             c.context.SetTarget(None);
-                            c.swap.replace(swap);
+                            let old = c.swap.replace(swap);
+                            c.old.replace(Some((old, std::time::Instant::now())));
                             c.fresh.set(true);
                             c.room.set(room);
                             self.back_buffer(c)
@@ -865,6 +872,9 @@ impl Canvas {
         if let Surface::Composed(c) = &*self.surface.borrow() {
             let fresh = c.fresh.get();
             ok = ok && unsafe { c.swap.borrow().Present(if self.hurry.get() || fresh { 0 } else { 1 }, DXGI_PRESENT(0)) }.is_ok();
+            if !fresh && c.old.borrow().as_ref().is_some_and(|o| o.1.elapsed().as_millis() > 200) {
+                c.old.replace(None);
+            }
             if ok && fresh {
                 c.fresh.set(false);
                 ok = unsafe { c.change() }.is_ok();

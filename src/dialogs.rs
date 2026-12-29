@@ -457,6 +457,31 @@ pub fn give(dialog: HWND, path: &str) -> bool {
     }
 }
 
+/// A window that asks for a folder first goes there when it is given one, and takes it at the second press.
+fn press_again(dialog: HWND, folder: &str) {
+    let (h, sent) = (dialog.0 as isize, folder.to_string());
+    std::thread::spawn(move || unsafe {
+        let dialog = HWND(h as *mut _);
+        for _ in 0..80 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if !IsWindowVisible(dialog).as_bool() {
+                return;
+            }
+            let Some(field) = name_field(dialog) else { return };
+            let mut now = [0u16; 520];
+            let mut length = 0;
+            _ = SendMessageTimeoutW(field, WM_GETTEXT, WPARAM(now.len()), LPARAM(now.as_mut_ptr() as isize), SMTO_ABORTIFHUNG, 1000, Some(&mut length));
+            let now = String::from_utf16_lossy(&now[..length.min(now.len())]);
+            // Only once it is there: the field then has the folder's own name.
+            if now != sent && !now.is_empty() && sent.trim_end_matches('\\').ends_with(&now) && windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(dialog).as_bool() {
+                let button = GetDlgItem(Some(dialog), 1).unwrap_or_default();
+                _ = PostMessageW(Some(dialog), WM_COMMAND, WPARAM(1), LPARAM(button.0 as isize));
+                return;
+            }
+        }
+    });
+}
+
 /// Takes the window to a folder. A name that was already typed there, as in a Save window, is put back afterwards,
 /// so the one who saves only has to press Save.
 pub fn give_folder(dialog: HWND, folder: &str) -> bool {
@@ -579,7 +604,7 @@ impl Window {
             let editing = self.field == Some(Which::Save);
             self.text_box(field, editing, self.is(Hot::Pick, 2));
             self.add(Hot::Pick, field, 2, "");
-            self.save_name.draw(c, look, rect(field.l + 10., field.t + 1., field.r - 8., field.b - 1.), editing && self.active, tr("Name"));
+            self.save_name.draw(c, look, rect(field.l + 10., field.t + 1., field.r - 8., field.b - 1.), editing && self.active, if pick.save { tr("Name") } else { "" });
         }
     }
 
@@ -972,7 +997,7 @@ impl Window {
         }
         let dialog = HWND(pick.dialog as *mut _);
         match path {
-            Some(path) if pick.folders && give(dialog, path) => {}
+            Some(path) if pick.folders && give(dialog, path) => press_again(dialog, path),
             Some(path) if std::path::Path::new(path).is_dir() && give_folder(dialog, path) => bring_back(dialog), // the name is typed and Save pressed there
             Some(path) if !std::path::Path::new(path).is_dir() && give(dialog, path) => {}
             Some(_) => {

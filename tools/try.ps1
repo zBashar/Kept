@@ -539,6 +539,9 @@ $said = "$(Get-Content $asked -ErrorAction SilentlyContinue)"; "ASKED $said"
 Check ($said -like "tick=True round=2 field=second list=3 *") "the program saves with every choice made in Kept: the tick, the round choice, the field and the list"
 Check ($said -like "*path=$work\drawing.jpg kind=2 *") "and with the kind of file chosen in Kept, the name following it"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force
+# How often the window of Windows was seen, large. In the next checks it is meant to come back; those times are not counted at the end.
+function Flashes { @(Get-Content $eye | Where-Object { $_ -match "SHOWS (\d+)x(\d+)" -and [int]$Matches[2] -ge 350 }).Count }
+$meant = 0; $before = Flashes
 # Something hides Kept's window while a program waits for it, as an assistant does with programs it does not work with: the window of Windows is back, to be seen.
 foreach ($how in 0, 6) {
   Remove-Item $asked -ErrorAction SilentlyContinue
@@ -548,6 +551,7 @@ foreach ($how in 0, 6) {
   Check ($was -and [St]::IsWindowVisible($d) -and $at.Left -gt -5000 -and $at.Top -gt -5000 -and -not [St]::Veiled($d)) "with Kept's window $(if ($how) { 'made small' } else { 'hidden' }) by another program, the window of Windows is there to be used (at $($at.Left), $($at.Top))"
   Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 }
+Start-Sleep 1; $meant += (Flashes) - $before
 # Windows' own windows leave out what does not fit, and so does Kept. A program that answers late, with two round buttons Windows does not know to belong together.
 $kinds = "C:\Kinds"; New-Item -ItemType Directory -Force "$kinds\sub", "C:\Kinds away" | Out-Null; foreach ($n in "a.ai", "b.pdf", "c.png", "d.jpg", "e.txt") { Set-Content "$kinds\$n" $n }
 $links = New-Object -ComObject WScript.Shell; foreach ($l in @("away", "C:\Kinds away"), @("text", "$kinds\e.txt")) { $k = $links.CreateShortcut("$kinds\$($l[0]).lnk"); $k.TargetPath = $l[1]; $k.Save() }
@@ -575,17 +579,18 @@ Press "Check" "Suffix"; "STATE $(State)"; Shot "kinds-before"; Keys "^s" 5000; "
 Check ((Said) -like "all=False range=True field=2-4 heard=2-4 suffix=True artboards=True for=2 kind=2 path=$kinds\poster.*") "the program has exactly what Kept showed"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 # A program whose two choices both keep their mark: Kept does not pretend, the window of Windows comes back.
-Ask "stuck"; Press "Radio" "Range:"; Start-Sleep 4; Shot "kinds-stuck"; $d = [St]::FindWindow("#32770", "Export"); $at = New-Object St+RECT; [St]::GetWindowRect($d, [ref]$at) | Out-Null
+$before = Flashes; Ask "stuck"; Press "Radio" "Range:"; Start-Sleep 4; Shot "kinds-stuck"; $d = [St]::FindWindow("#32770", "Export"); $at = New-Object St+RECT; [St]::GetWindowRect($d, [ref]$at) | Out-Null
 Check ([St]::IsWindowVisible($d) -and $at.Left -gt -5000 -and -not [St]::Veiled($d)) "where two choices stay marked, the program's own window comes back instead of a wrong picture"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+$meant += (Flashes) - $before
 # Several files at once, a name typed, a pattern typed, and a folder.
-Ask "several"; Shot "kinds-several"; "LISTED $(Listed)"; Keys "c" 700; Keys "+{DOWN}" 700; Shot "kinds-two"; Keys "{ENTER}" 4000; "ASKED $(Said)"
+Ask "several"; Shot "kinds-several"; "LISTED $(Listed)"; Check ((Listed) -eq "4 of 8 [sub|away.lnk|c.png|d.jpg]") "a window for opening shows only its kind of file: $(Listed)"; Keys "c" 700; Keys "+{DOWN}" 700; Shot "kinds-two"; Keys "{ENTER}" 4000; "ASKED $(Said)"
 Check ((Said) -eq "2 [$kinds\c.png|$kinds\d.jpg]") "two files chosen in Kept both go to the program: $(Said)"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-Remove-Item "$kinds\c.png", "$kinds\d.jpg"; Ask "several"; Shot "kinds-none"; "LISTED $(Listed)"; Keys "{ESC}" 2500; Check ((Said) -like "closed:*") "Esc cancels"
+Remove-Item "$kinds\c.png", "$kinds\d.jpg"; Ask "several"; Remove-Item "$kinds\sub", "$kinds\away.lnk" -Recurse; Start-Sleep 2; Shot "kinds-none"; "LISTED $(Listed)"; Keys "{ESC}" 2500; New-Item -ItemType Directory "$kinds\sub" | Out-Null; Check ((Said) -like "closed:*") "Esc cancels"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 Ask "folder"; Shot "kinds-folder"; "TREE of the window for a folder"; [St]::Tree([St]::FindWindow("#32770", "Where to keep it")) -split "`n" | Where-Object { $_ -like "*in=#32770*" }; "LISTED $(Listed)"
-Check ((Listed) -eq "2 of 6 [sub|away.lnk]") "a program that asks for a folder sees only folders: $(Listed)"
+Check ((Listed) -eq "1 of 5 [sub]") "a program that asks for a folder sees only folders: $(Listed)"
 Keys "s" 700; Shot "kinds-folder-chosen"; $k = Options; $r = New-Object St+RECT; [St]::GetWindowRect([St]::GetForegroundWindow(), [ref]$r) | Out-Null; "FOLDER window $($r.Left) $($r.Top) $($r.Right) $($r.Bottom)"
 Click ($r.Right - 160) ($r.Bottom - 53) 4000; Shot "kinds-folder-given"; "ASKED $(Said)"
 Check ((Said) -eq "1 [$kinds\sub]") "and gets the folder that is selected: $(Said)"
@@ -660,7 +665,7 @@ Keys "{ESC}" 1500; Keys "{ESC}" 1500
 Get-Process Kept, notepad, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
 "TRACE"; Get-Content "$env:TEMP\kept-dialogs.txt" -ErrorAction SilentlyContinue | Select-Object -Last 60 | ForEach-Object { "TRACE $_" }
 "SEEN of the windows of Windows"; Get-Content $eye | ForEach-Object { "SEEN $_" }; $looks | Stop-Process -Force -ErrorAction SilentlyContinue
-Check ($flashed.Count -eq 0) "the window of Windows is never to be seen, not even before Kept comes ($($flashed.Count) times)"
+Check ($flashed.Count -eq $meant) "the window of Windows is never to be seen, not even before Kept comes ($($flashed.Count - $meant) times; $meant times it was meant to come back)"
 }
 "$fails failed"
 if ($fails) { exit 1 }

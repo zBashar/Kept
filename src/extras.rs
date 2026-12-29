@@ -138,6 +138,13 @@ extern "system" fn look(h: HWND, seen: LPARAM) -> BOOL {
             }
         }
         let id = GetDlgCtrlID(h);
+        // The window for opening keeps the kinds of file, and the words before them, beside the name.
+        if !boxed && matches!(id, 0x470 | 0x441) {
+            if class == "ComboBox" && IsWindowVisible(h).as_bool() {
+                seen.types = Some(h);
+            }
+            return true.into();
+        }
         if id == 1 && class == "Button" {
             seen.read.button = words(h);
         }
@@ -148,7 +155,7 @@ extern "system" fn look(h: HWND, seen: LPARAM) -> BOOL {
             return true.into();
         }
         // Windows' own: the buttons, the name and its label, the label of the kinds, and the older window's list.
-        let old_own = (0x440..0x500).contains(&id) && !matches!(id, 0x470 | 0x441);
+        let old_own = (0x440..0x500).contains(&id);
         if matches!(id, 1 | 2 | 9 | 1090 | 1148) || old_own {
             return true.into();
         }
@@ -271,12 +278,16 @@ pub fn read(dialog: HWND) -> Read {
 /// options a moment later. Two readings in a row must agree, and `right` must hold; after a while it is as it is.
 pub fn settled(dialog: HWND, right: &dyn Fn(&Read) -> bool) -> Read {
     let mut last = read(dialog);
+    let begun = std::time::Instant::now();
     for _ in 0..24 {
+        if begun.elapsed().as_secs() >= 5 {
+            break;
+        }
         unsafe { windows::Win32::System::Threading::Sleep(60) };
         let now = read(dialog);
         let same = now.sound && last.sound && now.extras == last.extras;
         last = now;
-        if (same && right(&last)) || !last.sound {
+        if same && right(&last) {
             break;
         }
     }
@@ -332,6 +343,7 @@ fn hold(h: HWND, act: impl FnOnce(), done: &dyn Fn() -> bool) -> bool {
         let mut took = false;
         for _ in 0..40 {
             Sleep(25);
+            SILENT.set(false); // busy with the change just now: it is asked again
             took = done();
             if took {
                 break;
@@ -343,14 +355,27 @@ fn hold(h: HWND, act: impl FnOnce(), done: &dyn Fn() -> bool) -> bool {
     }
 }
 
-/// Another line of a list: the keys Home and Down, pressed in it. Says whether it took.
+/// Another line of a list: the keys Home and Down, pressed in it. The list of the kinds of file does not follow the
+/// keys in every window: then the line is set, and its window told the same as after a press. Says whether it took.
 pub fn choose(h: isize, index: usize) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_HOME};
     let w = HWND(h as *mut _);
     SILENT.set(false);
     let mut all = vec![VK_HOME];
     all.resize(index + 1, VK_DOWN);
-    hold(w, || keys(&all), &|| ask(w, CB_GETCURSEL, 0, 0) == index as isize)
+    let done = || ask(w, CB_GETCURSEL, 0, 0) == index as isize;
+    if hold(w, || keys(&all), &done) {
+        return true;
+    }
+    SILENT.set(false);
+    ask(w, CB_SETCURSEL, index, 0);
+    if let Ok(parent) = unsafe { GetParent(w) } {
+        let id = unsafe { GetDlgCtrlID(w) } as usize & 0xFFFF;
+        ask(parent, WM_COMMAND, id | (CBN_SELENDOK as usize) << 16, h);
+        ask(parent, WM_COMMAND, id | (CBN_SELCHANGE as usize) << 16, h);
+    }
+    SILENT.set(false);
+    done()
 }
 
 /// Other words in a field, and whether they are there. An edit field tells its window by itself that it changed; a
