@@ -61,7 +61,20 @@ function Way($what, $do) {
   Check ($came -ge 0 -and [F]::Kind($h) -eq "KeptWindow") "${what}: in front after $came ms, and a moment later [$([F]::Kind($h)) $([F]::Title($h))], windows of Kept $had, now $([F]::Kepts().Count)"
   if ([F]::Kind($h) -ne "KeptWindow") { Shot (("$script:tag $what") -replace '[^a-z0-9]+', '-') }
 }
-function Run-In-The-Background($file, $words) { Start-Process $file $words }
+# Most programs that open a folder were not used last themselves. This script was, it pressed the keys and the mouse, and
+# what it starts would have an easy time. So another one, which waits in the background, does the starting.
+$go = "$PWD\front-go.txt"; Remove-Item $go -ErrorAction SilentlyContinue
+$starter = 'while ($true) { if (Test-Path "GO") { Start-Sleep -Milliseconds 30; $l = @(Get-Content "GO"); Remove-Item "GO"; if ($l.Count -gt 1) { Start-Process $l[0] $l[1] } else { Start-Process $l[0] } }; Start-Sleep -Milliseconds 30 }'.Replace("GO", $go)
+Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($starter)))
+function Let-Start($file, $words) { [IO.File]::WriteAllLines($go, @(@($file, $words) | Where-Object { $_ })) }
+# The dock's sign of one colour, pressed with the mouse: File Explorer's yellow, or Kept's black.
+function Press-Sign($which) {
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object Drawing.Bitmap $s.Width, 60; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, $s.Height - 70, 0, 0, $b.Size); $g.Dispose(); $all = @()
+  foreach ($x in ([int]($s.Width / 5))..([int]($s.Width * 4 / 5))) { $n = 0; foreach ($y in 0..19) { $c = $b.GetPixel($x, 3 * $y); if ($which -eq "yellow" -and $c.R -gt 235 -and $c.G -gt 170 -and $c.G -lt 225 -and $c.B -lt 110 -or $which -eq "black" -and $c.R -lt 24 -and $c.G -lt 24 -and $c.B -lt 28) { $n++ } }; if ($n -ge 4) { $all += $x } }
+  if (-not $all) { Write-Host "NOTE no $which sign in the dock"; return }
+  $x = $all[[int]($all.Count / 2)]; Write-Host "the $which sign is at $x"
+  foreach ($y in 60, 45, 38) { [F]::SetCursorPos($x, $s.Height - $y) | Out-Null; Start-Sleep -Milliseconds 120 }; [F]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60; [F]::mouse_event(4, 0, 0, 0, 0)
+}
 $place = "$env:ProgramFiles\Kept"; New-Item -ItemType Directory -Force $place | Out-Null; $kept = "$place\Kept.exe"
 function Ways($tag) {
   $script:tag = $tag; "--- $tag, Windows keeps the front for $([F]::Lock()) ms"
@@ -70,15 +83,15 @@ function Ways($tag) {
   Way "${tag}: Windows + E, a window of Kept behind" { Tap @(0x5B, 0x45) }
   Close-Kepts
   Way "${tag}: Windows + E, Kept waiting without a window" { Tap @(0x5B, 0x45) }
-  Way "${tag}: a folder from another program, a window behind" { Start-Process $kept "C:\Windows\Web" }
+  Way "${tag}: a folder from another program, a window behind" { Let-Start $kept "C:\Windows\Web" }
   foreach ($h in [F]::Kepts()) { [F]::ShowWindowAsync($h, 6) | Out-Null }; Start-Sleep 1
-  Way "${tag}: a folder from another program, Kept minimised" { Start-Process $kept "C:\Windows\Media" }
-  Way "${tag}: its icon, as a dock or Start runs it" { Start-Process $kept }
+  Way "${tag}: a folder from another program, Kept minimised" { Let-Start $kept "C:\Windows\Media" }
+  Way "${tag}: its icon, as a dock or Start runs it" { Let-Start $kept }
   Close-Kepts
-  Way "${tag}: a folder through Windows, no window yet" { Start-Process "C:\Windows\Fonts\.." }
-  Way "${tag}: a folder that Windows opens in File Explorer" { Start-Process explorer.exe "C:\Windows\Web" }
+  Way "${tag}: a folder through Windows, no window yet" { Let-Start "C:\Windows\Fonts\.." }
+  Way "${tag}: a folder that Windows opens in File Explorer" { Let-Start "explorer.exe" "C:\Windows\Web" }
   End-Kept
-  Way "${tag}: a folder, Kept not running" { Start-Process $kept "C:\Windows\Web" }
+  Way "${tag}: a folder, Kept not running" { Let-Start $kept "C:\Windows\Web" }
 }
 function Beside-Dockt($tag) {
   $env:DOCKT_FOLDER = "$PWD\front-dockt"; $env:KASHKOOL_STYLE = "$PWD\front-style"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
@@ -89,7 +102,12 @@ function Beside-Dockt($tag) {
     if ($how -eq "not running") { End-Kept }
     Way "$tag beside Dockt: Kept from its search, $how" { Tap @(0x5B); Start-Sleep 2; [Windows.Forms.SendKeys]::SendWait("kept"); Start-Sleep 2; [Windows.Forms.SendKeys]::SendWait("{ENTER}") }
   }
-  Shot "$tag-dockt"
+  Way "$tag beside Dockt: Kept's sign in the dock, a window behind" { Press-Sign "black" }
+  foreach ($h in [F]::Kepts()) { [F]::ShowWindowAsync($h, 6) | Out-Null }; Start-Sleep 1
+  Way "$tag beside Dockt: Kept's sign in the dock, minimised" { Press-Sign "black" }
+  Shot "$tag-dockt"; Close-Kepts
+  Way "$tag beside Dockt: File Explorer's sign in the dock, no window yet" { Press-Sign "yellow" }
+  Way "$tag beside Dockt: File Explorer's sign in the dock, a window behind" { Press-Sign "yellow" }
   [F]::PostMessage([F]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3
   Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 }
