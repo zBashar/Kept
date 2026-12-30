@@ -30,7 +30,8 @@ public static class M {
 function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
 function Keys($k, $wait = 500) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
 function Ours { $w = [M]::FindWindow("KeptWork", [NullString]::Value); if ($w -ne 0 -and [M]::IsWindowVisible($w)) { $w } else { [IntPtr]::Zero } }
-function Theirs { $w = [M]::FindWindow("OperationStatusWindow", [NullString]::Value); $d = [M]::FindWindow("#32770", [NullString]::Value); foreach ($one in $w, $d) { if ($one -ne 0 -and [M]::IsWindowVisible($one)) { return "[$([M]::Text($one))] of $([M]::Owner($one)), after: $(Get-Date -Format HH:mm:ss)" } } }
+function Theirs { $w = [M]::FindWindow("OperationStatusWindow", [NullString]::Value); $d = [M]::FindWindow("#32770", [NullString]::Value); foreach ($one in $w, $d) { if ($one -ne 0 -and [M]::IsWindowVisible($one) -and [M]::Owner($one) -eq "Kept") { # not what Windows itself has to say meanwhile
+      return "[$([M]::Text($one))] of $([M]::Owner($one)), after: $(Get-Date -Format HH:mm:ss)" } } }
 function Wait-For($what, $for = 12) { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.Elapsed.TotalSeconds -lt $for) { if (& $what) { return $true }; $t2 = Theirs; if ($t2) { $script:windows = $t2 }; Start-Sleep -Milliseconds 60 }; $false }
 function Asked($for = 12) { Wait-For { $w = Ours; $w -ne 0 -and [M]::Text($w) -notmatch "^\d+%" } $for }
 function Gone($for = 60) { Wait-For { (Ours) -eq 0 } $for }
