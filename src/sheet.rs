@@ -24,10 +24,13 @@ const WIDE: f32 = 420.;
 /// Numbers for `Window::slide`: the sheet itself, and from there on one for each switch.
 pub(crate) const SLIDE_SHEET: usize = 9000;
 const SLIDE_SWITCH: usize = 9100;
+const SLIDE_PAGES: usize = 9020;
 const SLIDE_TILE: usize = 9_000_000;
 const HEAD: f32 = 96.;
 /// The room of the version and its button, under every page.
 const FOOT: f32 = 56.;
+/// Below this height of the window the settings keep only what is needed.
+const LOW: f32 = 290.;
 
 // What can be pressed, by number.
 const CLOSE: usize = 1;
@@ -322,7 +325,8 @@ impl Window {
     }
 
     pub fn scroll_sheet(&mut self, by: f32) {
-        let room = self.height - TITLE - HEAD - FOOT - self.sheet_gap();
+        let (head, foot) = self.sheet_ends();
+        let room = self.height - TITLE - head - foot - self.sheet_gap();
         if let Some(s) = &mut self.sheet {
             s.scroll = (s.scroll + by).clamp(0., (s.tall.get() - room).max(0.));
         }
@@ -341,6 +345,12 @@ impl Window {
     fn sheet_wide(&self) -> f32 {
         let all = self.width - 2. * self.sheet_gap();
         if all < WIDE + 60. { all } else { WIDE }
+    }
+
+    /// How high the head and the foot stand. In a very low window the names of the pages take the place of the title,
+    /// and the foot is found at the end of the page, so that something of the page itself is always seen.
+    fn sheet_ends(&self) -> (f32, f32) {
+        if self.height < LOW { (44., 0.) } else { (HEAD, FOOT) }
     }
 
     /// Where the settings lie once they are open.
@@ -398,14 +408,15 @@ impl Window {
             c.line(dot(all.l + look.edge / 2., all.t), dot(all.l + look.edge / 2., all.b), look.panel_line, look.edge);
         }
         let (l, r) = (all.l + 20., all.r - 20.);
-        let all = rect(all.l, all.t, all.r, all.b - FOOT);
+        let (head, foot) = self.sheet_ends();
+        let all = rect(all.l, all.t, all.r, all.b - foot);
 
         let (settings, on) = {
             let a = app();
             (a.settings.clone(), explorer::is_on())
         };
         let t = &settings.theme;
-        let top = all.t + HEAD;
+        let top = all.t + head;
         let mut p = Pen { w: self, l, r, y: top + 10. - sheet.scroll };
         c.push(rect(all.l + look.edge, top, all.r - look.edge, all.b));
         match sheet.page {
@@ -503,19 +514,38 @@ impl Window {
                 p.action(DONATE, tr("Support Kept"), tr("Kept is free, and a cup of tea helps."), tr("Buy me a cup of tea"));
             }
         }
+        if foot == 0. {
+            self.paint_version(l, r, rect(all.l, p.y, all.r, p.y + FOOT));
+            p.y += FOOT - 20.;
+        }
         c.pop();
         sheet.tall.set(p.y + sheet.scroll - top + 20.);
         // Whatever scrolled out of sight cannot be pressed.
         self.zones.borrow_mut().retain(|z| z.hot != Hot::Set || (z.area.b > top && z.area.t < all.b && (z.area.t + z.area.b) / 2. > top));
 
-        c.text(&look.titled(tr("Settings")), rect(l, all.t + 14., r - 40., all.t + 44.), Font::Title, look.text);
-        self.button_at(CLOSE, glyph::CLOSE, rect(all.r - 46., all.t + 12., all.r - 14., all.t + 44.));
-        let mut x = l;
-        for (i, name) in PAGES.iter().enumerate() {
-            x = self.pill(Hot::Set, PAGE + i, tr(name), x, all.t + 56., sheet.page == i, "") + 6.;
+        let low = foot == 0.;
+        if !low {
+            c.text(&look.titled(tr("Settings")), rect(l, all.t + 14., r - 40., all.t + 44.), Font::Title, look.text);
         }
+        // Where the names of the pages do not all fit, the row stands so that the chosen one is in the middle.
+        let wides: Vec<f32> = PAGES.iter().map(|n| c.measure(tr(n), Font::Small) + 28.).collect();
+        let (from, to) = (l, if low { all.r - 50. } else { r });
+        let before: f32 = wides[..sheet.page].iter().sum();
+        let over = (wides.iter().sum::<f32>() - 6. - (to - from)).max(0.);
+        let back = (before + wides[sheet.page] / 2. - (to - from) / 2.).clamp(0., over);
+        let mut x = l - self.glide(SLIDE_PAGES, back, back, 0.2);
+        let y = all.t + if low { 9. } else { 56. };
+        c.push(rect(from - 2., y - 2., to + 2., y + 28.));
+        for (i, name) in PAGES.iter().enumerate() {
+            x = self.pill(Hot::Set, PAGE + i, tr(name), x, y, sheet.page == i, "") + 6.;
+        }
+        c.pop();
+        let close = all.t + if low { 6. } else { 12. };
+        self.button_at(CLOSE, glyph::CLOSE, rect(all.r - 46., close, all.r - 14., close + 32.));
         c.line(dot(all.l, top - 0.5), dot(all.r, top - 0.5), look.split, 1.);
-        self.paint_version(l, r, rect(all.l, all.b, all.r, all.b + FOOT));
+        if !low {
+            self.paint_version(l, r, rect(all.l, all.b, all.r, all.b + FOOT));
+        }
         if veiled {
             c.unveil();
         }

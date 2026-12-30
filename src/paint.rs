@@ -142,8 +142,8 @@ impl Grid {
             (g.width, g.height, g.left, g.top) = (space - 16., w.look.row, 6., 4.);
         } else {
             let mut icons = t.view.icons as f32;
-            // Where a picture would not fit it takes the next smaller size.
-            let room = (space - 52.).min(if w.height < FOOT_FROM { 48. } else if w.height < TOOLS_FROM { 96. } else { 256. });
+            // Where a picture and its name would not be seen whole it takes the next smaller size.
+            let room = (space - 52.).min((area.h() - 72.).max(48.));
             if icons > room {
                 icons = ICONS.into_iter().rev().find(|&s| s <= room).unwrap_or(ICONS[0]).min(icons);
             }

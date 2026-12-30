@@ -61,7 +61,9 @@ foreach ($view in "^+6", "^+2", "^+8") {
 }
 Keys "^+2" 700; $all = @(); foreach ($s in $sizes) { Sized $s[0] $s[1]; $all += Take }; Sheet "small-icons" $all
 Keys "^+6" 500; Sized 330 330; $all = @(); Keys "^f" 500; Keys "poster" 1500; $all += Take; Keys "{ESC}" 500; Keys "{ESC}" 500; Keys "^l" 500; $all += Take; Keys "{ESC}" 500
-Keys "^," 1200; $all += Take; Keys "{ESC}" 700; Keys "poster" 700; Keys " " 1800; $all += Take; Keys "{ESC}" 700; Sized 200 150; Keys "^," 1200; $all += Take; Keys "{ESC}" 700
+Keys "^," 1200; $all += Take; Keys "{ESC}" 700; Keys "poster" 700; Keys " " 1800; $all += Take; Keys "{ESC}" 700; Sized 200 150; Keys "^," 1200; $all += Take
+$s = [M]::Seen($h); [M]::SetCursorPos($s[0] + 100, $s[1] + 110) | Out-Null; foreach ($i in 1..15) { [M]::mouse_event(0x800, 0, 0, -120, 0); Start-Sleep -Milliseconds 40 }; Start-Sleep -Milliseconds 700; $all += Take; Keys "{ESC}" 700
+Sized 270 250; Keys "^," 1200; $all += Take; Keys "{ESC}" 700
 Sized 420 330; Keys "^," 1200; $all += Take; Keys "{ESC}" 700
 Sized 320 330; $s = [M]::Seen($h); [M]::SetCursorPos($s[0] + 26, $s[1] + 66) | Out-Null; Start-Sleep -Milliseconds 200; [M]::mouse_event(2, 0, 0, 0, 0); [M]::mouse_event(4, 0, 0, 0, 0); Start-Sleep 2
 Check ([M]::Menu()) "the folders at the side open as a menu where there is no room for them"
