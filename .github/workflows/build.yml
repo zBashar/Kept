@@ -187,6 +187,20 @@ jobs:
           name: kept
       - shell: powershell
         run: ./tools/work.ps1 (Resolve-Path build\Kept.exe)
+  # A film of many GB from one drive to another, beside the last public version. Only when a commit asks for it.
+  big:
+    if: contains(github.event.head_commit.message, '[big]')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: powershell
+        run: |
+          Invoke-WebRequest "https://github.com/zBashar/Kept/releases/latest/download/Kept.exe" -OutFile before.exe
+          ./tools/big.ps1 .\before.exe -New build\Kept.exe
   # Pictures of every style for films and front pages, only when a commit asks for them. Publishes nothing.
   pictures:
     if: contains(github.event.head_commit.message, '[pictures]')

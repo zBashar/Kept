@@ -288,7 +288,7 @@ fn ours(job: Job) -> Done {
         if ticket.stopped() {
             break;
         }
-        let more = crate::work::run_with(Job { kind: Kind::Copy, window: job.window, paths, folder: folder.clone(), ..Default::default() }, &ticket);
+        let more = crate::work::run_with(Job { kind: done.job.kind, window: job.window, paths, folder: folder.clone(), ..Default::default() }, &ticket);
         done.stopped |= more.stopped;
         if same_path(&folder, &done.job.folder) {
             done.made.extend(more.made);

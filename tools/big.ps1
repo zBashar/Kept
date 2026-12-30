@@ -1,6 +1,6 @@
 # One large film from one drive to another, with Kept's window open on the folder it arrives in: how long does the end
 # take, and who holds the file meanwhile? The same with Windows' own window, to compare.
-param([string]$Exe = ".\Kept.exe", [int]$GB = 6)
+param([string]$Exe = ".\Kept.exe", [string]$New = "", [int]$GB = 6)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -40,6 +40,10 @@ $w.Write($b, $moov, $b.Length - $moov); $w.Close(); $size = (Get-Item $film).Len
 $data = "$env:LOCALAPPDATA\Kept"; New-Item -ItemType Directory -Force $data | Out-Null
 $there = "$to\day4.mov"
 
+$stack = $false; $cdb = "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"; "debugger: $(Test-Path $cdb)"
+# What Kept waits for while the film is there and the window still stands.
+function Stack($id) { $c = (Get-Counter "\Cache\Dirty Pages", "\PhysicalDisk(*)\Disk Write Bytes/sec").CounterSamples | ForEach-Object { "$($_.Path.Split('\')[-2..-1] -join ' ') $([math]::Round($_.CookedValue / 1MB, 3))M" }; "  drives: $($c -join '; ')"
+  if (Test-Path $cdb) { & $cdb -pv -p $id -y "srv*C:\sym*https://msdl.microsoft.com/download/symbols" -c "~*kc 40;q" 2>&1 | ForEach-Object { "  stack $_" } } }
 function Copy-Film($name, $where, $lines, $cancel = 0) {
   Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1; Remove-Item $there -ErrorAction SilentlyContinue
   [IO.File]::WriteAllLines("$data\settings.txt", [string[]](@("seen=1", "offered=1", "chosen=1", "extensions=1") + $lines))
@@ -52,6 +56,7 @@ function Copy-Film($name, $where, $lines, $cancel = 0) {
     $work = [M]::Work(); if ($work) { $seen = $true }
     if ($work -match "(99|100)%" -and -not $full) { $full = $t.Elapsed.TotalSeconds }
     if ($work -ne $said -and ($work -match "[05]%|9[5-9]%|100%" -or -not $work)) { "{0,7:n1} s  {1}  held by: {2}" -f $t.Elapsed.TotalSeconds, $work, [M]::Holds($there); $said = $work }
+    if (($full -or $work -match "9[6-9]%") -and -not $script:stack -and $work -like "Operation*" -and -not [M]::Holds($there)) { $script:stack = $true; Stack $p.Id }
     if ($full -and $t.Elapsed.TotalSeconds - $full -gt 5 * ($shot + 1) -and $shot -lt 3) { $shot++; "at the end for $(5 * $shot) s, held by: $([M]::Holds($there))"; Shot "$name-end-$shot" }
     if ($cancel -and $work -match "$cancel%") { break }
     if ($seen -and -not $work) { break }
@@ -61,6 +66,10 @@ function Copy-Film($name, $where, $lines, $cancel = 0) {
   Shot "$name-after"; Start-Sleep 2
   $p.Refresh(); "  processor time of Kept: $([math]::Round($p.TotalProcessorTime.TotalSeconds, 1)) s, read: $([math]::Round((Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)").ReadTransferCount / 1GB, 1)) GB, held by: $([M]::Holds($there))"
 }
-Copy-Film "large-icons" $to @("view=160`t0`t0`t0")
-Copy-Film "preview-open" $to @("view=0`t0`t0`t0", "preview=1", "pane=300")
-$t = [Diagnostics.Stopwatch]::StartNew(); Get-Process Kept | Stop-Process -Force; Remove-Item $there; (New-Object -ComObject Shell.Application).NameSpace($to).CopyHere($film, 16); "RESULT windows alone: $([math]::Round($t.Elapsed.TotalSeconds, 1)) s"
+Copy-Film "before" $to @("view=0`t0`t0`t0")
+$stack = $false; Copy-Film "before-again" $to @("view=160`t0`t0`t0")
+if (Test-Path $New) { $Exe = (Resolve-Path $New).Path; Copy-Film "after" $to @("view=0`t0`t0`t0"); Copy-Film "after-again" $to @("view=160`t0`t0`t0"); "the same film: $((Get-FileHash $film).Hash -eq (Get-FileHash $there).Hash)" }
+Get-Process Kept | Stop-Process -Force; Remove-Item $there
+$job = Start-Job { param($f, $d) (New-Object -ComObject Shell.Application).NameSpace($d).CopyHere($f, 16) } -ArgumentList $film, $to; $t = [Diagnostics.Stopwatch]::StartNew(); $said = ""
+while ($job.State -eq "Running" -and $t.Elapsed.TotalSeconds -lt 300) { $w = [M]::Work(); if ($w -ne $said) { $said = $w; "{0,7:n1} s  {1}  held by: {2}" -f $t.Elapsed.TotalSeconds, $w, [M]::Holds($there) }; Start-Sleep -Milliseconds 200 }
+"RESULT windows alone: $([math]::Round($t.Elapsed.TotalSeconds, 1)) s"
