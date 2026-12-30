@@ -17,6 +17,9 @@ pub struct Sheet {
     pub tall: std::cell::Cell<f32>,
     /// The next keys pressed become the keys that open Kept.
     pub listening: bool,
+    /// A button that was pressed once and is done when it is pressed again; and the backups there are.
+    pub sure: Option<usize>,
+    pub backups: Vec<(String, String)>,
 }
 
 pub const PAGES: [&str; 5] = ["Look", "Files", "Windows", "Tools", "About"];
@@ -67,6 +70,9 @@ const KEYS: usize = 401;
 const UPDATE: usize = 500;
 const TESTS: usize = 501;
 const DONATE: usize = 502;
+const BACKUP: usize = 510;
+const RESET: usize = 511; // the settings, everything
+const BRING: usize = 520; // one of the backups there are
 
 const READY_KEYS: [&str; 2] = ["Ctrl+Alt+E", "Ctrl+Alt+K"];
 const TEXT_SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.25, "Larger"), (1.5, "Largest")];
@@ -301,7 +307,7 @@ impl Window {
             self.point_at(None);
         } else {
             self.slides.borrow_mut().remove(&SLIDE_SHEET);
-            (self.sheet, self.sheet_out) = (Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false }), false);
+            (self.sheet, self.sheet_out) = (Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false, sure: None, backups: crate::backup::made() }), false);
         }
         self.redraw();
     }
@@ -335,7 +341,7 @@ impl Window {
         };
         if updated {
             // Back from an update that was asked for in the settings: they are open again, on the page it was asked on.
-            self.sheet = Some(Sheet { page: PAGES.len() - 1, scroll: 0., tall: Default::default(), listening: false });
+            self.sheet = Some(Sheet { page: PAGES.len() - 1, scroll: 0., tall: Default::default(), listening: false, sure: None, backups: crate::backup::made() });
             self.say(&trf("Kept is now version {}", &[crate::VERSION]), true);
             return;
         }
@@ -555,6 +561,14 @@ impl Window {
             _ => {
                 p.y += 8.;
                 p.toggle(TESTS, tr("Test versions"), tr("Get changes early, before they are released to everyone. They can have rough edges."), settings.tests);
+                p.action(BACKUP, tr("Backup"), tr("Settings, folder colors, tags, shortcuts and tools in one file in Documents. A backup in Documents or Downloads can be restored here."), tr("Save a backup"));
+                let sure = |id: usize, words: String| if sheet.sure == Some(id) { tr("Press again").to_string() } else { words };
+                let made: Vec<String> = sheet.backups.iter().enumerate().map(|(i, b)| sure(BRING + i, b.1.clone())).collect();
+                if !made.is_empty() {
+                    p.choice(BRING, tr("Restore from a backup"), tr("Kept restarts. Your current settings are saved first."), &made.iter().map(|m| m.as_str()).collect::<Vec<_>>(), None);
+                }
+                let both = [sure(RESET, tr("Reset settings").into()), sure(RESET + 1, tr("Reset everything").into())];
+                p.choice(RESET, tr("Reset"), tr("Folder colors and tags stay when only the settings are reset. A backup is saved first."), &[&both[0], &both[1]], None);
                 p.note(tr("Privacy"), tr("Kept is free. It collects nothing about you, and only asks GitHub whether there is a new version."));
                 // The one place where giving is mentioned: last on the last page, and nowhere else.
                 p.action(DONATE, tr("Support Kept"), tr("Kept is free, and a cup of tea helps."), tr("Buy me a cup of tea"));
@@ -818,11 +832,24 @@ impl Window {
         }
     }
 
+    fn ask_twice(&mut self, id: usize) {
+        if let Some(s) = &mut self.sheet {
+            s.sure = Some(id);
+        }
+    }
+
+    fn look_for_backups(&mut self) {
+        if let Some(s) = self.sheet.as_mut().filter(|s| s.page == PAGES.len() - 1) {
+            s.backups = crate::backup::made();
+        }
+    }
+
     /// A press on something in the sheet.
     pub fn set(&mut self, id: usize) {
         if let Some(s) = &mut self.sheet {
             s.listening = id == HOTKEY + 3 && !s.listening;
         }
+        let sure = self.sheet.as_mut().and_then(|s| s.sure.take());
         let change = |work: &dyn Fn(&mut crate::settings::Settings)| {
             let mut a = app();
             work(&mut a.settings);
@@ -845,6 +872,7 @@ impl Window {
                 if let Some(s) = &mut self.sheet {
                     (s.page, s.scroll) = (id - PAGE, 0.);
                 }
+                self.look_for_backups();
             }
             _ if (PRESET..PRESET + crate::kit::STYLES.len()).contains(&id) => {
                 // A new style comes with its own colour. Light or dark stays as chosen.
@@ -914,6 +942,26 @@ impl Window {
             UPDATE => self.command(menus::UPDATE),
             DONATE => _ = crate::shell::open_with(Some(self.hwnd), None, "https://github.com/sponsors/zBashar", "", ""),
             TESTS => self.command(menus::TESTS),
+            BACKUP => {
+                let done = crate::backup::keep();
+                self.look_for_backups();
+                match done {
+                    Some(file) => self.say(&trf("Saved in Documents: {}", &[crate::base::leaf(&file)]), true),
+                    None => self.say(tr("The backup could not be saved."), false),
+                }
+            }
+            // Asked twice: the first press only changes the words.
+            _ if sure == Some(id) && crate::jobs::running() > 0 => self.restart(),
+            _ if sure == Some(id) => {
+                let done = match id {
+                    RESET => crate::backup::reset(crate::backup::Reset::Settings),
+                    _ if id == RESET + 1 => crate::backup::reset(crate::backup::Reset::All),
+                    _ => self.sheet.as_ref().and_then(|s| s.backups.get(id - BRING).cloned()).is_some_and(|b| crate::backup::bring(&b.0)),
+                };
+                if done { self.restart() } else { self.say(tr("This file is not a Kept backup."), false) }
+            }
+            RESET..BRING => self.ask_twice(id),
+            _ if (BRING..BRING + 10).contains(&id) => self.ask_twice(id),
             _ => {}
         }
         self.redraw();
