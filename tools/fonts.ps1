@@ -58,7 +58,7 @@ $file = ($now -split " = ")[1]; Check ($file -and (Test-Path $file)) "and its fi
 Add-Type -AssemblyName PresentationCore; Shot "font-installed"
 Click (($c[0] + $c[2]) / 2 + 150) ($c[1] + 143); Shot "font-slider"
 Keys "DUNE coffee 2027" 900; Shot "font-own-words"
-Keys "^a" 200; $own = [string][char]0x0642 + [char]0x0647 + [char]0x0648 + [char]0x0629 + " DUNE " + [char]0x4E2D; Set-Clipboard $own; Check ((Get-Clipboard) -eq $own) "the words are copied"; Keys "^v" 900; Shot "font-own-arabic"
+Keys "^a" 200; $own = [string][char]0x0642 + [char]0x0647 + [char]0x0648 + [char]0x0629 + " DUNE " + [char]0x4E2D; Set-Clipboard $own; Check ((Get-Clipboard) -eq $own) "the words are copied"; Keys "^v" 900; Shot "font-pasted-at-once"; Start-Sleep 3; Shot "font-own-arabic"; Set-Clipboard "Pasted 123"; Keys "^a" 200; Keys "^v" 900; Shot "font-pasted-plain"; Keys "^a" 200; Keys $own 900; Shot "font-typed-arabic"
 Keys "^a" 200; Keys "{DEL}" 300; Keys "{ESC}" 400
 Click ($c[2] - 60) ($c[1] + 57) 4000; $now = Listed "Rubik"; Check (-not $now) "Remove takes it off again: $now"; Check ($file -and -not (Test-Path $file)) "and its copy is gone"; Shot "font-removed"
 foreach ($f in @("Ami", "font-arabic"), @("Bah", "font-two-sliders"), @("Cam", "font-collection"), @("Lob", "font-web"), @("Web", "font-signs"), @("Bro", "font-broken")) { Open $fonts; Look $f[0]; Shot $f[1]; $p.Refresh(); Check (-not $p.HasExited) "alive with $($f[1])" }
