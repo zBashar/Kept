@@ -473,7 +473,7 @@ impl Window {
                 });
                 let own = made();
                 if !own.is_empty() {
-                    let names: Vec<&str> = own.iter().map(|m| if m.name.is_empty() { tr("Your own") } else { m.name.as_str() }).collect();
+                    let names: Vec<&str> = own.iter().map(|m| if m.name.is_empty() { tr("Unnamed") } else { m.name.as_str() }).collect();
                     let on = worn.and_then(|w| own.iter().position(|m| m.name == w.name));
                     p.tiles(MADE, tr("Your own styles"), tr("Made in Dockt. A new one is here as soon as it is saved there."), &names, on, |i, r| {
                         let m = &own[i];

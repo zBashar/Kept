@@ -442,7 +442,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Use Kept everywhere", "استخدم Kept في كلّ مكان"),
     ("Use a letter, a number or an F key, together with Ctrl or Alt.", "استخدم حرفًا أو رقمًا أو مفتاح F، مع Ctrl أو Alt."),
     ("Where Windows does not let go", "حيث لا يتخلّى Windows"),
-    ("Your own", "خاصّ بك"),
+    ("Unnamed", "بلا اسم"),
     ("Your own styles", "أنماطك الخاصّة"),
     ("Made in Dockt. A new one is here as soon as it is saved there.", "صُنعت في Dockt. يظهر النمط الجديد هنا فور حفظه هناك."),
     ("Install", "تثبيت"),
