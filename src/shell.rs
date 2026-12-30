@@ -157,7 +157,8 @@ pub fn put_text(value: &str) -> bool {
 
 pub fn clipboard_text() -> String {
     unsafe {
-        if OpenClipboard(None).is_err() {
+        // Another program may be looking into it for a moment, such as Windows' own history of what was copied.
+        if !(0..10).any(|n| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(5 * n)); false }) {
             return String::new();
         }
         let mut out = String::new();

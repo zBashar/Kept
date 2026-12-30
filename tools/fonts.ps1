@@ -58,7 +58,7 @@ $file = ($now -split " = ")[1]; Check ($file -and (Test-Path $file)) "and its fi
 Add-Type -AssemblyName PresentationCore; Shot "font-installed"
 Click (($c[0] + $c[2]) / 2 + 150) ($c[1] + 143); Shot "font-slider"
 Keys "DUNE coffee 2027" 900; Shot "font-own-words"
-Keys "^a" 200; [Windows.Forms.Clipboard]::SetText([string][char]0x0642 + [char]0x0647 + [char]0x0648 + [char]0x0629 + " DUNE " + [char]0x4E2D); Keys "^v" 900; Shot "font-own-arabic"
+Keys "^a" 200; $own = [string][char]0x0642 + [char]0x0647 + [char]0x0648 + [char]0x0629 + " DUNE " + [char]0x4E2D; Set-Clipboard $own; Check ((Get-Clipboard) -eq $own) "the words are copied"; Keys "^v" 900; Shot "font-own-arabic"
 Keys "^a" 200; Keys "{DEL}" 300; Keys "{ESC}" 400
 Click ($c[2] - 60) ($c[1] + 57) 4000; $now = Listed "Rubik"; Check (-not $now) "Remove takes it off again: $now"; Check ($file -and -not (Test-Path $file)) "and its copy is gone"; Shot "font-removed"
 foreach ($f in @("Ami", "font-arabic"), @("Bah", "font-two-sliders"), @("Cam", "font-collection"), @("Lob", "font-web"), @("Web", "font-signs"), @("Bro", "font-broken")) { Open $fonts; Look $f[0]; Shot $f[1]; $p.Refresh(); Check (-not $p.HasExited) "alive with $($f[1])" }
@@ -70,6 +70,19 @@ Open $fonts; Look "Rub"; [M]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 340, 340, 0
 $before = @(Get-Process).Count
 foreach ($f in @("Bro", "setup-signed"), @("Cha", "setup-changed"), @("Pac", "setup-msi"), @("Reg", "setup-windows")) { Open $apps; Look $f[0]; Start-Sleep 2; Shot $f[1] }
 Check (-not (Get-Process msiexec, regedit, Registry, "Browser Setup" -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$apps*" })) "looking at installers starts none of them"
-Open $work; Keys "^," 1500; Shot "sheet"; Click 862 118 1500; Shot "sheet-about"; $s = [M]::Inside($h); [M]::SetCursorPos($s[0] + 780, $s[1] + 450) | Out-Null; foreach ($n in 1..8) { [M]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 150 }; Start-Sleep 1; Shot "sheet-about-low"
+Open $work; Keys "^," 1500; Shot "sheet"; Click 862 118 1500; Shot "sheet-about"
 $p.Refresh(); Check (-not $p.HasExited) "and Kept is still there"
+# Backup, Reset and Restore under About, pressed as a person does. A reset and a restore want a second press.
+$file = "$env:LOCALAPPDATA\Kept\settings.txt"
+function Worn { (@(Get-Content $file -ErrorAction SilentlyContinue | Where-Object { $_ -like "kit_style=*" }) -join " ") -replace "kit_style=" }
+function Again { # Kept has started itself again: find it, bring it to the same place, open About
+  Start-Sleep 6; $script:p = Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if (-not $script:p) { return $false }
+  $script:h = $script:p.MainWindowHandle; [M]::SetForegroundWindow($script:h) | Out-Null; [M]::SetWindowPos($script:h, [IntPtr]::Zero, 0, 0, 1016, 712, 0x14) | Out-Null; Start-Sleep 1; $true
+}
+Open $work @("kit_style=Frosted", "kit_style_dark=1"); Keys "^," 1500; Click 862 118 1500; Click 658 317 2000; Shot "backup-saved"
+$zip = @(Get-ChildItem ([Environment]::GetFolderPath("MyDocuments")) -Filter "Kept backup *.zip"); Check ($zip.Count -eq 1) "Save a backup puts one file among the documents: $($zip.Name)"
+if ($zip.Count) { Check ((tar -tf $zip[0].FullName) -contains "settings.txt") "and it is an ordinary zip with the settings" }
+Click 650 509 1000; Shot "reset-asked"; Check ((Worn) -eq "Frosted") "one press resets nothing: $(Worn)"
+Click 650 509 500; $there = Again; Check ($there -and (Worn) -ne "Frosted") "the second press resets the settings and Kept is back: [$(Worn)]"; Shot "reset-done"
+Keys "{ESC}" 500; Keys "^," 1500; Click 862 118 1500; Shot "restore-offered"; Click 660 406 1000; Shot "restore-asked"; Click 660 406 500; $there = Again; Check ($there -and (Worn) -eq "Frosted") "a backup brings the settings back: [$(Worn)]"; Shot "restore-done"
 "$fails failed"; exit $fails

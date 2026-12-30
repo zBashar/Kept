@@ -302,7 +302,10 @@ unsafe fn answer(h: HWND, ask: Ask) {
                     entries = read(&one, menu, dark);
                     // Kept has its own line for installing fonts.
                     if !about.paths.is_empty() && about.paths.iter().all(|p| crate::fonts::is_font(p)) {
-                        entries.retain(|e| e.id < FIRST || name_of(&one, e.id) != "install");
+                        entries.retain(|e| {
+                            let words = e.text.replace(['&', '\u{200F}', '\u{200E}'], "");
+                            e.id < FIRST || !matches!(e.below, Below::None) || !(name_of(&one, e.id) == "install" || words == "Install" || words == "\u{062A}\u{062B}\u{0628}\u{064A}\u{062A}")
+                        });
                     }
                 }
                 to.send(message, 0, Answer { ticket, entries });

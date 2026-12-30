@@ -101,7 +101,8 @@ fn of_program(path: &str) -> About {
             };
             let about = word("FileDescription").unwrap_or_default();
             a.installs = ["setup", "install"].iter().any(|w| about.to_lowercase().contains(w)) && !about.to_lowercase().contains("uninstall");
-            a.name = word("ProductName").unwrap_or(about);
+            // Every part of Windows calls its product Windows: there the description says what it is.
+            a.name = word("ProductName").filter(|n| about.is_empty() || !n.contains("Operating System")).unwrap_or(about);
             a.version = word("ProductVersion").or_else(|| word("FileVersion")).unwrap_or_default();
             a.maker = word("CompanyName").unwrap_or_default();
         }
