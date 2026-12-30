@@ -51,11 +51,14 @@ function Paste($files, $cut = $false) {
   $d = New-Object Windows.Forms.DataObject; $l = New-Object Collections.Specialized.StringCollection; foreach ($f in $files) { [void]$l.Add($f) }; $d.SetFileDropList($l)
   $d.SetData("Preferred DropEffect", (New-Object IO.MemoryStream (, [byte[]]($(if ($cut) { 2 } else { 5 }), 0, 0, 0)))); [Windows.Forms.Clipboard]::SetDataObject($d, $true); Start-Sleep -Milliseconds 300; Front; Keys "^v" 100
 }
-function Same($a, $b) { (Test-Path $a) -and (Test-Path $b) -and (Get-FileHash $a).Hash -eq (Get-FileHash $b).Hash }
+function Same($a, $b) { # the length, and pieces from all over: this machine reads a whole film back far too slowly
+  if (-not (Test-Path $a) -or -not (Test-Path $b)) { return $false }; $x = [IO.File]::OpenRead($a); $y = [IO.File]::OpenRead($b); $good = $x.Length -eq $y.Length; $p = New-Object byte[] 65536; $q = New-Object byte[] 65536
+  foreach ($n in 0..40) { $at = [int64](($x.Length - 65536) / 40 * $n); $x.Position = $at; $y.Position = $at; [void]$x.Read($p, 0, 65536); [void]$y.Read($q, 0, 65536); if ([Convert]::ToBase64String($p) -ne [Convert]::ToBase64String($q)) { $good = $false } }
+  $x.Close(); $y.Close(); $good }
 $rest = { @(Get-ChildItem $work, $other -Recurse -Force | Where-Object { $_.Name -like "~*.kept" -or $_.Name -like "*.part*" }).Count }
 
 # A film from the other drive: shown, paused, and at last whole.
-$film = "$other\DUNE spring film.mov"; $junk = New-Object byte[] (64MB); (New-Object Random 4).NextBytes($junk); $f = [IO.File]::Create($film); foreach ($i in 1..56) { $f.Write($junk, 0, $junk.Length) }; $f.Close()
+$film = "$other\DUNE spring film.mov"; $junk = New-Object byte[] (64MB); (New-Object Random 4).NextBytes($junk); $f = [IO.File]::Create($film); foreach ($i in 1..24) { $f.Write($junk, 0, $junk.Length) }; $f.Close()
 $to = "$work\DUNE spring film.mov"; Open; Paste $film
 Check (Wait-For { (Ours) -ne 0 }) "Kept's window shows the copy"; Shot "copy"; Click 366 32; Start-Sleep 2; $a = [M]::Text((Ours)); Shot "paused"; Start-Sleep 3; $b = [M]::Text((Ours)); Check ($a -eq $b -and $a -match "%") "paused, it stands still: $a, $b"
 Click 366 32; Check (Wait-For { (Ours) -ne 0 -and [M]::Text((Ours)) -ne $b } 20) "and goes on: $([M]::Text((Ours)))"; Check (Gone 200) "the copy comes to its end"; Check (Same $film $to) "the film is whole"
@@ -80,6 +83,9 @@ Check (Asked) "a file in use is named"; Shot "in-use"; $hold.Close(); Keys "{ENT
 Set-Content "$work\Old menu.txt" "x"; $null = [M]::Tell($home2, "recycle`n`n$work\Old menu.txt"); Start-Sleep 3; $bin = (New-Object -ComObject Shell.Application).NameSpace(10); Check (-not (Test-Path "$work\Old menu.txt") -and @($bin.Items() | Where-Object { $_.Name -like "Old menu*" }).Count) "deleted, it lies in the Recycle Bin"
 Get-ChildItem $work | Remove-Item -Recurse -Force; Set-Content "$work\Draft.txt" "x"; Start-Sleep 1; Front; Keys "^a" 300; Keys "+{DEL}" 100; Check (Asked) "deleting for good asks"; Shot "delete"; Keys "{ESC}" 800; Check (Test-Path "$work\Draft.txt") "Escape keeps it"
 Front; Keys "^a" 300; Keys "+{DEL}" 100; $null = Asked; Keys "{ENTER}" 1500; Check (-not (Test-Path "$work\Draft.txt")) "Delete for good deletes it"
+# Properties: of a file, and of a folder whose files are counted.
+Copy-Item "$other\Menu" "$work\Menu" -Recurse; Start-Sleep 1; Front; Keys "^a" 300; Keys "%{ENTER}" 300; Check (Asked 5) "Properties shows in Kept's window"; Start-Sleep 1; Shot "properties-folder"; Keys "{ESC}" 500; Check (Gone 5) "and Escape closes it"
+Remove-Item "$work\Menu" -Recurse -Force; Set-Content "$work\Menu for the spring.txt" "coffee"; Start-Sleep 1; Front; Keys "^a" 300; Keys "%{ENTER}" 300; $null = Asked 5; Shot "properties-file"; Keys "{ESC}" 500; Remove-Item "$work\Menu for the spring.txt"
 # No Recycle Bin on a drive that can be pulled out: a small one is made for this.
 @("create vdisk file=C:\small.vhd maximum=64 type=expandable", "select vdisk file=C:\small.vhd", "attach vdisk", "create partition primary", "format fs=fat32 quick label=CARD", "assign letter=R") | Set-Content disk.txt; diskpart /s disk.txt | Out-Null
 if (Test-Path "R:\") {

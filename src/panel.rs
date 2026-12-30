@@ -20,6 +20,8 @@ pub const CLASS: PCWSTR = w!("KeptWork");
 const WIDTH: f32 = 440.;
 const PAD: f32 = 16.;
 const BUTTON: f32 = 32.;
+/// Where what is known begins, beside its name.
+const FACT: f32 = 112.;
 /// Work that is over sooner is not shown at all.
 const SOON: u64 = 700;
 const T_BEAT: usize = 1;
@@ -31,6 +33,8 @@ pub struct Question {
     pub text: String,
     /// Files it is about: what each one is, and its size and date.
     pub files: Vec<(String, String)>,
+    /// What is known about something, one line each: the name of it and what it is.
+    pub facts: Vec<(String, String)>,
     /// So many more questions of this kind wait: one answer can be for all of them.
     pub more: usize,
     pub buttons: Vec<String>,
@@ -107,8 +111,18 @@ pub fn begin(title: String) -> Ticket {
 }
 
 /// Asks from the main thread, which goes on; `then` is called there with the button and whether it is for all.
-pub fn ask_then(question: Question, then: impl FnOnce(usize, bool) + Send + 'static) {
-    put(String::new(), Some((question, Reply::Calls(Box::new(then)))));
+pub fn ask_then(question: Question, then: impl FnOnce(usize, bool) + Send + 'static) -> u64 {
+    put(String::new(), Some((question, Reply::Calls(Box::new(then)))))
+}
+
+/// A fact that took time to find out. False: nobody looks at it any more.
+pub fn learn(id: u64, which: usize, what: String) -> bool {
+    let mut list = all();
+    let Some((q, _)) = list.iter_mut().find(|o| o.id == id).and_then(|o| o.question.as_mut()) else { return false };
+    if let Some(f) = q.facts.get_mut(which) {
+        f.1 = what;
+    }
+    true
 }
 
 /// Windows sends messages to threads that use its parts, and other programs would wait for them.
@@ -629,10 +643,17 @@ impl Panel {
         if !q.files.is_empty() {
             y += 12. + q.files.len() as f32 * 52. - 8.;
         }
+        if !q.facts.is_empty() {
+            y += 12. + q.facts.iter().map(|f| self.fact(f) + 8.).sum::<f32>() - 8.;
+        }
         if q.more > 0 {
             y += 12. + 24.;
         }
         y + 16. + if self.stacked(q) { q.buttons.len() as f32 * (BUTTON + 8.) - 8. } else { BUTTON } + PAD
+    }
+
+    fn fact(&self, f: &(String, String)) -> f32 {
+        self.canvas.tall(&f.1, Font::Body, WIDTH - 2. * PAD - FACT).max(20.)
     }
 
     fn stacked(&self, q: &Question) -> bool {
@@ -764,6 +785,17 @@ impl Panel {
                 }
                 y -= 8.;
             }
+        }
+        if !q.facts.is_empty() {
+            y += 12.;
+            for f in &q.facts {
+                let tall = self.fact(f);
+                let (c, look) = (&self.canvas, &self.look);
+                c.text(&f.0, rect(r.l, y, r.l + FACT - 8., y + 20.), Font::Body, look.dim);
+                c.text_in(&f.1, rect(r.l + FACT, y, r.r, y + tall + 2.), Font::Body, look.text, Align::Left, true);
+                y += tall + 8.;
+            }
+            y -= 8.;
         }
         if q.more > 0 {
             y += 12.;
