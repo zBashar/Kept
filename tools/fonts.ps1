@@ -40,7 +40,7 @@ function Open($where, $lines = @()) {
   [IO.File]::WriteAllLines("$data\settings.txt", [string[]](@("seen=1", "offered=1", "chosen=1", "extensions=1", "view=0`t0`t0`t0") + $lines))
   $script:p = Start-Process $Exe "`"$where`"" -PassThru; foreach ($n in 1..60) { $script:p.Refresh(); if ($script:p.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 250 }
   Start-Sleep 2; $script:h = $script:p.MainWindowHandle; [M]::SetForegroundWindow($script:h) | Out-Null
-  [M]::SetWindowPos($script:h, [IntPtr]::Zero, 0, 0, 1016, 748, 0x14) | Out-Null; [M]::SetCursorPos(1020, 760) | Out-Null; Start-Sleep -Milliseconds 700
+  [M]::SetWindowPos($script:h, [IntPtr]::Zero, 0, 0, 1016, 712, 0x14) | Out-Null; [M]::SetCursorPos(1020, 760) | Out-Null; Start-Sleep -Milliseconds 700
 }
 function Shot($name) {
   $s = [M]::Inside($h); $b = New-Object Drawing.Bitmap $s[2], $s[3]; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($s[0], $s[1], 0, 0, $b.Size)
@@ -50,7 +50,7 @@ function Click($x, $y, $wait = 900) { $s = [M]::Inside($h); [M]::SetCursorPos($s
 # Where the card of a font lies: as wide as 780, 94 % of the window high, 720 at most.
 function Card { $s = [M]::Inside($h); $w = [Math]::Min($s[2] * 0.92, 780); $t = [Math]::Min($s[3] * 0.94, 720); @((($s[2] - $w) / 2), (($s[3] - $t) / 2), (($s[2] + $w) / 2), (($s[3] + $t) / 2)) }
 function Listed($name) { $k = Get-Item "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts" -ErrorAction SilentlyContinue; if ($k) { foreach ($n in $k.GetValueNames()) { if ($n -like "$name*") { "$n = $($k.GetValue($n))" } } } }
-function Look($name) { Keys "{ESC}" 300; Keys $name 500; Keys " " 2500 }
+function Look($name) { Keys "{ESC}" 300; Keys $name 1500; Keys " " 2500 }
 
 Open $fonts; Look "Rub"; Shot "font-variable"
 $c = Card; Click ($c[2] - 60) ($c[1] + 57) 4000; $now = Listed "Rubik"; Check $now "Install puts the font among those of Windows: $now"
@@ -70,5 +70,6 @@ Open $fonts; Look "Rub"; [M]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 340, 340, 0
 $before = @(Get-Process).Count
 foreach ($f in @("Bro", "setup-signed"), @("Cha", "setup-changed"), @("Pac", "setup-msi"), @("Reg", "setup-windows")) { Open $apps; Look $f[0]; Start-Sleep 2; Shot $f[1] }
 Check (-not (Get-Process msiexec, regedit, Registry, "Browser Setup" -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$apps*" })) "looking at installers starts none of them"
+Open $work; Keys "^," 1500; Shot "sheet"; Click 862 118 1500; Shot "sheet-about"; $s = [M]::Inside($h); [M]::SetCursorPos($s[0] + 780, $s[1] + 450) | Out-Null; foreach ($n in 1..8) { [M]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 150 }; Start-Sleep 1; Shot "sheet-about-low"
 $p.Refresh(); Check (-not $p.HasExited) "and Kept is still there"
 "$fails failed"; exit $fails

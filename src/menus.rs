@@ -580,7 +580,7 @@ impl Window {
             if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::sound::KINDS.contains(&extension(p).as_str()) && files) {
                 extras.push(line(SOUND, tr("Save the sound as M4A")));
             }
-            if !self.chosen_fonts().is_empty() {
+            if !paths.is_empty() && !self.chosen_fonts().is_empty() {
                 extras.push(line(INSTALL_FONTS, if paths.len() == 1 { tr("Install") } else { tr("Install these fonts") }));
             }
             if !t.drives() && !paths.is_empty() {

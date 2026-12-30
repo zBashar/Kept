@@ -556,7 +556,8 @@ impl Window {
     fn menu_key(&mut self) {
         let t = self.tab();
         let g = self.grid(t);
-        let on = t.focus.filter(|_| t.chosen() > 0);
+        // With everything selected no single file need have the focus: then the first selected one stands for them.
+        let on = t.focus.filter(|&f| t.items.get(f).is_some_and(|i| i.selected)).or_else(|| t.items.iter().position(|i| i.selected));
         let r = on.map_or(g.area, |f| g.place(t, f));
         let at = self.to_screen(dot(r.l + 60., (r.t + 20.).clamp(g.area.t, g.area.b)));
         self.files_menu(at, on.is_some());
