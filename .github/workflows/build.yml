@@ -33,8 +33,13 @@ jobs:
           fi
           echo "version=$v" | tee -a "$GITHUB_OUTPUT"; echo "publish=$publish" >> "$GITHUB_OUTPUT"
       - run: rustup target add x86_64-pc-windows-gnu
-      - timeout-minutes: 5 # the package servers hang now and then
-        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - timeout-minutes: 12 # the package servers hang now and then: a try that does not get on is ended, and the next begins
+        run: |
+          for try in 1 2 3 4; do
+            sudo timeout -k 5 160 sh -c 'apt-get update && apt-get install -y g++-mingw-w64-x86-64-posix' && exit 0
+            sudo dpkg --configure -a
+          done
+          exit 1
       - uses: actions/cache@v5
         with:
           path: |
@@ -197,8 +202,13 @@ jobs:
         with:
           name: kept
       - run: rustup target add x86_64-pc-windows-gnu
-      - timeout-minutes: 5 # the package servers hang now and then
-        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - timeout-minutes: 12 # the package servers hang now and then: a try that does not get on is ended, and the next begins
+        run: |
+          for try in 1 2 3 4; do
+            sudo timeout -k 5 160 sh -c 'apt-get update && apt-get install -y g++-mingw-w64-x86-64-posix' && exit 0
+            sudo dpkg --configure -a
+          done
+          exit 1
       - uses: actions/cache@v5
         with:
           path: |
