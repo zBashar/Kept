@@ -491,6 +491,8 @@ pub mod glyph {
     pub const CHECK: u16 = 0xE73E;
     pub const INSTALL: u16 = 0xE896;
     pub const SETTINGS: u16 = 0xE713;
+    pub const PLAY: u16 = 0xE768;
+    pub const PAUSE: u16 = 0xE769;
 
     /// What a terminal writes in its place.
     pub fn sign(glyph: u16) -> Option<&'static str> {
@@ -520,6 +522,8 @@ pub mod glyph {
             CHECK => "x",
             INSTALL => "+",
             SETTINGS => "cfg",
+            PLAY => ">",
+            PAUSE => "||",
             _ => return None,
         })
     }

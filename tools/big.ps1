@@ -61,6 +61,6 @@ function Copy-Film($name, $where, $lines, $cancel = 0) {
   Shot "$name-after"; Start-Sleep 2
   $p.Refresh(); "  processor time of Kept: $([math]::Round($p.TotalProcessorTime.TotalSeconds, 1)) s, read: $([math]::Round((Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)").ReadTransferCount / 1GB, 1)) GB, held by: $([M]::Holds($there))"
 }
-Copy-Film "large-icons" $to @("view=0`t0`t0`t96")
+Copy-Film "large-icons" $to @("view=160`t0`t0`t0")
 Copy-Film "preview-open" $to @("view=0`t0`t0`t0", "preview=1", "pane=300")
 $t = [Diagnostics.Stopwatch]::StartNew(); Get-Process Kept | Stop-Process -Force; Remove-Item $there; (New-Object -ComObject Shell.Application).NameSpace($to).CopyHere($film, 16); "RESULT windows alone: $([math]::Round($t.Elapsed.TotalSeconds, 1)) s"

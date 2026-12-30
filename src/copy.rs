@@ -4,10 +4,11 @@
 use crate::base::*;
 use crate::words::tr;
 use crate::files::{FOLDER, LINK, each_entry};
+use crate::panel::Ticket;
 use crate::jobs::{Done, Job, Kind, Step};
 use std::collections::HashSet;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use windows::core::{BOOL, Result};
 use windows::Win32::Storage::FileSystem::*;
 
@@ -84,13 +85,35 @@ fn plan(job: &Job) -> Option<Plan> {
     (plain && p.files.len() >= LEAST).then_some(p)
 }
 
+/// Bytes written so far, and whether everybody waits. Only one copy runs at a time.
+static BYTES: AtomicU64 = AtomicU64::new(0);
+static WAIT: AtomicBool = AtomicBool::new(false);
+
+fn rest() {
+    while WAIT.load(Ordering::Relaxed) && STOP.load(Ordering::Relaxed) == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+}
+
+/// Windows calls this after every piece of a file.
+unsafe extern "system" fn piece(message: *const COPYFILE2_MESSAGE, _: *const std::ffi::c_void) -> COPYFILE2_MESSAGE_ACTION {
+    unsafe {
+        if (*message).Type == COPYFILE2_CALLBACK_CHUNK_FINISHED {
+            BYTES.fetch_add((*message).Info.ChunkFinished.uliChunkSize, Ordering::Relaxed);
+        }
+    }
+    rest();
+    if STOP.load(Ordering::Relaxed) != 0 { COPYFILE2_PROGRESS_CANCEL } else { COPYFILE2_PROGRESS_CONTINUE }
+}
+
 fn copy_one(from: &str, to: &str) -> Result<()> {
-    let how = COPYFILE2_EXTENDED_PARAMETERS { dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32, dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS, pfCancel: STOP.as_ptr() as *mut BOOL, ..Default::default() };
+    let how = COPYFILE2_EXTENDED_PARAMETERS { pProgressRoutine: Some(piece), dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32, dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS, pfCancel: STOP.as_ptr() as *mut BOOL, ..Default::default() };
     unsafe { CopyFile2(&long(from), &long(to), Some(&how)) }
 }
 
 /// None: not a job for this, nothing was done. Else what was done, and the files that Windows should try, with their folders.
-pub fn fast(job: &Job) -> Option<(Done, Vec<(String, String)>)> {
+/// With a ticket the progress shows in Kept's small window, else in the bar at the foot.
+pub fn fast(job: &Job, ticket: Option<&Ticket>) -> Option<(Done, Vec<(String, String)>)> {
     if job.kind != Kind::Copy || job.paths.first().is_none_or(|p| same_path(parent(p), &job.folder)) {
         return None;
     }
@@ -114,10 +137,14 @@ pub fn fast(job: &Job) -> Option<(Done, Vec<(String, String)>)> {
         }
     }
     COPIED.store(0, Ordering::Relaxed);
-    ALL.store(plan.files.len(), Ordering::Relaxed);
+    BYTES.store(0, Ordering::Relaxed);
+    WAIT.store(false, Ordering::Relaxed);
+    if ticket.is_none() {
+        ALL.store(plan.files.len(), Ordering::Relaxed);
+    }
     // Large files fill the disk's time by themselves.
     let threads = if plan.bytes / plan.files.len() as u64 > 4 << 20 { 2 } else { 8 };
-    let (next, failed) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let (next, failed, busy) = (AtomicUsize::new(0), Mutex::new(Vec::new()), AtomicUsize::new(threads));
     if !done.stopped {
         std::thread::scope(|s| {
             for _ in 0..threads {
@@ -128,8 +155,22 @@ pub fn fast(job: &Job) -> Option<(Done, Vec<(String, String)>)> {
                             failed.lock().unwrap().push((from.clone(), parent(to).to_string()));
                         }
                         COPIED.fetch_add(1, Ordering::Relaxed);
+                        rest();
                     }
+                    busy.fetch_sub(1, Ordering::Relaxed);
                 });
+            }
+            while let Some(t) = ticket.filter(|_| busy.load(Ordering::Relaxed) > 0) {
+                if t.stopped() {
+                    stop();
+                }
+                WAIT.store(t.paused(), Ordering::Relaxed);
+                if let Some((from, _)) = plan.files.get(next.load(Ordering::Relaxed).saturating_sub(1)) {
+                    t.now(leaf(from));
+                }
+                t.at((0, 0), (BYTES.load(Ordering::Relaxed).min(plan.bytes), plan.bytes), (COPIED.load(Ordering::Relaxed) as u64, plan.files.len() as u64));
+                t.pump();
+                std::thread::sleep(std::time::Duration::from_millis(15));
             }
         });
     }

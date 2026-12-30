@@ -932,7 +932,7 @@ fn work(root: &str) {
     check!(d2.undo.is_empty() && read(&join(&there, "199.txt")) == "199");
     back(&d);
     check!(!exists(&there) && !exists(&join(&c, "one.txt")) && read(&join(&many, "199.txt")) == "199" && read(&file) == "one");
-    check!(kept::copy::fast(&Job { kind: Kind::Copy, paths: vec![many.clone()], folder: many.clone(), ..Default::default() }).is_none()); // into itself
+    check!(kept::copy::fast(&Job { kind: Kind::Copy, paths: vec![many.clone()], folder: many.clone(), ..Default::default() }, None).is_none()); // into itself
 
     let d = job(Kind::Destroy, &[&file], "", &[]);
     check!(!exists(&file) && d.undo.is_empty());

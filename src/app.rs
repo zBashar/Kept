@@ -27,6 +27,7 @@ pub const WM_DEFAULT: u32 = WM_APP + 11; // w: 1 Kept in place of File Explorer,
 pub const WM_FOUND: u32 = WM_APP + 12; // window::Found
 pub const WM_WORD: u32 = WM_APP + 13; // window::Tried
 pub const WM_FONTS: u32 = WM_APP + 14; // fonts::Worked
+pub const WM_PANEL: u32 = WM_APP + 15; // something new for the window of panel.rs
 pub const WM_SCROLLTO: u32 = WM_APP + 10; // which: how far down a program wants the files, see describe.rs
 
 /// Someone wants to see these. "" is This PC.
@@ -124,6 +125,18 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                     SetTimer(Some(window), T_QUIET, 30 * 1000, None);
                 }
                 window::each(|w| w.updated(&answer));
+                LRESULT(0)
+            }
+            WM_PANEL => {
+                if crate::panel::beat() {
+                    SetTimer(Some(window), T_PANEL, 50, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if w.0 == T_PANEL => {
+                if !crate::panel::beat() {
+                    _ = KillTimer(Some(window), T_PANEL);
+                }
                 LRESULT(0)
             }
             WM_TIMER if w.0 == T_QUIET => {

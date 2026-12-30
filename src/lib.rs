@@ -38,6 +38,7 @@ pub mod menu;
 pub mod menus;
 pub mod office;
 pub mod paint;
+pub mod panel;
 pub mod peek;
 pub mod pictures;
 pub mod rules;
@@ -56,6 +57,7 @@ pub mod update;
 pub mod veil;
 pub mod window;
 pub mod words;
+pub mod work;
 
 pub const NAME: &str = "Kept";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
