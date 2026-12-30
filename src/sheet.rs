@@ -49,6 +49,9 @@ const ROOM: usize = 120;
 const LANGUAGE: usize = 130;
 const MOTION: usize = 140;
 const PRESET: usize = 150; // one for each style, with room for more
+/// Those someone made come right after the eight.
+const MADE: usize = PRESET + crate::kit::STYLES.len();
+const MOST: usize = 200 - MADE;
 const HIDDEN: usize = 200;
 const EXTENSIONS: usize = 201;
 const SIZES: usize = 202;
@@ -75,14 +78,45 @@ static WORN: std::sync::Mutex<Vec<crate::kit::Own>> = std::sync::Mutex::new(Vec:
 fn choose(look: Option<&str>, colour: Option<Option<u32>>, dark: Option<Option<bool>>) {
     let was = app().settings.theme.kit.clone();
     menus::restyle(|t| t.choose(look, colour, dark));
+    remember(was);
+}
+
+/// The same for a style someone made.
+fn choose_made(made: &crate::kit::Made) {
+    let was = app().settings.theme.kit.clone();
+    menus::restyle(|t| t.kit.chose_made(made, false));
+    remember(was);
+}
+
+fn remember(was: crate::kit::Own) {
     let now = app().settings.theme.kit.clone();
-    if (&was.look, was.colour, was.dark) != (&now.look, now.colour, now.dark) {
+    if (&was.look, was.colour, was.dark, was.worn()) != (&now.look, now.colour, now.dark, now.worn()) {
         let mut worn = WORN.lock().unwrap();
         worn.push(was);
         if worn.len() > 30 {
             worn.remove(0);
         }
     }
+}
+
+/// The styles someone made and saved, in Dockt for now, and the one that is worn where it is not among them.
+/// Read from the disk once a second at most: this is asked many times while something moves.
+fn made() -> Vec<crate::kit::Made> {
+    thread_local! { static SEEN: std::cell::RefCell<(u64, Vec<crate::kit::Made>)> = const { std::cell::RefCell::new((0, Vec::new())) }; }
+    let mut all = SEEN.with_borrow_mut(|seen| {
+        let now = crate::base::ticks();
+        if seen.0 == 0 || now.wrapping_sub(seen.0) > 1000 {
+            *seen = (now, crate::kit::saved());
+        }
+        seen.1.clone()
+    });
+    if let Some(worn) = app().settings.theme.kit.worn() {
+        if !all.iter().any(|m| m.name == worn.name) {
+            all.insert(0, worn.clone());
+        }
+    }
+    all.truncate(MOST);
+    all
 }
 
 /// Where the next line of the sheet goes.
@@ -203,11 +237,11 @@ impl Pen<'_> {
         self.y += self.words(title, about, self.r) + 6.;
         let gap = 8.;
         // Up to five stand on one line, up to twelve on two and more on three, so that each stays large enough to tell apart.
-        let each = names.len().div_ceil(match names.len() {
+        let each = if first == MADE { 4 } else { names.len().div_ceil(match names.len() {
             0..=5 => 1,
             6..=12 => 2,
             _ => 3,
-        });
+        }) };
         let wide = ((self.r - self.l + gap) / each as f32 - gap).floor();
         for (i, name) in names.iter().enumerate() {
             if i > 0 && i % each == 0 {
@@ -215,7 +249,7 @@ impl Pen<'_> {
             }
             let x = self.l + (i % each) as f32 * (wide + gap);
             let r = rect(x, self.y, x + wide, self.y + 52.);
-            let (on, pointed) = (now == Some(i), first == PRESET && self.w.pointed == Some(i));
+            let (on, pointed) = (now == Some(i), (PRESET..=MADE).contains(&first) && self.w.pointed == Some(first - PRESET + i));
             let over = self.w.is(Hot::Set, first + i) || pointed;
             let up = if over && !on { 2. } else { 0. };
             let lift = self.w.glide(SLIDE_TILE + first + i, up, up, 0.14);
@@ -421,13 +455,25 @@ impl Window {
         c.push(rect(all.l + look.edge, top, all.r - look.edge, all.b));
         match sheet.page {
             0 => {
-                let preset = crate::kit::find(&t.kit.look).map(|f| f.0);
+                let worn = t.kit.worn();
+                let preset = if worn.is_none() { crate::kit::find(&t.kit.look).map(|f| f.0) } else { None };
                 let names: Vec<&str> = crate::kit::STYLES.iter().map(|p| p.name).collect();
                 if !WORN.lock().unwrap().is_empty() {
                     let label = tr("Undo");
                     self.pill(Hot::Set, BEFORE, label, r - c.measure(label, Font::Small) - 22., p.y - 4., false, tr("Back to the look before (Ctrl+Z)"));
                 }
-                p.tiles(PRESET, tr("Whole look"), tr("The same styles as in Dockt, Typt and Snipt. Kept goes with the others until you choose one here."), &names, preset, |i, r| self.little_window(i, r));
+                p.tiles(PRESET, tr("Whole look"), tr("The same styles as in Dockt, Typt and Snipt. Kept goes with the others until you choose one here."), &names, preset, |i, r| {
+                    self.little_window(&crate::kit::Own { look: crate::kit::STYLES[i].name.into(), dark: Some(look.dark), ..Default::default() }, r)
+                });
+                let own = made();
+                if !own.is_empty() {
+                    let names: Vec<&str> = own.iter().map(|m| if m.name.is_empty() { tr("Your own") } else { m.name.as_str() }).collect();
+                    let on = worn.and_then(|w| own.iter().position(|m| m.name == w.name));
+                    p.tiles(MADE, tr("Your own styles"), tr("Made in Dockt. A new one is here as soon as it is saved there."), &names, on, |i, r| {
+                        let m = &own[i];
+                        self.little_window(&crate::kit::Own { look: m.base.clone(), colour: m.colour, dark: m.dark.or(Some(look.dark)), made: Some(m.clone()), ..Default::default() }, r)
+                    });
+                }
                 p.action(UNIVERSAL, tr("Make it universal"), tr("Gives this style, its colour and light or dark to all Kashkool programs on this PC."), tr("Make it universal"));
                 p.choice(LIGHT, tr("Light or dark"), "", &[tr("As Windows"), tr("Light"), tr("Dark")], Some(match t.kit.dark {
                     None => 0,
@@ -608,11 +654,10 @@ impl Window {
     }
 
     /// A whole look as a tiny window, drawn with the colours and shapes of the style itself.
-    fn little_window(&self, which: usize, r: Rect) {
+    fn little_window(&self, own: &crate::kit::Own, r: Rect) {
         let c = &self.canvas;
-        let style = &crate::kit::STYLES[which];
-        let own = crate::kit::Own { look: style.name.into(), dark: Some(self.look.dark), ..Default::default() };
-        let t = crate::kit::tints(&own, self.look.dark, (windows_accent_now(false), windows_accent_now(true)), true);
+        let style = own.style();
+        let t = crate::kit::tints(own, self.look.dark, (windows_accent_now(false), windows_accent_now(true)), true);
         let of = |t: crate::kit::Tint| rgb(t.rgb, t.a);
         let (dark, ink) = (t.dark, of(t.text));
         // Behind those one sees through lies a small desktop.
@@ -634,7 +679,7 @@ impl Window {
                 c.pop();
             }
         }
-        let w = if seen || style.shape == Shape::Kashkool { rect(r.l + 6., r.t + 6., r.r - 8., r.b - 7.) } else { r };
+        let w = if seen || style.shape == Shape::Kashkool || own.made.is_some() { rect(r.l + 6., r.t + 6., r.r - 8., r.b - 7.) } else { r };
         let round = style.corners[0].min(9.) * if w.l > r.l { 0.8 } else { 0. };
         let edge = style.edge.min(1.5);
         if style.shape == Shape::Kashkool {
@@ -643,6 +688,7 @@ impl Window {
         }
         let ground = match style.shape {
             Shape::Clear => rgb(0, 0.),
+            _ if seen => of(t.pane),
             Shape::Liquid | Shape::Frosted | Shape::Aero => of(t.pane),
             _ => rgb(t.base, 1.),
         };
@@ -804,6 +850,11 @@ impl Window {
                 // A new style comes with its own colour. Light or dark stays as chosen.
                 self.later(move |_| choose(Some(crate::kit::STYLES[id - PRESET].name), Some(None), None));
             }
+            _ if (MADE..MADE + MOST).contains(&id) => {
+                if let Some(made) = made().into_iter().nth(id - MADE) {
+                    self.later(move |_| choose_made(&made));
+                }
+            }
             UNIVERSAL => self.later(|_| {
                 menus::restyle(|t| t.kit.universal("Kept"));
             }),
@@ -877,17 +928,23 @@ impl Window {
     /// The look from before the last change, step by step.
     fn wear_before(&mut self) {
         let Some(was) = WORN.lock().unwrap().pop() else { return };
-        self.later(move |_| menus::restyle(|t| t.choose(Some(&was.look), Some(was.colour), Some(was.dark))));
+        self.later(move |_| menus::restyle(|t| t.choose_whole(&was)));
     }
 
     /// The arrow keys go from style to style, Enter takes the marked one, Esc takes the mark away.
     fn style_key(&mut self, key: VIRTUAL_KEY) -> bool {
-        let all = crate::kit::STYLES.len();
-        let at = self.pointed.or_else(|| crate::kit::find(&app().settings.theme.kit.look).map(|f| f.0)).unwrap_or(0);
+        let (own, now) = (made(), app().settings.theme.kit.clone());
+        let all = MADE - PRESET + own.len();
+        let at = self.pointed.unwrap_or_else(|| match now.worn() {
+            Some(w) => MADE - PRESET + own.iter().position(|m| m.name == w.name).unwrap_or(0),
+            None => crate::kit::find(&now.look).map_or(0, |f| f.0),
+        });
         let ahead = if crate::words::arabic() { VK_LEFT } else { VK_RIGHT };
         match key {
             VK_LEFT | VK_RIGHT => self.point_at(Some(if key == ahead { (at + 1) % all } else { (at + all - 1) % all })),
-            VK_UP | VK_DOWN => self.point_at(Some((at + all / 2) % all)),
+            // Four stand on each line.
+            VK_DOWN => self.point_at(Some(if at + 4 < all { at + 4 } else if at / 4 < (all - 1) / 4 { all - 1 } else { at % 4 })),
+            VK_UP => self.point_at(Some(if at >= 4 { at - 4 } else { ((all - 1) / 4 * 4 + at).min(all - 1) })),
             VK_RETURN if self.pointed.is_some() => self.set(PRESET + at),
             VK_ESCAPE if self.pointed.is_some() => self.point_at(None),
             _ if key.0 == 0x5A && crate::field::down(VK_CONTROL) && !WORN.lock().unwrap().is_empty() => self.wear_before(),

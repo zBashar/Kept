@@ -940,20 +940,20 @@ impl Window {
             let dark = BOOL::from(self.look.dark);
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
             // Clear glass has nothing between: the desktop shows as sharp as it is.
-            let mica = if !self.look.glass || self.look.bare { DWMSBT_NONE } else if self.look.near { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_MAINWINDOW };
+            let mica = if !self.look.glass || self.look.sharp { DWMSBT_NONE } else if self.look.near { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_MAINWINDOW };
             let got = DwmSetWindowAttribute(self.hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &mica as *const _ as *const _, 4).is_ok();
             if !(got && self.canvas.glass()) {
                 self.look.solid();
             }
             // Liquid glass has a light of its own along the edge, in place of Windows' even line.
-            let own_edge = self.look.lens && self.look.glass || self.look.bare || self.look.linux || self.look.kashkool;
+            let own_edge = self.look.lens && self.look.glass || self.look.sharp || self.look.linux || self.look.kashkool;
             let edge: u32 = if own_edge { DWMWA_COLOR_NONE } else { DWMWA_COLOR_DEFAULT };
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_BORDER_COLOR, &edge as *const _ as *const _, 4);
             let corners = if self.look.radius < 1. { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as *const _, 4);
             self.canvas.set_glass(self.look.tints(theme));
             _ = self.canvas.set_fonts(theme);
-            if self.look.glass && !self.look.bare {
+            if self.look.glass && !self.look.sharp {
                 // Up from the bottom: extended from the top, Windows would draw its own three buttons under ours.
                 _ = DwmExtendFrameIntoClientArea(self.hwnd, &MARGINS { cyBottomHeight: 32000, ..Default::default() });
             } else {

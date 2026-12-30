@@ -118,8 +118,23 @@ impl Theme {
     /// A style, a colour, or dark and light chosen here in Kept: it keeps them, whatever the other programs do,
     /// until one of them is made universal.
     pub fn choose(&mut self, look: Option<&str>, colour: Option<Option<u32>>, dark: Option<Option<bool>>) {
-        let (look, colour, dark) = (look.map_or(self.kit.look.clone(), |l| l.to_string()), colour.unwrap_or(self.kit.colour), dark.unwrap_or(self.kit.dark));
-        self.kit.chose(&look, colour, dark, false);
+        let (colour, dark) = (colour.unwrap_or(self.kit.colour), dark.unwrap_or(self.kit.dark));
+        match look {
+            Some(look) => self.kit.chose(look, colour, dark, false),
+            // A style someone made stays the one that is worn.
+            None => self.kit.tuned(colour, dark, false),
+        }
+    }
+
+    /// All of a look from before, also one that someone made.
+    pub fn choose_whole(&mut self, was: &crate::kit::Own) {
+        match was.worn() {
+            Some(made) => {
+                self.kit.chose_made(made, false);
+                self.kit.tuned(was.colour, was.dark, false);
+            }
+            None => self.kit.chose(&was.look, was.colour, was.dark, false),
+        }
     }
 }
 
@@ -145,6 +160,12 @@ pub struct Look {
     pub aero: bool,
     /// Nothing behind but the sharp picture: every row and group lies on a strip of film of its own.
     pub bare: bool,
+    /// Nothing is blurred behind: in Clear, and where someone made a style so.
+    pub sharp: bool,
+    /// Colours of its own take the place of the glass where Windows shows nothing through.
+    pub veils: bool,
+    /// Titles in capitals.
+    pub capitals: bool,
     /// Edge to edge, monospace, words and signs in place of icons.
     pub linux: bool,
     /// Grid paper, a strong line around everything, and a hard shadow.
@@ -271,7 +292,8 @@ impl Look {
         let (aero, bare, frosted) = (is(Shape::Aero), is(Shape::Clear), is(Shape::Frosted));
         let near = glass && !bare;
         // Aero's page is glass too, denser than the frame around it.
-        let glassy = if aero && glass { c(t.page) } else { rgb(t.under(), 1.) };
+        let made = theme.kit.worn().is_some() && !contrast;
+        let glassy = if (aero || made) && glass { c(t.page) } else { rgb(t.under(), 1.) };
         let white = |d: f32, l: f32| rgb(0xFFFFFF, if dark { d } else { l });
         let (none, base, page) = (rgb(0, 0.), rgb(t.base, 1.), rgb(t.under(), 1.));
         // On these the window is one sheet, and what lies on it is only a shade or a light.
@@ -286,8 +308,11 @@ impl Look {
             clear: if !glass { if aero { rgb(t.ground, 1.) } else { base } } else if lens { c(crate::lens::flat(&t)) } else { c(t.pane) },
             frost,
             // Colours of Kept's own only where Windows shows nothing through.
-            aurora: if frosted && !glass { 1. } else { 0. },
-            grain: if frosted { style.grain } else { 0. },
+            aurora: if frosted && !glass && !made { 1. } else { 0. },
+            veils: frosted && !made,
+            sharp: bare || made && glass && !lens && t.blur == 0,
+            capitals: style.capitals && !contrast,
+            grain: if frosted || made && !lens { style.grain } else { 0. },
             aero,
             bare,
             linux: is(Shape::Linux),
@@ -298,12 +323,11 @@ impl Look {
             base,
             sheet: rgb(t.sheet, 1.),
             bar: match t.shape {
-                Shape::Windows => page,
-                Shape::Mac => rgb(t.sheet, 1.),
+                Shape::Windows | Shape::Kashkool => glassy,
+                Shape::Mac => if glass { white(0.07, 0.3) } else { rgb(t.sheet, 1.) },
                 Shape::Aero => white(0.07, 0.3),
                 Shape::Frosted => white(0.03, 0.15),
                 Shape::Clear => c(t.film),
-                Shape::Kashkool => page,
                 Shape::Linux | Shape::Liquid => none,
             },
             side: match t.shape {
@@ -396,7 +420,7 @@ impl Look {
     }
     /// A title: in capitals where the style writes them so.
     pub fn titled(&self, words: &str) -> String {
-        if self.kashkool { words.to_uppercase() } else { words.to_string() }
+        if self.capitals { words.to_uppercase() } else { words.to_string() }
     }
     /// The corners of a small round thing: a pill, a switch. Square where the style is.
     pub fn round(&self, much: f32) -> f32 {
@@ -412,7 +436,7 @@ impl Look {
             self.clear = self.base;
             if self.aero {
                 self.clear = self.sheet;
-            } else if self.grain > 0. {
+            } else if self.veils {
                 self.aurora = 1.;
             } else if self.bare {
                 self.panel = self.sheet;

@@ -74,6 +74,18 @@ if ($Pictures) {
   foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") {
     $all = @(); Open @("kit_style=$style", "kit_style_dark=1", "view=0`t0`t0`t0"); Aside; foreach ($s in $sizes) { Sized $s[0] $s[1]; $all += Take }; Sheet "style-$($style.ToLower().Replace(' ', '-'))" $all
   }
+  # Styles someone made, worn and as cards on the style page.
+  $made = @("name=Night sea;base=Frosted;colour=2EC4B6;ground=0B2A3C;clear=0.35;blur=30;grain=0.6", "name=Warm paper;base=Windows;colour=B5532A;ground=F7E7D0;dark=0;round=20;line=2;line_colour=B5532A", "name=Neon;base=Linux;colour=FF3EA5;ground=140A24;text=FFD6F0;capitals=1;line=3;round=12", "name=Pane;base=Windows;colour=6C5CE7;clear=0.6;dark=1", "name=Poster;base=Kashkool;colour=D7263D;ground=FFF3C4;dark=0;bold=1", "name=~646.~62F.~648.~621.;base=Mac;colour=5AA469;ground=20302A;dark=1")
+  New-Item -ItemType Directory -Force $env:KASHKOOL_STYLE | Out-Null; [IO.File]::WriteAllLines("$env:KASHKOOL_STYLE\own.txt", $made); $k = 0
+  foreach ($m in $made) {
+    $k++; $base = if ($m -match "base=([^;]+)") { $matches[1] }; $colour = if ($m -match ";colour=([^;]+)") { $matches[1] }; $dark = if ($m -match ";dark=(\d)") { $matches[1] } else { "1" }
+    $all = @(); Open @("kit_style=$base", "kit_style_colour=$colour", "kit_style_dark=$dark", "kit_style_made=$m", "view=0`t0`t0`t0"); Aside; Sized 640 420; $all += Take; Keys "^+2" 700; $all += Take; Keys "^," 1200; $all += Take; Sized 330 330; $all += Take; Keys "{ESC}" 700; $all += Take; Sheet "made-$k" $all
+    $p.Refresh(); Check (-not $p.HasExited) "alive in a style someone made: $k"
+  }
+  # Chosen on the page itself with the keys: the last one of the eight, then the one below it.
+  Open @("kit_style=Windows", "kit_style_dark=1"); Aside; Sized 640 700; Keys "^," 1200; Keys "{DOWN}" 300; Keys "{DOWN}" 300; Keys "{ENTER}" 1500; $all = @(Take)
+  $f = "$env:LOCALAPPDATA\Kept\settings.txt"; $now = @(Get-Content $f | Where-Object { $_ -like "kit_style*" }) -join " "; Check ($now -match "kit_style=Frosted .*kit_style_made=name=Night sea") "a style someone made is worn from the page: $now"
+  Keys "^z" 1500; $now = @(Get-Content $f | Where-Object { $_ -like "kit_style*" }) -join " "; Check ($now -match "kit_style=Windows " -and $now -notmatch "Night sea") "and Undo brings back what was before: $now"; $all += Take; Sheet "made-chosen" $all
   $all = @(); Open @("kit_style=Mac", "kit_style_dark=0", "view=96`t0`t0`t0", "language=ar"); Aside; foreach ($s in $sizes) { Sized $s[0] $s[1]; $all += Take }; Sheet "arabic" $all
   $all = @(); Open @("kit_style=Windows", "kit_style_dark=1") "::pc"; Aside; foreach ($s in $sizes) { Sized $s[0] $s[1]; $all += Take }; Sheet "disks" $all
 }
