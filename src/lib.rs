@@ -4,6 +4,7 @@
 pub mod app;
 pub mod kit;
 pub mod archive;
+pub mod backup;
 pub mod bin;
 pub mod device;
 pub mod net;

@@ -368,6 +368,7 @@ pub fn run() {
         let instance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(home), hInstance: instance, lpszClassName: HOME, ..Default::default() });
         let Ok(hidden) = CreateWindowExW(WS_EX_TOOLWINDOW, HOME, w!("Kept"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None) else { return };
+        crate::backup::begin();
         let settings = Settings::load();
         note(&format!("start: after {after:?}, hidden {wait}, asked for {:?}, tabs remembered {:?}", request.paths, settings.tabs));
         crate::words::choose(&settings.language);
