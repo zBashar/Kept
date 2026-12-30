@@ -1,0 +1,16 @@
+# A large film from one drive to another: only when asked for with [big].
+name: big
+on:
+  push:
+    branches: [claude/project-thread-mzdv84]
+permissions:
+  contents: read
+jobs:
+  big:
+    if: contains(github.event.head_commit.message, '[big]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: Invoke-WebRequest "https://github.com/zBashar/Kept/releases/download/v1.0.10/Kept.exe" -OutFile Kept.exe
+      - run: powershell -STA -ExecutionPolicy Bypass -File tools\big.ps1
