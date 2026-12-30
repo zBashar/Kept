@@ -40,8 +40,9 @@ pub struct View {
 pub struct Settings {
     pub place: Option<[i32; 4]>,
     pub maximized: bool,
-    /// How large the small window is in which a file is chosen for another program, and where the last one was chosen.
-    pub pick_size: Option<[i32; 2]>,
+    /// How large somebody made the window in which a file is chosen for another program: screen, width, height.
+    pub pick_sizes: Vec<(String, i32, i32)>,
+    /// Where the last one was chosen.
     pub pick_folder: String,
     /// Where a file was last saved through Kept's small window.
     pub save_folder: String,
@@ -127,7 +128,7 @@ impl Settings {
         let mut s = Settings {
             place: None,
             maximized: false,
-            pick_size: None,
+            pick_sizes: Vec::new(),
             pick_folder: String::new(),
             save_folder: String::new(),
             hidden: windows_says(w!("Hidden"), 1),
@@ -174,7 +175,13 @@ impl Settings {
             let numbers = || value.split(' ').filter_map(|p| p.parse::<i32>().ok()).collect::<Vec<_>>();
             match key {
                 "window" => s.place = numbers().try_into().ok(),
-                "pick" => s.pick_size = numbers().try_into().ok(),
+                // The older "pick" held whatever size the window had when it closed, also one it was squeezed into.
+                "pickscreen" => {
+                    let mut parts = value.rsplitn(3, ' ');
+                    if let (Some(h), Some(w), Some(screen)) = (parts.next().and_then(|p| p.parse().ok()), parts.next().and_then(|p| p.parse().ok()), parts.next()) {
+                        s.pick_sizes.push((screen.into(), w, h));
+                    }
+                }
                 "pickfolder" => s.pick_folder = value.to_string(),
                 "savefolder" => s.save_folder = value.to_string(),
                 "maximized" => s.maximized = n != 0,
@@ -291,8 +298,8 @@ impl Settings {
             put("window", &format!("{x} {y} {w} {h}"));
         }
         put("maximized", on(self.maximized));
-        if let Some([w, h]) = self.pick_size {
-            put("pick", &format!("{w} {h}"));
+        for (screen, w, h) in &self.pick_sizes {
+            put("pickscreen", &format!("{screen} {w} {h}"));
         }
         put("pickfolder", &self.pick_folder);
         put("savefolder", &self.save_folder);

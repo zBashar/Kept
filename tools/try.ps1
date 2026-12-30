@@ -498,6 +498,7 @@ Set-Content "$work\chosen in kept.txt" "this came through Kept"
 $eye = "$env:TEMP\kept-seen.txt"; Copy-Item (Join-Path (Split-Path $Exe) "tests.exe") "$env:TEMP\looks-on.exe"
 $looks = Start-Process "$env:TEMP\looks-on.exe" "seen `"$eye`" #32770" -PassThru -WindowStyle Hidden
 function Small { $h = [St]::GetForegroundWindow(); $r = New-Object St+RECT; [St]::GetWindowRect($h, [ref]$r) | Out-Null; $t = New-Object Text.StringBuilder 300; [St]::GetWindowText($h, $t, 300) | Out-Null; "$t" -like "* - Kept" -and ($r.Right - $r.Left) -le 980 -and ($r.Bottom - $r.Top) -le 660 -and $r.Left -gt 0 -and $r.Top -gt 0 }
+function Placed { $r = New-Object St+RECT; [St]::GetWindowRect([St]::GetForegroundWindow(), [ref]$r) | Out-Null; @($r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top)) }
 $env:KEPT_TRACE = "1"
 $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
 # A program with options of its own in the window (Notepad has "Encoding" and kinds of file): Kept shows them in its
@@ -508,7 +509,7 @@ Keys "saved through Kept" 500; Keys "^s" 3000; foreach ($n in 1..25) { if (Small
 Check (Small) "a window with the program's own options goes through Kept too"
 Keys "^a" 300; Keys "own options.txt" 500; Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500
 # The list under "Encoding" opens as a menu: the line after the first is UTF-16 LE.
-Click 480 563 1500; Shot "pick-own-list"; Keys "{HOME}{DOWN}{ENTER}" 1500
+$at = Placed; Click ($at[0] + 448) ($at[1] + $at[3] - 107) 1500; Shot "pick-own-list"; Keys "{HOME}{DOWN}{ENTER}" 1500
 Shot "pick-own-chosen"; Keys "^s" 5000; Shot "pick-own-saved"
 $bytes = if (Test-Path "$work\own options.txt") { [IO.File]::ReadAllBytes("$work\own options.txt") } else { @() }
 "OWN saved: $($bytes.Count) bytes, begins $(($bytes | Select-Object -First 4 | ForEach-Object { $_.ToString('X2') }) -join ' ')"
@@ -617,6 +618,14 @@ Remove-Item $asked -ErrorAction SilentlyContinue
 Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`"" | Out-Null; Start-Sleep 4; foreach ($n in 1..25) { if (Small) { break }; Start-Sleep 1 }; Start-Sleep 2
 "BEGINS AGAIN $(Begins)"
 Check ((Begins) -like "*begins in ?C:\Beside the file?*") "the next time, the same program begins where it saved last"
+# Its size: roomy, never the one another program squeezed it into, and the one somebody pulls it to.
+function Next-One { Keys "{ESC}" 2000; Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Remove-Item $asked -ErrorAction SilentlyContinue; Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`"" | Out-Null; Start-Sleep 4; foreach ($n in 1..25) { if (Small) { break }; Start-Sleep 1 }; Start-Sleep 2; Placed }
+$roomy = Placed; Check ($roomy[2] -ge 900 -and $roomy[3] -ge 600) "it opens roomy: $($roomy -join ', ')"
+[W]::MoveWindow([St]::GetForegroundWindow(), 30, 30, 600, 500, $true) | Out-Null; Start-Sleep 1; $now = Placed; $again = Next-One
+Check ($now[2] -eq 600 -and $again[2] -eq $roomy[2] -and $again[3] -eq $roomy[3]) "squeezed by another program to $($now -join ', '), the next one is roomy again: $($again -join ', ')"
+$l = Placed; DragTo ($l[0] + $l[2] - 3) ($l[1] + $l[3] - 3) ($l[0] + $l[2] - 163) ($l[1] + $l[3] - 83); LetGo 1000; $given = Placed; Shot "pick-pulled"; $again = Next-One
+Check ($given[2] -lt $l[2] - 100 -and $again[2] -eq $given[2] -and $again[3] -eq $given[3]) "pulled by hand to $($given -join ', '), the next one has that size: $($again -join ', ')"
+$l = Placed; DragTo ($l[0] + $l[2] - 3) ($l[1] + $l[3] - 3) ($l[0] + $l[2] + 157) ($l[1] + $l[3] + 77); LetGo 1000
 Keys "{ESC}" 2000; Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force
 # A browser has plain windows: Kept comes for saving a page and for choosing a file to send.
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1

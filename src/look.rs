@@ -649,7 +649,7 @@ fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
 
 /// How fine the screen is, as Windows says. KEPT_DPI draws everything as on a finer screen, for `tools/pictures.ps1` on
 /// a machine whose screen cannot be set so.
-fn dots(window: HWND) -> f32 {
+pub fn dots(window: HWND) -> f32 {
     std::env::var("KEPT_DPI").ok().and_then(|d| d.parse::<f32>().ok()).filter(|d| (96. ..=288.).contains(d)).unwrap_or(unsafe { GetDpiForWindow(window) } as f32)
 }
 

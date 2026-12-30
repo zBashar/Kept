@@ -396,6 +396,7 @@ pub fn offer(dialog: HWND) {
     let folder = folder_shown(dialog).or(Some(last).filter(|f| is_folder(f))).or(downloads).unwrap_or_default();
     trace(&format!("begins in [{folder}]"));
     crate::window::SMALL.set(true);
+    crate::window::OVER.set(owner.0 as isize);
     let made = Window::create(vec![(folder, None)]);
     crate::window::SMALL.set(false);
     trace(&format!("a window of Kept: {}", made.is_some()));

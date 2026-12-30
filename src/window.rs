@@ -626,6 +626,10 @@ fn high(l: LPARAM) -> i32 {
 
 thread_local! {
     /// The next window to be made is a small one, for choosing a file.
+    /// The window of the program that asks for a file.
+    pub static OVER: Cell<isize> = const { Cell::new(0) };
+    /// The border is held right now, and was moved.
+    static PULLED: Cell<bool> = const { Cell::new(false) };
     pub static SMALL: Cell<bool> = const { Cell::new(false) };
     /// The next window comes back by itself and must not come to the front.
     pub static BEHIND: Cell<bool> = const { Cell::new(false) };
@@ -707,6 +711,39 @@ trait Pipe: Sized {
 }
 impl<T> Pipe for T {}
 
+fn screen_of(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> (String, RECT) {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO, MONITORINFOEXW};
+    let mut m = MONITORINFOEXW { monitorInfo: MONITORINFO { cbSize: size_of::<MONITORINFOEXW>() as u32, ..Default::default() }, ..Default::default() };
+    unsafe { _ = GetMonitorInfoW(monitor, &mut m as *mut _ as *mut MONITORINFO) }
+    (text(&m.szDevice), m.monitorInfo.rcWork)
+}
+
+/// A window in which a file is chosen: over the program that asks, on its screen, at the size it was given there by
+/// hand. Without one it is roomy, about two thirds of the screen.
+fn arrange(h: HWND) {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow};
+    unsafe {
+        let program = HWND(OVER.take() as *mut _);
+        let (mut r, mut at) = (RECT::default(), POINT::default());
+        let there = !program.is_invalid() && IsWindowVisible(program).as_bool() && !IsIconic(program).as_bool() && GetWindowRect(program, &mut r).is_ok() && r.left > -20000 && r.right - r.left > 200;
+        _ = GetCursorPos(&mut at);
+        let (screen, area) = screen_of(if there { MonitorFromWindow(program, MONITOR_DEFAULTTONEAREST) } else { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) });
+        // First onto that screen: its scale counts.
+        _ = SetWindowPos(h, None, area.left + 8, area.top + 8, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+        let s = crate::look::dots(h) / 96.;
+        let (wide, tall) = ((area.right - area.left) as f32, (area.bottom - area.top) as f32);
+        let given = app().settings.pick_sizes.iter().find(|p| p.0 == screen).map(|p| (p.1 as f32, p.2 as f32));
+        let (w, t) = given.unwrap_or(((wide * 0.65).clamp(960. * s, 1500. * s).min(wide * 0.94), (tall * 0.75).clamp(620. * s, 1060. * s).min(tall * 0.94)));
+        let (w, t) = (w.max(480. * s).min(wide) as i32, t.max(360. * s).min(tall) as i32);
+        let middle = if there { (r.left.max(area.left) + r.right.min(area.right), r.top.max(area.top) + r.bottom.min(area.bottom)) } else { (area.left + area.right, area.top + area.bottom) };
+        // A little air to the edges, where there is room for it.
+        let air = |free: i32| 8.min(free / 2);
+        let (ax, ay) = (air(area.right - area.left - w), air(area.bottom - area.top - t));
+        let (x, y) = (((middle.0 - w) / 2).clamp(area.left + ax, area.right - w - ax), ((middle.1 - t) / 2).clamp(area.top + ay, area.bottom - t - ay));
+        _ = SetWindowPos(h, None, x, y, w, t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+}
+
 impl Window {
     // ------------------------------------------------------------ the window itself
 
@@ -751,16 +788,6 @@ impl Window {
                 _ = SetPropW(h, w!("KeptPick"), Some(HANDLE(1 as *mut _)));
             }
             if small {
-                // In the middle of the screen the mouse is on, at the size it was last given.
-                use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
-                let mut at = POINT::default();
-                _ = GetCursorPos(&mut at);
-                let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-                _ = GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut screen);
-                let area = screen.rcWork;
-                let [w, t] = app().settings.pick_size.unwrap_or([(960. * scale) as i32, (620. * scale) as i32]);
-                let (w, t) = (w.clamp(480, (area.right - area.left).max(480)), t.clamp(360, (area.bottom - area.top).max(360)));
-                place = Some([(area.left + area.right - w) / 2, (area.top + area.bottom - t) / 2, w, t]);
                 maximized = false;
             } else if let Some(there) = AT.take() {
                 (place, maximized) = (Some(there), false);
@@ -893,6 +920,10 @@ impl Window {
             let kept = place.map(|[x, y, w, t]| RECT { left: x, top: y, right: x + w, bottom: y + t }).filter(|r| r.right - r.left >= 400 && r.bottom - r.top >= 300 && !MonitorFromRect(r, MONITOR_DEFAULTTONULL).is_invalid());
             let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
             _ = match kept {
+                _ if small => {
+                    arrange(h);
+                    Ok(())
+                }
                 Some(r) => SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags),
                 None => SetWindowPos(h, None, 0, 0, (1180. * scale) as i32, (760. * scale) as i32, flags | SWP_NOMOVE),
             };
@@ -1118,6 +1149,28 @@ impl Window {
                         self.paint();
                     }
                     Some(0)
+                }
+                WM_ENTERSIZEMOVE if self.small => {
+                    PULLED.set(false);
+                    None
+                }
+                WM_SIZING if self.small => {
+                    PULLED.set(true);
+                    None
+                }
+                // Only a size somebody gave it by hand is remembered, never one that a tiling program or a change of the
+                // screen forced on it.
+                WM_EXITSIZEMOVE if self.small => {
+                    let mut r = RECT::default();
+                    if PULLED.take() && GetWindowRect(self.hwnd, &mut r).is_ok() {
+                        let (screen, area) = screen_of(windows::Win32::Graphics::Gdi::MonitorFromWindow(self.hwnd, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST));
+                        let (w, t) = ((r.right - r.left).min(area.right - area.left), (r.bottom - r.top).min(area.bottom - area.top));
+                        let mut a = app();
+                        a.settings.pick_sizes.retain(|p| p.0 != screen);
+                        a.settings.pick_sizes.push((screen, w, t));
+                        a.settings.save();
+                    }
+                    None
                 }
                 WM_DPICHANGED => {
                     let r = *(l.0 as *const RECT);
@@ -1462,13 +1515,7 @@ impl Window {
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         let mut a = app();
         if self.small {
-            // Only its own size is kept. The windows of every day stay as they were.
-            let mut r = RECT::default();
-            unsafe {
-                if GetWindowRect(self.hwnd, &mut r).is_ok() && !IsIconic(self.hwnd).as_bool() && !IsZoomed(self.hwnd).as_bool() {
-                    a.settings.pick_size = Some([r.right - r.left, r.bottom - r.top]);
-                }
-            }
+            // The windows of every day stay as they were. Its size was noted when somebody changed it.
             let folder = self.tab().path.clone();
             if is_folder(&folder) {
                 if self.save_window { a.settings.save_folder = folder } else { a.settings.pick_folder = folder }
