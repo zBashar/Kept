@@ -176,6 +176,17 @@ jobs:
           name: kept
       - shell: pwsh
         run: ./tools/fonts.ps1 (Resolve-Path build\Kept.exe)
+  # Kept's own window for copying, replacing, deleting and errors.
+  work:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: powershell
+        run: ./tools/work.ps1 (Resolve-Path build\Kept.exe)
   # Pictures of every style for films and front pages, only when a commit asks for them. Publishes nothing.
   pictures:
     if: contains(github.event.head_commit.message, '[pictures]')
@@ -195,7 +206,7 @@ jobs:
           KEPT_QUIET: 1
         run: ./tools/pictures.ps1 build\Kept.exe
   publish:
-    needs: [build, test, setup-test, open, front, small, fonts]
+    needs: [build, test, setup-test, open, front, small, fonts, work]
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:

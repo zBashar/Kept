@@ -8,6 +8,7 @@ use crate::base::*;
 use crate::field::Field;
 use crate::files::*;
 use crate::jobs::{self, Job, Kind};
+use crate::panel::Question;
 use crate::look::*;
 use crate::pictures::{Picture, Wanted};
 use crate::settings::{View, known_folder};
@@ -1900,10 +1901,13 @@ impl Window {
             return;
         }
         self.later(move |handle| {
-            let question = trf("Open all {} items?", &[&which.len().to_string()]);
-            if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONQUESTION) } == IDOK {
-                with(handle, |w| which.into_iter().for_each(|i| w.open(i, true)));
-            }
+            let question = Question { title: trf("Open all {} items?", &[&which.len().to_string()]), text: tr("Each one opens in a tab or a window of its own.").into(), buttons: vec![tr("Open all").into(), tr("Cancel").into()], quit: 1, ..Default::default() };
+            let window = Win::of(handle);
+            crate::panel::ask_then(question, move |button, _| {
+                if button == 0 {
+                    with(window.hwnd(), |w| which.into_iter().for_each(|i| w.open(i, true)));
+                }
+            });
         });
     }
 
@@ -2194,10 +2198,13 @@ impl Window {
             // No Recycle Bin there, so this asks first.
             let names: Vec<String> = t.items.iter().filter(|i| i.selected).map(|i| i.name.clone()).collect();
             self.later(move |handle| {
-                let question = if names.len() == 1 { trf("Delete \"{}\" for good? This cannot be undone.", &[&names[0]]) } else { trf("Delete these {} for good? This cannot be undone.", &[&names.len().to_string()]) };
-                if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK {
-                    with(handle, |w| w.start(Job { kind: Kind::Destroy, paths, ..Default::default() }));
-                }
+                let window = Win::of(handle);
+                let question = Question { first: 1, ..crate::work::delete_question(&names, tr("There is no Recycle Bin there. This cannot be undone.")) };
+                crate::panel::ask_then(question, move |button, _| {
+                    if button == 0 {
+                        with(window.hwnd(), |w| w.start(Job { kind: Kind::Destroy, paths, ..Default::default() }));
+                    }
+                });
             });
         } else if !paths.is_empty() && !self.only_reading() {
             self.start(Job { kind: if forever { Kind::Destroy } else { Kind::Recycle }, paths, ..Default::default() });
@@ -2239,24 +2246,34 @@ impl Window {
             return;
         }
         self.later(move |handle| {
-            let question = if paths.len() == 1 { trf("Delete \"{}\" for good? This cannot be undone.", &[leaf(&paths[0])]) } else { trf("Delete these {} for good? This cannot be undone.", &[&paths.len().to_string()]) };
-            if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK {
+            let window = Win::of(handle);
+            let question = Question { first: 1, ..crate::work::delete_question(&paths, tr("This cannot be undone.")) };
+            crate::panel::ask_then(question, move |button, _| {
+                if button != 0 {
+                    return;
+                }
                 let done = crate::bin::destroy(&crate::bin::find(&chosen));
-                with(handle, |w| {
+                with(window.hwnd(), |w| {
                     if let Err(e) = done {
                         w.say(&format!("{}: {e}", tr("Could not delete")), false);
                     }
                     w.reload();
                 });
-            }
+            });
         });
     }
 
-    /// Empties the Recycle Bin. Windows itself asks first.
+    /// Empties the Recycle Bin, after asking.
     pub fn bin_empty(&mut self) {
         self.later(|handle| {
-            unsafe { _ = SHEmptyRecycleBinW(Some(handle), None, 0) }
-            with(handle, |w| w.reload());
+            let window = Win::of(handle);
+            let question = Question { title: tr("Empty the Recycle Bin?").into(), text: tr("Everything in it is deleted for good. This cannot be undone.").into(), buttons: vec![tr("Delete for good").into(), tr("Cancel").into()], first: 1, quit: 1, careful: true, ..Default::default() };
+            crate::panel::ask_then(question, move |button, _| {
+                if button == 0 {
+                    unsafe { _ = SHEmptyRecycleBinW(Some(window.hwnd()), None, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) }
+                    with(window.hwnd(), |w| w.reload());
+                }
+            });
         });
     }
 

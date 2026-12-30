@@ -63,12 +63,38 @@ pub fn app() -> RefMut<'static, App> {
 pub const HOME: PCWSTR = w!("KeptHome");
 const T_UPDATE: usize = 1;
 const T_QUIET: usize = 2;
+const T_PANEL: usize = 3;
+
+/// Another of our programs has files to copy, move or delete: Kept does it, with its own window. A first line with
+/// "copy", "move" or "recycle", then the folder they go to, then the files, each with its full path.
+fn take_over(home: Win, text: &str) -> bool {
+    use crate::jobs::{Job, Kind};
+    let mut lines = text.split('\n').map(String::from);
+    let kind = match lines.next().as_deref() {
+        Some("copy") => Kind::Copy,
+        Some("move") => Kind::Move,
+        Some("recycle") => Kind::Recycle,
+        _ => return false,
+    };
+    let folder = lines.next().unwrap_or_default();
+    let paths: Vec<String> = lines.filter(|p| !p.is_empty()).collect();
+    let whole = |p: &String| p.starts_with("\\\\") || p.as_bytes().get(1..3) == Some(b":\\");
+    if paths.is_empty() || !paths.iter().all(whole) || kind != Kind::Recycle && !whole(&folder) {
+        return false;
+    }
+    crate::jobs::start(Job { kind, window: home, paths, folder, ..Default::default() }, WM_JOBDONE);
+    true
+}
 
 extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
             WM_COPYDATA => {
                 let data = &*(l.0 as *const COPYDATASTRUCT);
+                if data.dwData == 2 && data.cbData <= 16 << 20 {
+                    let text = String::from_utf16_lossy(std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2));
+                    return LRESULT(if take_over(Win::of(window), &text) { 2 } else { 0 });
+                }
                 if data.dwData != 1 || data.cbData > 1 << 20 {
                     return LRESULT(0);
                 }
@@ -125,6 +151,16 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                     SetTimer(Some(window), T_QUIET, 30 * 1000, None);
                 }
                 window::each(|w| w.updated(&answer));
+                LRESULT(0)
+            }
+            WM_JOBDONE => {
+                let done = take::<crate::jobs::Done>(l);
+                if !done.undo.is_empty() {
+                    let mut a = app();
+                    a.undo.push(done.undo);
+                    a.did.push(done.job);
+                    a.redo.clear();
+                }
                 LRESULT(0)
             }
             WM_PANEL => {
@@ -387,6 +423,7 @@ pub fn run() {
         note(&format!("start: after {after:?}, hidden {wait}, asked for {:?}, tabs remembered {:?}", request.paths, settings.tabs));
         crate::words::choose(&settings.language);
         let find = settings.find;
+        crate::panel::home(hidden);
         let state = App { settings, drives: Vec::new(), undo: Vec::new(), did: Vec::new(), redo: Vec::new(), update: None, home: Win::of(hidden), windows: Vec::new() };
         APP.set(Some(Box::leak(Box::new(RefCell::new(state)))));
         files::drives_in_background(Win::of(hidden), WM_PLACES);
