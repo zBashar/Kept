@@ -563,7 +563,7 @@ impl One {
             return tr("Stopping\u{2026}").into();
         }
         // Numbers and units keep their order inside an Arabic line.
-        let size_text = |n: u64| if arabic() { format!("\u{2066}{}\u{2069}", size_text(n)) } else { size_text(n) };
+        let size_text = |n: u64| if arabic() { format!("\u{200F}{}\u{200F}", size_text(n)) } else { size_text(n) };
         let mut parts = Vec::new();
         if self.bytes.1 > 0 {
             parts.push(trf("{} of {}", &[&size_text(self.bytes.0), &size_text(self.bytes.1)]));

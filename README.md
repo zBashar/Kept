@@ -57,7 +57,7 @@ Prefer no installer? **Kept.exe** from the same release runs from any folder.
 
 **Work with files**
 - Its own fast copying. Ctrl+Z takes every step back, and Ctrl+Y does it again
-- Deleted files go to the Recycle Bin, and Windows asks before anything is replaced
+- Deleted files go to the Recycle Bin, and Kept asks before anything is replaced
 - Rename many files at once, with numbers
 - Pack into ZIP and 7z. Unpack ZIP, 7z, RAR and tar. A ZIP, 7z or RAR opens like a folder, and a locked one asks for its password
 - Convert pictures to PNG, JPG, WebP or PDF, and save the sound of a video. The original is never written over
@@ -147,6 +147,8 @@ If you run **Kept.exe** without installing it, turn **Kept in place of File Expl
 | `src/files.rs` | Reading, sorting, searching and watching folders |
 | `src/index.rs` | The list of all names on the PC |
 | `src/jobs.rs` | Everything that changes files, and undoing it |
+| `src/work.rs` | What is asked before and after files are copied, moved or deleted |
+| `src/panel.rs` | The small window with the progress and the questions |
 | `src/pictures.rs` | Icons and thumbnails |
 | `src/shell.rs` | Clipboard, right-click menu, opening files |
 | `src/switch.rs`, `src/explorer.rs`, `opener/` | Taking the place of File Explorer |

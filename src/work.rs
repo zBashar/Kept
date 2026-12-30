@@ -276,7 +276,7 @@ impl IOperationsProgressDialog_Impl for Meter_Impl {
     }
     fn UpdateLocations(&self, _: Ref<IShellItem>, _: Ref<IShellItem>, item: Ref<IShellItem>) -> Result<()> {
         if let Some(i) = item.as_ref()
-            && let Ok(name) = unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }
+            && let Ok(name) = unsafe { i.GetDisplayName(SIGDN_PARENTRELATIVEPARSING) }
         {
             self.ticket.now(&owned(name));
         }
