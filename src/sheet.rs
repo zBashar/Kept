@@ -471,7 +471,7 @@ impl Window {
                     let on = worn.and_then(|w| own.iter().position(|m| m.name == w.name));
                     p.tiles(MADE, tr("Your own styles"), tr("Made in Dockt. A new one is here as soon as it is saved there."), &names, on, |i, r| {
                         let m = &own[i];
-                        self.little_window(&crate::kit::Own { look: m.base.clone(), colour: m.colour, dark: m.dark.or(Some(look.dark)), made: Some(m.clone()), ..Default::default() }, r)
+                        self.little_window(&crate::kit::Own { look: m.base.clone(), colour: m.colour, dark: m.dark.or(Some(windows_dark_now())), made: Some(m.clone()), ..Default::default() }, r)
                     });
                 }
                 p.action(UNIVERSAL, tr("Make it universal"), tr("Gives this style, its colour and light or dark to all Kashkool programs on this PC."), tr("Make it universal"));
@@ -993,6 +993,19 @@ impl Window {
         self.redraw();
         true
     }
+}
+
+/// Whether Windows is dark: a style someone made without a choice of its own goes with it. Asked once a second at most.
+fn windows_dark_now() -> bool {
+    thread_local! { static SEEN: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) }; }
+    let (at, was) = SEEN.get();
+    let now = crate::base::ticks();
+    if at != 0 && now.wrapping_sub(at) < 1000 {
+        return was;
+    }
+    let dark = Look::read(&Theme::default()).dark;
+    SEEN.set((now, dark));
+    dark
 }
 
 /// The accent colour Windows is set to, for the little pictures.
