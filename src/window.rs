@@ -180,6 +180,8 @@ pub enum Hot {
     View,
     Tools,
     More,
+    /// The folders at the side as a menu, where a window is too small for them.
+    Places,
     Preview,
     Place,
     PlaceEdge,
@@ -325,6 +327,8 @@ pub struct Window {
     pub width: f32,
     pub height: f32,
     pub sidebar: f32,
+    /// What this window is too small for.
+    pub fold: Cell<crate::paint::Fold>,
     pub pane: f32,
     pub preview: bool,
 
@@ -538,7 +542,9 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             }
             WM_GETMINMAXINFO => {
                 let s = GetDpiForWindow(h) as f32 / 96.;
-                (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (620. * s) as i32, y: (400. * s) as i32 };
+                // One that stands in for a program's window has that program's choices at its foot.
+                let least = if GetPropW(h, w!("KeptPick")).is_invalid() { crate::paint::LEAST } else { (480., 360.) };
+                (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (least.0 * s) as i32, y: (least.1 * s) as i32 };
                 return LRESULT(0);
             }
             WM_ERASEBKGND => return LRESULT(1),
@@ -726,6 +732,9 @@ impl Window {
             };
             let small = SMALL.take();
             if small {
+                _ = SetPropW(h, w!("KeptPick"), Some(HANDLE(1 as *mut _)));
+            }
+            if small {
                 // In the middle of the screen the mouse is on, at the size it was last given.
                 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
                 let mut at = POINT::default();
@@ -767,6 +776,7 @@ impl Window {
                 width: 0.,
                 height: 0.,
                 sidebar,
+                fold: Default::default(),
                 pane,
                 preview,
                 zones: RefCell::default(),
@@ -1286,7 +1296,7 @@ impl Window {
                         return None;
                     }
                     let info = &mut *(l.0 as *mut NMTTDISPINFOW);
-                    let tip = if self.captured() { "" } else { self.hot.tip };
+                    let tip = if self.captured() { "" } else { self.name_of_sign().unwrap_or(self.hot.tip) };
                     for (to, from) in info.szText.iter_mut().zip(tip.encode_utf16().take(79).chain([0])) {
                         *to = from;
                     }

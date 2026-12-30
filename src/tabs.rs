@@ -146,8 +146,8 @@ fn hang_on_mouse(h: HWND) {
 impl Window {
     pub fn tab_row(&self) -> TabRow {
         let start = 8.;
-        let end = if self.look.mac { 88. } else { 3. * CAPTION };
-        let room = (self.width - end - 48. - start).max(TAB_LEAST);
+        let end = if self.look.mac { 88. } else { { let (wide, many) = self.caption(); wide * many as f32 } };
+        let room = (self.width - end - if self.width >= 300. { 48. } else { 8. } - start).max(TAB_LEAST);
         let each = (room / self.tabs.len().max(1) as f32).clamp(TAB_LEAST, TAB);
         let many = ((room / each + 0.01) as usize).max(1);
         TabRow { start, room, each, first: (self.current + 1).saturating_sub(many), many }

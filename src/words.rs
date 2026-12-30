@@ -404,6 +404,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Right-click a file and choose Send to a phone, then scan the code. Both must be on the same Wi-Fi.", "انقر ملفًّا بالزرّ الأيمن واختر «إرسال إلى هاتف»، ثم امسح الرمز. يجب أن يكون الجهازان على شبكة Wi-Fi نفسها."),
     ("Right-click files to pack them into a ZIP or 7z. ZIP is quick and opens everywhere, 7z is smaller but slower.", "انقر الملفات بالزرّ الأيمن لضغطها في ZIP أو 7z. ‏ZIP سريع ويُفتح في كلّ مكان، و7z أصغر لكنّه أبطأ."),
     ("Settings", "الإعدادات"),
+    ("Folders and disks", "المجلدات والأقراص"),
+    ("Search (Ctrl+F)", "بحث (Ctrl+F)"),
     ("Show file endings", "إظهار امتدادات الملفات"),
     ("Show hidden files", "إظهار الملفات المخفية"),
     ("Shows the selected file large beside the list. Also Alt+P.", "يعرض الملف المحدَّد كبيرًا بجانب القائمة. وكذلك Alt+P."),

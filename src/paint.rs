@@ -39,6 +39,10 @@ pub struct Grid {
     pub narrow: bool,
     /// Gallery: one file large, and all of them in a strip below it, which is `area` and moves sideways.
     pub gallery: bool,
+    /// How big the pictures are: as chosen, or as there is room for.
+    pub icon: f32,
+    /// The column titles have room.
+    pub titled: bool,
 }
 
 /// The view that is a gallery, in `View::icons`.
@@ -51,14 +55,74 @@ const STRIP_ICON: f32 = 68.;
 /// The width of one folder above, in column view.
 pub const BESIDE: f32 = 210.;
 
-pub const TOP: f32 = TITLE + NAV + TOOLS;
+/// The smallest window. Dockt's tiling and every other arranger of windows can go down to it.
+pub const LEAST: (f32, f32) = (200., 150.);
+/// Below these widths the folders at the side are signs only, and then a button that opens them as a menu.
+pub(crate) const RAIL_FROM: f32 = 560.;
+pub(crate) const HIDE_FROM: f32 = 340.;
+/// How wide the folders at the side are as signs only.
+const RAIL: f32 = 52.;
+/// Below this width there is no preview at the side.
+const PANE_FROM: f32 = 520.;
+/// Below these heights the tools go, and then the line at the foot and the column titles.
+const TOOLS_FROM: f32 = 300.;
+const FOOT_FROM: f32 = 220.;
+/// The sizes a picture is shown in when there is no room for the size that was chosen.
+const ICONS: [f32; 6] = [48., 64., 96., 128., 176., 256.];
+
+/// What a small window has folded away, on its way there: 0 all of it is out.
+#[derive(Clone, Copy, Default)]
+pub struct Fold {
+    /// The folders at the side: 1 signs only, 2 gone.
+    side: f32,
+    tools: f32,
+    foot: f32,
+}
+
+impl Window {
+    /// How wide the folders at the side are now.
+    pub(crate) fn side(&self) -> f32 {
+        let (f, whole) = (self.fold.get().side, self.sidebar.min(self.width.max(RAIL_FROM) * 0.42));
+        if f <= 1. { whole + (RAIL - whole) * f } else { RAIL * (2. - f) }
+    }
+    /// Where the files begin, and how high the line at the foot is.
+    pub(crate) fn top(&self) -> f32 {
+        TITLE + NAV + TOOLS * (1. - self.fold.get().tools)
+    }
+    pub(crate) fn foot(&self) -> f32 {
+        STATUS * (1. - self.fold.get().foot)
+    }
+    /// One of the three window buttons, and how many of them there is room for.
+    pub(crate) fn caption(&self) -> (f32, usize) {
+        (if self.width < HIDE_FROM { 36. } else { CAPTION }, if self.width < 260. { 2 } else { 3 })
+    }
+    /// Whether what is under the mouse shows only its sign: then its name is the tip.
+    pub(crate) fn name_of_sign(&self) -> Option<&str> {
+        match self.hot.hot {
+            Hot::Place if self.width < RAIL_FROM => self.places.get(self.hot.index).map(|p| p.name.as_str()),
+            Hot::Tool if self.width < RAIL_FROM => self.tools.get(self.hot.index).map(|t| t.name.as_str()),
+            _ => None,
+        }
+    }
+    /// The size of the window decides what is folded away, and it goes there softly.
+    fn fold_up(&self) {
+        let out = |key: usize, to: f32| self.glide(key, to, to, crate::rules::motion::SMALL);
+        let part = |less: bool| if less { 1. } else { 0. };
+        self.fold.set(Fold {
+            side: out(SLIDE_FOLD, part(self.width < RAIL_FROM) + part(self.width < HIDE_FROM)),
+            tools: out(SLIDE_FOLD + 1, part(self.height < TOOLS_FROM)),
+            foot: out(SLIDE_FOLD + 2, part(self.height < FOOT_FROM)),
+        });
+    }
+}
 
 impl Grid {
     pub fn of(w: &Window, t: &Tab) -> Grid {
-        let (left, right) = (w.sidebar + 4., w.width - 8. - (w.pane_wide() + 4.) * w.pane_shown());
+        let (top, foot) = (w.top(), w.foot());
+        let (left, right) = ((w.side() + 4.).max(8.), w.width - 8. - (w.pane_wide() + 4.) * w.pane_shown());
         if t.gallery() {
-            let bottom = (w.height - STATUS - w.pick_tall()).max(TOP + 60.);
-            let area = rect(left, (bottom - STRIP).max(TOP + 1.), right.max(left + 60.), bottom);
+            let bottom = (w.height - foot - w.pick_tall()).max(top + 60.);
+            let area = rect(left, (bottom - STRIP).max(top + 1.), right.max(left + 60.), bottom);
             let count = t.items.len();
             let all = count as f32 * STRIP_CELL + 16.;
             // A few files stand in the middle, many begin at the side.
@@ -70,13 +134,20 @@ impl Grid {
         let above = if t.view.icons < 0 && details && t.query.is_empty() { (((right - left - 300.) / BESIDE).max(0.) as usize).min(3).min(t.path.trim_end_matches('\\').matches('\\').count() + 1) } else { 0 };
         let beside = above as f32 * BESIDE;
         let narrow = t.view.icons < 0 && details && t.query.is_empty();
-        let area = rect(left + beside, TOP + if details && !narrow { HEADER } else { 1. }, right.max(left + beside + 60.), (w.height - STATUS - w.pick_tall()).max(TOP + 60.));
+        let titled = details && !narrow && w.fold.get().foot < 0.5;
+        let area = rect(left + beside, top + if titled { HEADER } else { 1. }, right.max(left + beside + 60.), (w.height - foot - w.pick_tall()).max(top + 60.));
         let (space, count) = (area.w(), t.items.len());
-        let mut g = Grid { area, columns: 1, details, beside, above, narrow, ..Default::default() };
+        let mut g = Grid { area, columns: 1, details, beside, above, narrow, titled, ..Default::default() };
         if details {
             (g.width, g.height, g.left, g.top) = (space - 16., w.look.row, 6., 4.);
         } else {
-            let icons = t.view.icons as f32;
+            let mut icons = t.view.icons as f32;
+            // Where a picture would not fit it takes the next smaller size.
+            let room = (space - 52.).min(if w.height < FOOT_FROM { 48. } else if w.height < TOOLS_FROM { 96. } else { 256. });
+            if icons > room {
+                icons = ICONS.into_iter().rev().find(|&s| s <= room).unwrap_or(ICONS[0]).min(icons);
+            }
+            g.icon = icons;
             (g.width, g.height) = if t.drives() { (270., 80.) } else { ((icons + 28.).max(96.), icons + 64.) };
             g.columns = (((space - 24.) / g.width) as usize).max(1);
             if t.drives() {
@@ -272,6 +343,7 @@ const SLIDE_TAB: usize = 100_000;
 pub(crate) const SLIDE_PLACE: usize = 10_000_000;
 pub(crate) const SLIDE_PANE: usize = 9001;
 const SLIDE_LOOK: usize = 9002;
+const SLIDE_FOLD: usize = 9010;
 const SLIDE_STAGE: usize = 9003;
 
 thread_local! {
@@ -646,7 +718,7 @@ impl Window {
 
     /// How wide the preview pane may be now. In a small window it gives way, so that the files keep their room.
     pub(crate) fn pane_wide(&self) -> f32 {
-        self.pane.min(self.width - self.sidebar - 270.).max(140.)
+        self.pane.min(self.width - self.side() - 270.).max(140.)
     }
 
     /// How far the preview pane is out: 0 hidden, 1 wholly there.
@@ -812,8 +884,10 @@ impl Window {
         // The preview pane slides in and out, and the files make room as it comes.
         self.painted = now;
         self.moving.set(false);
-        let open = if self.preview { 1. } else { 0. };
-        self.glide(SLIDE_PANE, open, open, if self.preview { self.look.open } else { self.look.close });
+        self.fold_up();
+        let pane = self.preview && self.width >= PANE_FROM;
+        let open = if pane { 1. } else { 0. };
+        self.glide(SLIDE_PANE, open, open, if pane { self.look.open } else { self.look.close });
         self.frame += 1;
         self.tidy_pick();
         self.canvas.mirror(arabic(), self.width);
@@ -1062,8 +1136,11 @@ impl Window {
             let at = (start + slot.saturating_sub(row.first) as f32 * each).clamp(start + 1.5, start + room);
             c.fill(rect(at - 1.5, 12., at + 1.5, 38.), look.accent, 1.5);
         }
-        self.button(Hot::TabAdd, glyph::ADD, rect(x + 6., 10., x + 36., 40.), tr("New tab (Ctrl+T)"), true, false);
-        if look.title.a > 0. {
+        let add = self.width >= 300.;
+        if add {
+            self.button(Hot::TabAdd, glyph::ADD, rect(x + 6., 10., x + 36., 40.), tr("New tab (Ctrl+T)"), true, false);
+        }
+        if add && look.title.a > 0. {
             c.icon(glyph::ADD, rect(x + 6., 10., x + 36., 40.), 16., look.on_title);
         }
 
@@ -1085,8 +1162,9 @@ impl Window {
             return;
         }
         let size = if self.zoomed() { glyph::RESTORE } else { glyph::MAXIMIZE };
-        for (i, (what, sign_of)) in [(Hot::Minimize, glyph::MINIMIZE), (Hot::Maximize, size), (Hot::Close, glyph::CLOSE_WINDOW)].into_iter().enumerate() {
-            let r = rect(self.width - (3 - i) as f32 * CAPTION, 0., self.width - (2 - i) as f32 * CAPTION, 34.);
+        let (wide, many) = self.caption();
+        for (i, (what, sign_of)) in [(Hot::Minimize, glyph::MINIMIZE), (Hot::Maximize, size), (Hot::Close, glyph::CLOSE_WINDOW)].into_iter().filter(|b| many == 3 || b.0 != Hot::Maximize).enumerate() {
+            let r = rect(self.width - (many - i) as f32 * wide, 0., self.width - (many - 1 - i) as f32 * wide, 34.);
             let over = self.hot.hot == what;
             let red = over && what == Hot::Close;
             if look.aero && what == Hot::Close {
@@ -1126,12 +1204,14 @@ impl Window {
         let y = TITLE + 8.;
         if look.bare {
             c.fill(rect(6., TITLE + 2., self.width - 6., TITLE + NAV - 2.), look.film, look.radius);
-            c.fill(rect(6., TITLE + NAV + 1., self.width - 6., TOP - 4.), look.film, look.radius);
+            if self.top() > TITLE + NAV + 8. {
+                c.fill(rect(6., TITLE + NAV + 1., self.width - 6., self.top() - 4.), look.film, look.radius);
+            }
         } else {
             c.fill(rect(0., TITLE, self.width, TITLE + NAV), look.bar, 0.);
         }
         if look.kashkool {
-            c.fill(rect(0., TITLE + NAV, self.width, TITLE + NAV + TOOLS), look.bar, 0.);
+            c.fill(rect(0., TITLE + NAV, self.width, self.top()), look.bar, 0.);
         }
         if look.gloss > 0. {
             // The shine of glass: lighter in the upper half, with a bright edge on top.
@@ -1146,14 +1226,54 @@ impl Window {
             x += 38.;
             rect(x - 38., y, x - 2., y + BUTTON)
         };
+        // In a small window the way back stays longest. The folders above are in the bar, and F5 and the keys go on.
+        let wide = self.width;
+        if wide < HIDE_FROM {
+            self.button(Hot::Places, 0xE700, next(), tr("Folders and disks"), true, false);
+        }
         self.button(Hot::Back, glyph::BACK, next(), tr("Back (Alt+Left)"), !t.back.is_empty(), false);
-        self.button(Hot::Forward, glyph::FORWARD, next(), tr("Forward (Alt+Right)"), !t.next.is_empty(), false);
-        self.button(Hot::Up, glyph::UP, next(), tr("Up one level (Alt+Up)"), !t.path.is_empty(), false);
-        self.button(Hot::Refresh, glyph::REFRESH, next(), tr("Refresh (F5)"), true, false);
+        if wide >= 400. {
+            self.button(Hot::Forward, glyph::FORWARD, next(), tr("Forward (Alt+Right)"), !t.next.is_empty(), false);
+        }
+        if wide >= 260. {
+            self.button(Hot::Up, glyph::UP, next(), tr("Up one level (Alt+Up)"), !t.path.is_empty(), false);
+        }
+        if wide >= 460. {
+            self.button(Hot::Refresh, glyph::REFRESH, next(), tr("Refresh (F5)"), true, false);
+        }
 
-        let search = (self.width * 0.24).clamp(150., 320.);
-        let bar = rect(x + 6., y, self.width - search - 20., y + BUTTON);
-        let find = rect(self.width - search - 10., y, self.width - 10., y + BUTTON);
+        // The search is a sign there, and takes the place of the bar while there is something in it.
+        let sign = wide < 480.;
+        let instead = sign && (self.field == Some(Which::Search) || !self.search.is_empty());
+        let mut end = wide - 10.;
+        if sign && self.fold.get().tools > 0.5 && wide >= 300. {
+            self.button(Hot::More, glyph::MORE, rect(end - 36., y, end, y + BUTTON), tr("More"), true, false);
+            end -= 38.;
+        }
+        let search = if sign { 36. } else { (wide * 0.24).clamp(150., 320.) };
+        let find = if instead { rect(x + 6., y, end, y + BUTTON) } else { rect(end - search, y, end, y + BUTTON) };
+        if !instead {
+            self.paint_way(rect(x + 6., y, find.l - if sign { 4. } else { 10. }, y + BUTTON));
+        }
+        if sign && !instead {
+            return self.button(Hot::Search, glyph::SEARCH, find, tr("Search (Ctrl+F)"), true, false);
+        }
+        let searching = self.field == Some(Which::Search);
+        self.text_box(find, searching, self.hot.hot == Hot::Search);
+        self.add(Hot::Search, find, 0, "");
+        let hint = if t.path.is_empty() || t.whole { tr("Search this PC").into() } else { trf("Search {}", &[&self.title_of(&t.path)]) };
+        self.search.draw(c, look, rect(find.l + 12., find.t + 1., find.r - 34., find.b - 1.), searching && self.active, &hint);
+        let right = rect(find.r - 32., find.t + 3., find.r - 4., find.b - 3.);
+        if self.search.is_empty() {
+            c.icon(glyph::SEARCH, right, 14., look.dim);
+        } else {
+            self.button(Hot::SearchClear, glyph::CLOSE, right, tr("Clear (Esc)"), true, false);
+        }
+    }
+
+    /// The bar with the folder one is in and those above it, or the address while it is typed.
+    fn paint_way(&self, bar: Rect) {
+        let (c, look, t) = (&self.canvas, &self.look, self.tab());
         let editing = self.field == Some(Which::Address);
         self.text_box(bar, editing, self.hot.hot == Hot::Address);
         self.add(Hot::Address, bar, 0, "");
@@ -1173,12 +1293,13 @@ impl Window {
             }
             let mut all: f32 = parts.iter().map(|p| p.2).sum();
             let mut first = 0;
-            while first + 1 < parts.len() && all > bar.w() - 40. {
+            let spare = if bar.w() < 200. { 16. } else { 40. };
+            while first + 1 < parts.len() && all > bar.w() - spare {
                 all -= parts[first].2; // the nearest folders matter most
                 first += 1;
             }
             let mut at = bar.l + 6.;
-            if first > 0 {
+            if first > 0 && bar.w() >= 120. {
                 c.text_in("\u{2026}", rect(at, bar.t, at + 20., bar.b), Font::Body, look.dim, Align::Center, false);
                 at += 20.;
             }
@@ -1202,37 +1323,51 @@ impl Window {
                 at += 18.;
             }
         }
-
-        let searching = self.field == Some(Which::Search);
-        self.text_box(find, searching, self.hot.hot == Hot::Search);
-        self.add(Hot::Search, find, 0, "");
-        let hint = if t.path.is_empty() || t.whole { tr("Search this PC").into() } else { trf("Search {}", &[&self.title_of(&t.path)]) };
-        self.search.draw(c, look, rect(find.l + 12., find.t + 1., find.r - 34., find.b - 1.), searching && self.active, &hint);
-        let right = rect(find.r - 32., find.t + 3., find.r - 4., find.b - 3.);
-        if self.search.is_empty() {
-            c.icon(glyph::SEARCH, right, 14., look.dim);
-        } else {
-            self.button(Hot::SearchClear, glyph::CLOSE, right, tr("Clear (Esc)"), true, false);
-        }
     }
 
     fn paint_tools(&self) {
+        let folded = self.fold.get().tools;
+        if folded > 0.98 {
+            return;
+        }
+        // Folding away, they slide up under the bar above.
+        self.canvas.push(rect(0., TITLE + NAV, self.width, self.top()));
+        self.paint_tools_at(TITLE + NAV + 6. - TOOLS * folded);
+        self.canvas.pop();
+    }
+
+    fn paint_tools_at(&self, y: f32) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
-        let y = TITLE + NAV + 6.;
         let out = beyond(&t.path); // a server, a phone: all but cutting works there
         let fixed = t.packed && !out || crate::net::is(&t.path); // a ZIP: files can only be copied out of it
         let here = !t.path.is_empty() && !t.everywhere() && !fixed;
         let some = !t.drives() && t.items.iter().any(|i| i.selected);
         let mut x = 8.;
+        // What is always at the other end comes first, then as much of the rest as there is room for.
+        let mut limit = self.width - 10.;
+        if self.width >= PANE_FROM {
+            self.button(Hot::Preview, glyph::PANE, rect(limit - 36., y, limit, y + BUTTON), tr("Preview (Alt+P)"), true, self.preview);
+            limit -= 40.;
+        }
+        if self.width >= 300. {
+            self.button(Hot::Gear, glyph::SETTINGS, rect(limit - 36., y, limit, y + BUTTON), tr("Settings"), true, self.sheet.is_some());
+            limit -= 40.;
+        }
         // In a small window the words go and the signs stay, so that nothing runs into the buttons on the other side.
         let narrow = self.width < 560. + c.measure(tr("New folder"), Font::Body) + c.measure(tr("Sort"), Font::Body) + c.measure(tr("View"), Font::Body);
+        // In a very small one the signs go too, those last that are used most. All of them are in the menus of files and folders.
+        let mut kept = vec![Hot::Copy, Hot::Paste, Hot::Delete, Hot::View, Hot::Sort, Hot::Cut, Hot::Rename];
+        if here && t.query.is_empty() {
+            kept.insert(0, Hot::New);
+        }
+        kept.truncate((((limit - x - 36. - 24.) / 40.).max(0.)) as usize);
         let ways = |x: &mut f32| {
             for (what, sign, word) in [(Hot::Sort, glyph::SORT, tr("Sort")), (Hot::View, glyph::GRID, tr("View"))] {
-                if narrow {
+                if !narrow {
+                    self.label_button(what, sign, word, x, y, "", true);
+                } else if t.bin() && *x + 76. < limit || !t.bin() && kept.contains(&what) {
                     self.button(what, sign, rect(*x, y, *x + 36., y + BUTTON), word, true, false);
                     *x += 40.;
-                } else {
-                    self.label_button(what, sign, word, x, y, "", true);
                 }
             }
         };
@@ -1243,18 +1378,24 @@ impl Window {
         if t.bin() {
             // The Recycle Bin has its own two: back to where it was, and away for good.
             let full = !t.items.is_empty();
+            for (what, sign, word, tip) in [(Hot::BinRestore, glyph::BACK, if some { tr("Restore") } else { tr("Restore all") }, tr("Put back where it was")), (Hot::BinEmpty, glyph::DELETE, tr("Empty the Recycle Bin…"), tr("Delete everything in it for good"))] {
+                if full && narrow {
+                    self.button(what, sign, rect(x, y, x + 36., y + BUTTON), word, true, false);
+                    x += 40.;
+                } else if full {
+                    self.label_button(what, sign, word, &mut x, y, tip, false);
+                }
+            }
             if full {
-                self.label_button(Hot::BinRestore, glyph::BACK, if some { tr("Restore") } else { tr("Restore all") }, &mut x, y, tr("Put back where it was"), false);
-                self.label_button(Hot::BinEmpty, glyph::DELETE, tr("Empty the Recycle Bin…"), &mut x, y, tr("Delete everything in it for good"), false);
                 split(&mut x);
             }
             ways(&mut x);
         } else if !t.drives() {
-            if here && t.query.is_empty() && narrow {
+            if narrow && kept.contains(&Hot::New) {
                 self.button(Hot::New, glyph::ADD, rect(x, y, x + 36., y + BUTTON), tr("New folder (Ctrl+Shift+N)"), true, false);
                 x += 40.;
                 split(&mut x);
-            } else if here && t.query.is_empty() {
+            } else if !narrow && here && t.query.is_empty() {
                 self.label_button(Hot::New, glyph::ADD, tr("New folder"), &mut x, y, tr("New folder (Ctrl+Shift+N)"), false);
                 split(&mut x);
             }
@@ -1265,42 +1406,54 @@ impl Window {
                 (Hot::Rename, glyph::RENAME, tr("Rename (F2)"), some && !fixed),
                 (Hot::Delete, glyph::DELETE, if out { tr("Delete for good…") } else { tr("Move to the Recycle Bin (Delete)") }, some && !fixed),
             ] {
+                if narrow && !kept.contains(&what) {
+                    continue;
+                }
                 self.button(what, sign, rect(x, y, x + 36., y + BUTTON), tip, on, false);
                 x += 40.;
             }
-            split(&mut x);
+            if !narrow || kept.contains(&Hot::View) {
+                split(&mut x);
+            }
             ways(&mut x);
         }
         // Each linked tool has its own button, with its own icon where it has a program.
-        if !t.drives() {
+        let small = self.width < RAIL_FROM;
+        if !t.drives() && !self.tools.is_empty() && x + 88. < limit {
             split(&mut x);
         }
         for (i, tool) in self.tools.iter().enumerate() {
             let text = c.measure(&tool.name, Font::Body);
-            let r = rect(x, y, x + 34. + text + 24., y + BUTTON);
-            if r.r > self.width - 150. {
+            let r = rect(x, y, x + if small { 36. } else { 34. + text + 24. }, y + BUTTON);
+            if r.r > limit - if small { 40. } else { 54. } {
                 break;
             }
             if self.is(Hot::Tool, i) {
                 c.fill(if self.held(Hot::Tool, i) { pressed(r) } else { r }, if self.pressed_zone.hot == Hot::Tool && self.pressed_zone.index == i { look.press } else { look.hover }, look.radius);
             }
             self.draw_tool(tool, rect(x + 4., y, x + 32., y + BUTTON));
-            c.text(&tool.name, rect(x + 34., y, x + 36. + text, y + BUTTON), Font::Body, look.text);
-            c.icon(glyph::CHEVRON_DOWN, rect(r.r - 24., y, r.r - 4., y + BUTTON), 9., look.dim);
+            if !small {
+                c.text(&tool.name, rect(x + 34., y, x + 36. + text, y + BUTTON), Font::Body, look.text);
+                c.icon(glyph::CHEVRON_DOWN, rect(r.r - 24., y, r.r - 4., y + BUTTON), 9., look.dim);
+            }
             self.add(Hot::Tool, r, i, "");
             x = r.r + 4.;
         }
-        if self.tools.is_empty() {
+        if self.tools.is_empty() && !small {
             self.label_button(Hot::Tools, glyph::TOOLS, tr("Tools"), &mut x, y, tr("Snipt, Typt, Kashkool and others"), true);
+        } else if self.tools.is_empty() && x + 80. < limit {
+            self.button(Hot::Tools, glyph::TOOLS, rect(x, y, x + 36., y + BUTTON), tr("Tools"), true, false);
+            x += 40.;
         }
         self.button(Hot::More, glyph::MORE, rect(x, y, x + 36., y + BUTTON), tr("More"), true, false);
         x += 46.;
         if !t.query.is_empty() && !t.path.is_empty() {
-            x = self.pill(Hot::Scope, 0, tr("This folder"), x, y + 3., !t.whole, tr("Search only below this folder")) + 6.;
-            self.pill(Hot::Scope, 1, tr("Whole PC"), x, y + 3., t.whole, tr("Search every disk (Ctrl+Shift+F)"));
+            for (i, (word, on, tip)) in [(tr("This folder"), !t.whole, tr("Search only below this folder")), (tr("Whole PC"), t.whole, tr("Search every disk (Ctrl+Shift+F)"))].into_iter().enumerate() {
+                if x + c.measure(word, Font::Small) + 22. < limit {
+                    x = self.pill(Hot::Scope, i, word, x, y + 3., on, tip) + 6.;
+                }
+            }
         }
-        self.button(Hot::Gear, glyph::SETTINGS, rect(self.width - 86., y, self.width - 50., y + BUTTON), tr("Settings"), true, self.sheet.is_some());
-        self.button(Hot::Preview, glyph::PANE, rect(self.width - 46., y, self.width - 10., y + BUTTON), tr("Preview (Alt+P)"), true, self.preview);
     }
 
     fn is_drop(&self, path: &str) -> bool {
@@ -1309,22 +1462,27 @@ impl Window {
 
     fn paint_places(&self) {
         let (c, look) = (&self.canvas, &self.look);
-        let bottom = self.height - STATUS - self.pick_tall();
+        let (wide, top, folded) = (self.side(), self.top(), self.fold.get().side);
+        if folded > 1.98 {
+            self.place_rows.borrow_mut().clear();
+            return;
+        }
+        let bottom = self.height - self.foot() - self.pick_tall();
         if look.mac {
-            c.fill(rect(8., TOP, self.sidebar - 2., bottom), look.side, look.panel_radius);
-            c.stroke(rect(8., TOP, self.sidebar - 2., bottom), look.panel_line, look.panel_radius, 1.);
+            c.fill(rect(8., top, wide - 2., bottom), look.side, look.panel_radius);
+            c.stroke(rect(8., top, wide - 2., bottom), look.panel_line, look.panel_radius, 1.);
         } else if look.side.a > 0. {
-            let side = rect(if look.kashkool { 8. } else { 6. }, TOP, self.sidebar, bottom);
+            let side = rect(if look.kashkool { 8. } else { 6. }, top, wide, bottom);
             c.fill(side, look.side, look.round(4.));
             c.stroke(side, look.panel_line, look.round(4.), look.edge);
         }
-        c.push(rect(0., TOP, self.sidebar, bottom));
+        c.push(rect(0., top, wide, bottom));
         let left = if look.mac { 14. } else { 8. };
-        let mut y = TOP + if look.mac { 8. } else { 4. };
+        let mut y = top + if look.mac { 8. } else { 4. };
         let mut rows = Vec::new();
         let mut mark = None;
         // The mark of the place one is in slides to its new row: quick at first, soft at the end.
-        let (right, tall) = (self.sidebar - if look.mac { 8. } else { 4. }, look.place - 2.);
+        let (right, tall) = (wide - if look.mac { 8. } else { 4. }, look.place - 2.);
         let mut target = None;
         let mut walk = y;
         for p in &self.places {
@@ -1369,11 +1527,11 @@ impl Window {
                 mark = Some(y);
             }
             if p.line {
-                c.line(dot(left + 8., y + 8.), dot(self.sidebar - 12., y + 8.), look.split, 1.);
+                c.line(dot(left + 8., y + 8.), dot(wide - 12., y + 8.), look.split, 1.);
                 y += 17.;
                 continue;
             }
-            let r = rect(left, y, self.sidebar - if look.mac { 8. } else { 4. }, y + look.place - 2.);
+            let r = rect(left, y, wide - if look.mac { 8. } else { 4. }, y + look.place - 2.);
             let middle = (r.t + r.b) / 2.;
             let on = same_path(&p.path, &self.tab().path) && !self.tab().everywhere();
             let pill = under(middle);
@@ -1388,14 +1546,19 @@ impl Window {
                     c.fill(r, alpha(look.hover, look.hover.a * warm), look.radius);
                 }
             }
+            // Alone, the sign stands in the middle.
+            let at_sign = (left + 12.).min((left + r.r) / 2. - 8.);
             match p.tag {
-                Some(tag) => c.fill(rect(left + 15., middle - 5., left + 25., middle + 5.), rgb(crate::look::TAGS[tag].1, 1.), 5.),
+                Some(tag) => c.fill(rect(at_sign + 3., middle - 5., at_sign + 13., middle + 5.), rgb(crate::look::TAGS[tag].1, 1.), 5.),
                 // Windows hands out a blank sheet for OneDrive's folder: it gets a cloud, in OneDrive's blue.
-                None if p.quick && !p.pinned && p.name == "OneDrive" => c.icon(0xE753, rect(left + 11., middle - 9., left + 29., middle + 9.), 15., rgb(0x2B88D8, 1.)),
-                None => self.draw_place(&p.path, rect(left + 12., middle - 8., left + 28., middle + 8.)),
+                None if p.quick && !p.pinned && p.name == "OneDrive" => c.icon(0xE753, rect(at_sign - 1., middle - 9., at_sign + 17., middle + 9.), 15., rgb(0x2B88D8, 1.)),
+                None => self.draw_place(&p.path, rect(at_sign, middle - 8., at_sign + 16., middle + 8.)),
             }
-            c.text(&p.name, rect(left + 38., y, r.r - if p.pinned { 26. } else { 8. }, r.b), Font::Body, look.ink(pill));
-            if p.pinned {
+            let words = 1. - (folded * 1.6).min(1.);
+            if words > 0. {
+                c.text(&p.name, rect(left + 38., y, r.r - if p.pinned { 26. } else { 8. }, r.b), Font::Body, fade(look.ink(pill), words));
+            }
+            if p.pinned && words >= 1. {
                 c.icon(glyph::PIN, rect(r.r - 24., y, r.r - 6., r.b), 10., if pill { fade(look.on_selected, 0.7) } else { look.faint });
             }
             self.add(Hot::Place, r, i, "");
@@ -1404,12 +1567,14 @@ impl Window {
         }
         if let Some(y) = mark {
             // Where the folder that is held would land.
-            c.fill(rect(left + 4., y - 2., self.sidebar - 10., y), look.accent, 1.);
+            c.fill(rect(left + 4., y - 2., wide - 10., y), look.accent, 1.);
             c.circle(dot(left + 4., y - 1.), 3., look.accent);
         }
         *self.place_rows.borrow_mut() = rows;
         c.pop();
-        self.add(Hot::PlaceEdge, rect(self.sidebar - 2., TOP, self.sidebar + 6., bottom), 0, "");
+        if folded < 0.01 {
+            self.add(Hot::PlaceEdge, rect(wide - 2., top, wide + 6., bottom), 0, "");
+        }
     }
 
     // ------------------------------------------------------------ the files
@@ -1432,7 +1597,7 @@ impl Window {
 
     fn paint_files(&self, g: &Grid) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
-        let panel = rect(g.area.l - g.beside, TOP, g.area.r, g.area.b);
+        let panel = rect(g.area.l - g.beside, self.top(), g.area.r, g.area.b);
         self.sheet_of(panel);
         self.add(Hot::List, panel, usize::MAX, "");
         self.paint_above(g, panel);
@@ -1440,7 +1605,7 @@ impl Window {
             c.stroke(panel, look.accent, look.panel_radius, 2.);
         }
         let x = g.edges();
-        if g.details && !g.narrow {
+        if g.titled {
             let (y, ends) = (panel.t, panel.t + HEADER);
             c.push(rect(panel.l, y, panel.r, ends));
             if look.film.a > 0. {
@@ -1518,7 +1683,7 @@ impl Window {
             } else if g.details {
                 self.paint_row(i, r, &x, extensions);
             } else {
-                self.paint_tile(i, r, extensions);
+                self.paint_tile(i, r, g.icon, extensions);
             }
         }
 
@@ -1779,14 +1944,14 @@ impl Window {
         c.text(shown, line, Font::Body, text);
     }
 
-    fn paint_tile(&self, index: usize, r: Rect, extensions: bool) {
+    fn paint_tile(&self, index: usize, r: Rect, icon: f32, extensions: bool) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
         let item = &t.items[index];
         let path = t.path_of(item);
         self.back(index, item, &path, r.inset(2., 2.), look.radius + look.round(2.));
         let faded = self.faded(item, &path);
         let strip = t.gallery();
-        let size = if strip { STRIP_ICON } else { t.view.icons as f32 };
+        let size = if strip { STRIP_ICON } else { icon };
         let r = if strip { rect(r.l, r.t - 6., r.r, r.b) } else { r };
         let x = (r.l + r.r - size) / 2.;
         // The same room above the picture as beside it (12 inside the highlight), and 8 between picture and name.
@@ -1823,8 +1988,9 @@ impl Window {
         if warm > 0. {
             c.stroke(r, alpha(look.text, 0.3 * warm), look.panel_radius, 1.);
         }
-        self.draw_place(&item.place, rect(r.l + 14., r.t + 18., r.l + 46., r.t + 50.));
-        let (x, right) = (r.l + 60., r.r - 14.);
+        let tight = r.w() < 220.;
+        self.draw_place(&item.place, if tight { rect(r.l + 10., r.t + 24., r.l + 34., r.t + 48.) } else { rect(r.l + 14., r.t + 18., r.l + 46., r.t + 50.) });
+        let (x, right) = if tight { (r.l + 44., r.r - 10.) } else { (r.l + 60., r.r - 14.) };
         c.text(&item.name, rect(x, r.t + 8., right, r.t + 28.), Font::Body, look.ink(item.selected));
         if item.total == 0 {
             return;
@@ -1832,7 +1998,8 @@ impl Window {
         let used = 1. - (item.free as f64 / item.total as f64) as f32;
         c.fill(rect(x, r.t + 33., right, r.t + 37.), look.line, 2.);
         c.fill(rect(x, r.t + 33., x + ((right - x) * used).max(4.), r.t + 37.), if used > 0.92 { look.danger } else if item.selected && look.selected.a > 0.9 { look.on_selected } else { look.accent }, look.round(2.));
-        c.text(&trf("{} free of {}", &[&size_text(item.free), &size_text(item.total)]), rect(x, r.t + 42., right, r.t + 60.), Font::Small, look.soft_ink(item.selected));
+        let room = if tight { trf("{} free", &[&size_text(item.free)]) } else { trf("{} free of {}", &[&size_text(item.free), &size_text(item.total)]) };
+        c.text(&room, rect(x, r.t + 42., right, r.t + 60.), Font::Small, look.soft_ink(item.selected));
     }
 
     // ------------------------------------------------------------ preview, status, quick look
@@ -1841,12 +2008,12 @@ impl Window {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
         let wide = self.pane_wide();
         let aside = (1. - self.pane_shown()) * (wide + 12.);
-        let panel = rect(self.width - 8. - wide + aside, TOP, self.width - 8. + aside, self.height - STATUS - self.pick_tall());
+        let panel = rect(self.width - 8. - wide + aside, self.top(), self.width - 8. + aside, self.height - self.foot() - self.pick_tall());
         self.sheet_of(panel);
         if look.bare {
             c.fill(panel, look.film, look.panel_radius);
         }
-        self.add(Hot::PaneEdge, rect(panel.l - 6., TOP, panel.l + 3., panel.b), 0, "");
+        self.add(Hot::PaneEdge, rect(panel.l - 6., panel.t, panel.l + 3., panel.b), 0, "");
         let r = panel.inset(16., 16.);
         let count = t.chosen();
         let one = t.items.iter().find(|i| i.selected).filter(|_| count == 1 && !t.drives());
@@ -1921,7 +2088,10 @@ impl Window {
 
     fn paint_status(&self) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
-        let y = self.height - STATUS;
+        if self.fold.get().foot > 0.98 {
+            return;
+        }
+        let (y, side) = (self.height - self.foot(), self.side());
         let count = t.chosen();
         let mut text = if t.items.len() == 1 { tr("1 item").to_string() } else { trf("{} items", &[&count_text(t.items.len())]) };
         if count > 0 {
@@ -1951,21 +2121,22 @@ impl Window {
         let color = if !note { look.dim } else if self.notice_good { look.text } else { look.warn };
         if let Some((done, all)) = copy::progress() {
             let done = done.min(all);
-            let (x, middle) = (self.sidebar + 14., y + STATUS / 2.);
-            c.fill(rect(x, middle - 2., x + 180., middle + 2.), look.line, 2.);
-            c.fill(rect(x, middle - 2., x + (180. * done as f32 / all as f32).max(4.), middle + 2.), look.accent, 2.);
+            let (x, middle) = (side + 14., y + STATUS / 2.);
+            let long = 180f32.min(self.width - x - 60.);
+            c.fill(rect(x, middle - 2., x + long, middle + 2.), look.line, 2.);
+            c.fill(rect(x, middle - 2., x + (long * done as f32 / all as f32).max(4.), middle + 2.), look.accent, 2.);
             let words = trf("{}, {} of {}", &[tr(copy::word()), &count_text(done), &count_text(all)]);
-            let end = x + 194. + c.measure(&words, Font::Small);
-            c.text(&words, rect(x + 192., y, end + 10., self.height), Font::Small, look.text);
+            let end = (x + 194. + c.measure(&words, Font::Small)).min(self.width - 46.);
+            c.text(&words, rect(x + 192., y, (end + 10.).max(x + 192.), self.height), Font::Small, look.text);
             self.button(Hot::StopWork, glyph::CLOSE, rect(end + 12., y + 3., end + 36., self.height - 3.), tr("Stop copying"), true, false);
             return;
         }
         if look.film.a > 0. {
-            let wide = c.measure(if note { &self.notice } else { &text }, Font::Small).min(self.width - 114. - self.sidebar);
-            c.fill(rect(self.sidebar + 6., y + 3., self.sidebar + 24. + wide, self.height - 3.), look.film, look.radius);
+            let wide = c.measure(if note { &self.notice } else { &text }, Font::Small).min(self.width - 114. - side).max(0.);
+            c.fill(rect(side + 6., y + 3., side + 24. + wide, self.height - 3.), look.film, look.radius);
         }
-        c.text(if note { &self.notice } else { &text }, rect(self.sidebar + 14., y, self.width - 100., self.height), Font::Small, color);
-        if app().update.is_some() {
+        c.text(if note { &self.notice } else { &text }, rect(side + 14., y, (self.width - if self.width < 260. && !t.drives() { 12. } else { 100. }).max(side + 14.), self.height), Font::Small, color);
+        if app().update.is_some() && self.width >= RAIL_FROM {
             let words = tr("Restart to update");
             let w = c.measure(words, Font::Small) + 20.;
             let r = rect(self.width - 90. - w, y + 3., self.width - 90., self.height - 3.);
@@ -1973,7 +2144,7 @@ impl Window {
             c.text_in(words, r, Font::Small, look.on_accent, Align::Center, false);
             self.add(Hot::Restart, r, 0, tr("A new version is ready. Your tabs come back."));
         }
-        if t.path.is_empty() || !t.query.is_empty() {
+        if t.path.is_empty() || !t.query.is_empty() || self.width < 260. {
             return;
         }
         if look.film.a > 0. {
@@ -2049,7 +2220,8 @@ impl Window {
         self.add(Hot::AskNo, all, 0, "");
         c.fill(all, look.scrim, 0.);
         let (w, h) = (380f32.min(self.width - 24.), 184.);
-        let card = rect((self.width - w) / 2., (self.height - h) / 2., (self.width + w) / 2., (self.height + h) / 2.);
+        let top = ((self.height - h) / 2.).min(self.height - h); // where it does not fit, its buttons stay in sight
+        let card = rect((self.width - w) / 2., top, (self.width + w) / 2., top + h);
         if !c.pane(card, look.panel_radius) {
             c.fill(card, look.card, look.panel_radius);
             c.stroke(card, look.line, look.panel_radius, 1.);

@@ -337,16 +337,22 @@ impl Window {
         if self.look.kashkool { 12. } else if self.floats() { 8. } else { 0. }
     }
 
+    /// In a small window they take all of it.
+    fn sheet_wide(&self) -> f32 {
+        let all = self.width - 2. * self.sheet_gap();
+        if all < WIDE + 60. { all } else { WIDE }
+    }
+
     /// Where the settings lie once they are open.
     pub(crate) fn sheet_place(&self) -> Rect {
-        let (wide, gap) = (WIDE.min(self.width - 40.), self.sheet_gap());
+        let (wide, gap) = (self.sheet_wide(), self.sheet_gap());
         rect(self.width - wide - gap, TITLE, self.width - gap, self.height - gap)
     }
 
     pub(crate) fn paint_sheet(&self) {
         let (c, look) = (&self.canvas, &self.look);
         let Some(sheet) = &self.sheet else { return };
-        let wide = WIDE.min(self.width - 40.);
+        let wide = self.sheet_wide();
         let gap = self.sheet_gap();
         let shown = self.arrive(SLIDE_SHEET, !self.sheet_out);
         // In some styles it comes in from its edge, whole; in the others it grows or rises where it stands.

@@ -9,7 +9,6 @@
 
 use crate::look::*;
 use crate::app::WM_SCROLLTO;
-use crate::paint::TOP;
 use crate::window::*;
 use crate::words::{arabic, tr};
 use std::collections::HashMap;
@@ -134,17 +133,17 @@ impl Window {
             d.areas.push((Area::Card, px(card)));
             return d;
         }
-        let (t, bottom) = (self.tab(), h - STATUS);
+        let (t, bottom, top) = (self.tab(), h - self.foot(), self.top());
         let g = self.grid(t);
         d.areas.push((Area::Tabs, px(rect(0., 0., w, TITLE))));
         d.areas.push((Area::Navigation, px(rect(0., TITLE, w, TITLE + NAV))));
-        d.areas.push((Area::Tools, px(rect(0., TITLE + NAV, w, TOP))));
-        d.areas.push((Area::Places, px(rect(0., TOP, self.sidebar, bottom))));
-        d.areas.push((Area::Files, px(rect(g.area.l - g.beside, TOP, g.area.r, g.area.b))));
+        d.areas.push((Area::Tools, px(rect(0., TITLE + NAV, w, top))));
+        d.areas.push((Area::Places, px(rect(0., top, self.side(), bottom))));
+        d.areas.push((Area::Files, px(rect(g.area.l - g.beside, top, g.area.r, g.area.b))));
         if g.gallery {
-            d.areas.push((Area::Preview, px(rect(g.area.l, TOP, g.area.r, g.area.t))));
-        } else if self.preview {
-            d.areas.push((Area::Preview, px(rect(w - 8. - self.pane_wide(), TOP, w - 8., bottom))));
+            d.areas.push((Area::Preview, px(rect(g.area.l, top, g.area.r, g.area.t))));
+        } else if self.pane_shown() > 0.5 {
+            d.areas.push((Area::Preview, px(rect(w - 8. - self.pane_wide(), top, w - 8., bottom))));
         }
         d.areas.push((Area::Status, px(rect(0., bottom, w, h))));
         if self.sheet.is_some()

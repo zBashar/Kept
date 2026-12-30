@@ -971,6 +971,7 @@ impl Window {
             Hot::Tools => self.tools_menu(),
             Hot::Tool => self.tool_menu(z.index),
             Hot::More => self.more_menu(),
+            Hot::Places => self.places_menu(),
             Hot::Preview => self.toggle_preview(),
             Hot::Gear => self.toggle_sheet(),
             Hot::Info => self.toggle_details(),
@@ -1003,15 +1004,7 @@ impl Window {
                     self.say(&trf("{} copied", &[&hex]), true);
                 }
             }
-            Hot::Place => {
-                let path = self.places[z.index].path.clone();
-                if self.places[z.index].tag.is_some() {
-                    self.go("");
-                    self.search.set(&path, false);
-                    return self.search_changed();
-                }
-                if path.starts_with(':') && !crate::bin::is(&path) && !crate::net::is(&path) && !crate::device::is(&path) { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }
-            }
+            Hot::Place => self.open_place(z.index),
             Hot::Column => {
                 let (v, by) = (self.tab().view, Sort::from(z.index as i32));
                 self.set_sort(by, if v.sort == by { !v.down } else { matches!(by, Sort::Modified | Sort::Size) }); // newest and largest first

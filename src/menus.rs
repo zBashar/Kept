@@ -89,6 +89,7 @@ const COPY_PACKED: u32 = 38;
 // In a folder on a server or a phone.
 const PASTE_OUT: u32 = 52;
 const NEW_OUT: u32 = 53;
+const SETTINGS: u32 = 56;
 const RENAME_OUT: u32 = 54;
 const DELETE_OUT: u32 = 55;
 const TOOL: u32 = 1000; // as many as there are, below 5000
@@ -286,6 +287,32 @@ impl Window {
         ]
     }
 
+    /// The folders at the side, where the window has no room for them.
+    fn places_lines(&self) -> Vec<Line> {
+        let here = &self.tab().path;
+        self.places.iter().enumerate().map(|(i, p)| if p.line { gap() } else { check(i as u32 + 1, &p.name, same_path(&p.path, here)) }).collect()
+    }
+    pub fn places_menu(&mut self) {
+        let (lines, at) = (self.places_lines(), self.below(Hot::Places));
+        self.later(move |h| {
+            if let Some(i) = shell::popup(h, &lines, at).checked_sub(1) {
+                with(h, |w| w.open_place(i as usize));
+            }
+        });
+    }
+
+    /// Goes to one of the places at the side.
+    pub fn open_place(&mut self, index: usize) {
+        let Some(place) = self.places.get(index) else { return };
+        let (path, tag) = (place.path.clone(), place.tag.is_some());
+        if tag {
+            self.go("");
+            self.search.set(&path, false);
+            return self.search_changed();
+        }
+        if path.starts_with(':') && !crate::bin::is(&path) && !crate::net::is(&path) && !crate::device::is(&path) { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }
+    }
+
     pub fn more_menu(&mut self) {
         let t = self.tab();
         let (here, folder) = (!t.items.is_empty() || !t.path.is_empty(), !t.path.is_empty());
@@ -305,6 +332,7 @@ impl Window {
             gap(),
             Line { text: tr("Look").into(), below: look, ..Default::default() },
             line(KEYS, tr("Your own shortcuts\u{2026}")),
+            line(SETTINGS, &format!("{}\tCtrl+,", tr("Settings"))),
             check(REPLACE, tr("Use Kept in place of File Explorer"), explorer::is_on()),
             check(FIND, tr("Keep a list of this PC for instant search"), a.settings.find),
             gap(),
@@ -350,6 +378,7 @@ impl Window {
             LARGE => self.set_view(176),
             HUGE => self.set_view(256),
             PREVIEW => self.toggle_preview(),
+            SETTINGS => self.toggle_sheet(),
             HIDDEN | EXTENSIONS | SIZES_ON => {
                 {
                     let mut a = app();

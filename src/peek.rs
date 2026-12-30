@@ -634,7 +634,10 @@ impl Window {
     /// how much room is kept free inside its edge.
     pub(crate) fn look_card(&self, path: &str, item: &Item) -> (Rect, f32) {
         let (w, h) = (self.width, self.height);
-        let around = |wide: f32, tall: f32| rect(((w - wide) / 2.).round(), ((h - tall) / 2.).round(), ((w + wide) / 2.).round(), ((h + tall) / 2.).round());
+        let around = |wide: f32, tall: f32| {
+            let (wide, tall) = (wide.min(w - 16.), tall.min(h - 16.));
+            rect(((w - wide) / 2.).round(), ((h - tall) / 2.).round(), ((w + wide) / 2.).round(), ((h + tall) / 2.).round())
+        };
         let name = item.name.as_str();
         if item.folder() {
             return (around((w * 0.5).clamp(260., 380.), (h * 0.6).clamp(260., 380.)), 20.);

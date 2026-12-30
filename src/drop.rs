@@ -94,7 +94,7 @@ impl Target {
                 w.timer(T_HOVER, 600);
             }
             // Folders held between two rows of the sidebar are pinned there. On a row they go into that folder.
-            let slot = if at.x < w.sidebar && !paths.is_empty() && self.folders.get() { w.slot_at(at.y, z.hot == Hot::Place) } else { None };
+            let slot = if at.x < w.side() && !paths.is_empty() && self.folders.get() { w.slot_at(at.y, z.hot == Hot::Place) } else { None };
             if slot != w.slot {
                 w.slot = slot;
                 w.redraw();
