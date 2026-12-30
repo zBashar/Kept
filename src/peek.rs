@@ -139,6 +139,14 @@ impl Window {
 
     /// The file itself in this room. Answers its dimensions and colours where it is a picture.
     pub(crate) fn paint_peek(&self, path: &str, item: &Item, mut r: Rect, size: f32) -> (String, Vec<u32>) {
+        if r.h() > 120. && self.shows_font(path, item) {
+            self.paint_font(path, item, r);
+            return Default::default();
+        }
+        if self.shows_setup(path, item) {
+            self.paint_setup(path, item, r);
+            return Default::default();
+        }
         // A file that lies only in the cloud is not fetched just to be looked at.
         if !item.folder() && r.h() > 120. && !item.in_cloud() && crate::layout::shows(&item.name) {
             // Its window lies on Kept's: in the large look it leaves room for the buttons and for the small "i".
@@ -645,6 +653,12 @@ impl Window {
         if SOUND.contains(&extension(name).as_str()) {
             return (around((w * 0.7).min(620.), (h * 0.6).min(280.)), 20.);
         }
+        if self.shows_font(path, item) {
+            return (around((w * 0.92).min(780.), (h * 0.94).min(720.)), 20.);
+        }
+        if self.shows_setup(path, item) {
+            return (around((w * 0.92).min(500.), (h * 0.94).min(286.)), 20.);
+        }
         if is_words(name) || crate::layout::shows(name) {
             return (around((w * 0.92).min(900.), h * 0.94), 20.);
         }
@@ -815,6 +829,11 @@ fn serve_pdf(path: &str, wide: u32, key: &str, wanted: std::sync::mpsc::Receiver
 
 pub fn is_pdf(name: &str) -> bool {
     extension(name) == ".pdf"
+}
+
+/// What the large look and the preview behind it would show at two sizes over and over: the one behind leaves it be.
+pub(crate) fn once(name: &str) -> bool {
+    is_pdf(name) || crate::fonts::is_font(name)
 }
 
 impl Window {
@@ -1056,6 +1075,9 @@ impl Window {
     }
 
     pub fn scroll_pdf(&mut self, by: f32) {
+        if self.scroll_font(by) {
+            return;
+        }
         // A PDF goes by whole pages, a text by lines.
         if self.pdf_turn(if by > 0. { 1 } else { -1 }) {
             return;

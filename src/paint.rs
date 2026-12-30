@@ -1416,6 +1416,16 @@ impl Window {
                 split(&mut x);
             }
             ways(&mut x);
+            // Fonts and installers can be installed right here.
+            if self.can_install() {
+                if narrow && x + 88. < limit {
+                    self.button(Hot::Install, glyph::INSTALL, rect(x, y, x + 36., y + BUTTON), tr("Install"), true, false);
+                    x += 40.;
+                } else if !narrow {
+                    split(&mut x);
+                    self.label_button(Hot::Install, glyph::INSTALL, tr("Install"), &mut x, y, "", false);
+                }
+            }
         }
         // Each linked tool has its own button, with its own icon where it has a program.
         let small = self.width < RAIL_FROM;
@@ -1752,7 +1762,7 @@ impl Window {
         }
         c.push(r);
         // While the large look shows a PDF, the pages are left to it, as in the pane at the side.
-        let busy = self.looking && !item.folder() && crate::peek::is_pdf(&item.name);
+        let busy = self.looking && !item.folder() && crate::peek::once(&item.name);
         let size = (r.w().max(r.h()).clamp(256., 1600.) / 256.).round() * 256.;
         let dimensions = if busy { String::new() } else { self.paint_peek(&path, item, rect(r.l + 24., r.t + 20., r.r - 24., r.b - 64.), size).0 };
         let mut about = item.kind.to_string();
@@ -2031,7 +2041,7 @@ impl Window {
         let side = if details { r.w().min((r.h() - 190.).max(80.)) } else { r.h() - 26. };
         // While the large look shows a PDF, the pane behind it leaves the pages to it: the two would otherwise ask
         // for them at two sizes, over and over.
-        let busy = self.looking && !item.folder() && crate::peek::is_pdf(&item.name);
+        let busy = self.looking && !item.folder() && crate::peek::once(&item.name);
         let (dimensions, colors) = if busy { Default::default() } else { self.paint_peek(&path, item, rect(r.l, r.t, r.r, r.t + side), 512.) };
         self.info_button(dot(panel.r - 6., panel.b - 6.), details);
         if !details {
@@ -2321,7 +2331,8 @@ impl Window {
         c.fill(card, Color { a: 1., ..look.card }, radius); // never see-through, on glass either
         let pdf = !item.folder() && crate::peek::is_pdf(&item.name);
         let top = if pdf { 34. } else { pad };
-        let r = rect(card.l + pad, card.t + top, card.r - pad, card.b - if details { 60. } else { pad });
+        let crowded = card.t < TITLE + 40. && (self.shows_font(path, item) || self.shows_setup(path, item));
+        let r = rect(card.l + pad, card.t + top + if crowded { 18. } else { 0. }, card.r - pad, card.b - if details { 60. } else { pad });
         let size = (self.width.max(self.height).clamp(256., 1600.) / 256.).round() * 256.;
         let (dimensions, _) = self.paint_peek(path, item, r, size);
         if pdf {

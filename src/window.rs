@@ -201,6 +201,14 @@ pub enum Hot {
     Pages,
     /// One of the small pages beside a PDF.
     Leaf,
+    /// The look at a font: installing, removing and its styles; a slider; the words of one's own.
+    Font,
+    Axis,
+    SampleField,
+    /// Install in the bar of tools, for the selected files.
+    Install,
+    /// Starts the installer that is looked at.
+    Setup,
     /// While a program waits for a file: use this folder, or go back to its own window.
     Pick,
     Sheet,
@@ -259,6 +267,8 @@ pub enum Hold {
     Text,
     /// The colour wheel in the settings, or its slider.
     Wheel,
+    /// A slider of a font.
+    Axis,
     /// A tab is held: it goes to another place in the row, or out into a window of its own.
     Tab,
 }
@@ -274,6 +284,8 @@ pub enum Which {
     Extra,
     /// The password of the PDF that is previewed.
     Key,
+    /// Words of one's own, to see them in the font that is looked at.
+    Sample,
 }
 
 pub struct Cached {
@@ -368,6 +380,9 @@ pub struct Window {
     /// The field of the program that is being typed in, and which one of its additions that is.
     pub extra_text: Field,
     pub pdf_key: Field,
+    pub sample: Field,
+    pub font: RefCell<crate::fonts::Shown>,
+    pub setup: RefCell<crate::setups::Shown>,
     /// The locked PDF that is shown.
     pub pdf_path: RefCell<String>,
     pub extra_at: usize,
@@ -589,7 +604,7 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 }
                 WM_SIZE => holder.size.set(true),
                 WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
-                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED => _ = PostMessageW(Some(h), message, w, l),
+                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED | WM_FONTS => _ = PostMessageW(Some(h), message, w, l),
                 _ => return usual(),
             }
             return LRESULT(0);
@@ -800,6 +815,9 @@ impl Window {
                 save_name: Field::default(),
                 extra_text: Field::default(),
                 pdf_key: Field::password(),
+                sample: Field::default(),
+                font: Default::default(),
+                setup: Default::default(),
                 pdf_path: Default::default(),
                 extra_at: 0,
                 front_tries: 0,
@@ -1191,7 +1209,7 @@ impl Window {
                     }
                     let shape = match self.hot.hot {
                         Hot::PlaceEdge | Hot::PaneEdge | Hot::ColumnEdge => IDC_SIZEWE,
-                        Hot::Search | Hot::RenameField | Hot::KeyField => IDC_IBEAM,
+                        Hot::Search | Hot::RenameField | Hot::KeyField | Hot::SampleField => IDC_IBEAM,
                         Hot::Pick if self.hot.index == 2 => IDC_IBEAM,
                         Hot::Address if self.field == Some(Which::Address) => IDC_IBEAM,
                         _ => IDC_ARROW,
@@ -1249,6 +1267,10 @@ impl Window {
                 }
                 WM_SCROLLTO => {
                     self.scroll_asked(w.0);
+                    Some(0)
+                }
+                WM_FONTS => {
+                    self.fonts_worked(*take::<crate::fonts::Worked>(l));
                     Some(0)
                 }
                 WM_WORD => {
@@ -2402,6 +2424,7 @@ impl Window {
             Which::Save => Some(&mut self.save_name),
             Which::Extra => Some(&mut self.extra_text),
             Which::Key => Some(&mut self.pdf_key),
+            Which::Sample => Some(&mut self.sample),
         }
     }
 

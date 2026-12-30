@@ -489,6 +489,7 @@ pub mod glyph {
     pub const LIST: u16 = 0xEA37;
     pub const PIN: u16 = 0xE718;
     pub const CHECK: u16 = 0xE73E;
+    pub const INSTALL: u16 = 0xE896;
     pub const SETTINGS: u16 = 0xE713;
 
     /// What a terminal writes in its place.
@@ -517,6 +518,7 @@ pub mod glyph {
             LIST => "ls",
             PIN => "*",
             CHECK => "x",
+            INSTALL => "+",
             SETTINGS => "cfg",
             _ => return None,
         })
@@ -1083,6 +1085,10 @@ impl Canvas {
             _ = layout.GetMetrics(&mut m);
         }
         m.height.ceil()
+    }
+
+    pub(crate) fn write(&self) -> &IDWriteFactory {
+        &self.write
     }
 
     pub fn draw(&self, layout: &IDWriteTextLayout, at: Dot, color: Color) {

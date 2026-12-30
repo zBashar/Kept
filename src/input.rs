@@ -235,8 +235,8 @@ impl Window {
             return key == VK_ESCAPE || key == VK_RETURN || control || alt || matches!(key.0, 0x21..=0x2E | 0x70..=0x7B);
         }
         // On a locked PDF letters and numbers are its password, and `char` takes them.
-        let word = !control && !alt && matches!(key.0, 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE2) && self.locked();
-        if self.looking && self.field != Some(Which::Key) && !word {
+        let word = !control && !alt && matches!(key.0, 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE2) && (self.locked() || self.takes_sample());
+        if self.looking && !matches!(self.field, Some(Which::Key | Which::Sample)) && !word {
             // In a PDF the keys for up and down turn its pages; left and right go to the next file, as ever.
             let focus_pdf = self.tab().focus.and_then(|f| self.tab().items.get(f)).is_some_and(|i| !i.folder() && crate::peek::is_pdf(&i.name));
             let turn = match key {
@@ -390,7 +390,7 @@ impl Window {
                 match which {
                     Which::Rename => return self.end_rename(false) == (),
                     Which::Search => self.clear_search(),
-                    Which::Address | Which::Save | Which::Extra => {}
+                    Which::Address | Which::Save | Which::Extra | Which::Sample => {}
                     Which::Key if self.asking.is_some() => self.end_ask(),
                     Which::Key => self.pdf_key.set("", false),
                 }
@@ -401,7 +401,7 @@ impl Window {
                 match which {
                     Which::Rename => self.end_rename(true),
                     Which::Save => self.answer_save(),
-                    Which::Extra => self.focus(None),
+                    Which::Extra | Which::Sample => self.focus(None),
                     Which::Key => self.unlock(),
                     Which::Search => {
                         self.focus(None);
@@ -581,6 +581,13 @@ impl Window {
             self.redraw();
             return;
         }
+        // In the look at a font it is what the font shall write.
+        if unit > 32 && self.takes_sample() {
+            self.focus(Some(Which::Sample));
+            self.sample.char(unit);
+            self.redraw();
+            return;
+        }
         let now = ticks();
         if now - self.typed_at > 1000 {
             self.typed.clear();
@@ -655,7 +662,7 @@ impl Window {
         self.pressed = at;
         (self.hold, self.single) = (Hold::None, false);
         let stays = match hot.hot {
-            Hot::RenameField | Hot::KeyField => true,
+            Hot::RenameField | Hot::KeyField | Hot::SampleField => true,
             Hot::Address => self.field == Some(Which::Address),
             Hot::Search | Hot::SearchClear => self.field == Some(Which::Search),
             Hot::Scope => true,
@@ -695,6 +702,21 @@ impl Window {
                     self.hold = Hold::Text;
                 }
             }
+            Hot::Axis => {
+                self.hold = Hold::Axis;
+                self.slide_font(hot.index, hot.area, at.x);
+            }
+            Hot::SampleField => {
+                if self.field != Some(Which::Sample) {
+                    self.focus(Some(Which::Sample));
+                }
+                self.sample.press(&self.canvas, at, down(VK_SHIFT));
+                if twice {
+                    self.sample.select_word();
+                } else {
+                    self.hold = Hold::Text;
+                }
+            }
             Hot::KeyField => {
                 if self.field != Some(Which::Key) {
                     self.focus(Some(Which::Key));
@@ -711,7 +733,7 @@ impl Window {
                     Some(Which::Address) => &mut self.address,
                     Some(Which::Search) => &mut self.search,
                     Some(Which::Rename) => &mut self.rename,
-                    Some(Which::Save) | Some(Which::Extra) | Some(Which::Key) | None => return,
+                    Some(Which::Save) | Some(Which::Extra) | Some(Which::Key) | Some(Which::Sample) | None => return,
                 };
                 field.press(canvas, at, down(VK_SHIFT));
                 if twice {
@@ -812,9 +834,11 @@ impl Window {
                     Some(Which::Save) => self.save_name.drag(canvas, at),
                     Some(Which::Extra) => self.extra_text.drag(canvas, at),
                     Some(Which::Key) => self.pdf_key.drag(canvas, at),
+                    Some(Which::Sample) => self.sample.drag(canvas, at),
                     None => {}
                 }
             }
+            Hold::Axis => self.slide_font(self.pressed_zone.index, self.pressed_zone.area, at.x),
             Hold::Place => {
                 if (at.y - self.grab).abs() > 6. || self.slot.is_some() {
                     self.slot = self.slot_at(at.y, false);
@@ -981,6 +1005,9 @@ impl Window {
             Hot::Pick if z.index == 0 => self.pick_button(),
             Hot::Pick => self.answer_pick(None),
             Hot::Leaf => self.pdf_go(z.index),
+            Hot::Font => self.font_pressed(z.index),
+            Hot::Install => self.install_chosen(),
+            Hot::Setup => self.start_setup(),
             Hot::Seek => self.seek(self.mouse.x),
             Hot::Set => self.set(z.index),
             Hot::ViewList => self.set_view(0),

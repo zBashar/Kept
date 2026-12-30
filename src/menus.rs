@@ -58,6 +58,7 @@ pub(crate) const LANGUAGE: u32 = 150; // three
 const TAG: u32 = 140; // the seven, then none
 const UNPACK: u32 = 136;
 const SOUND: u32 = 137;
+const INSTALL_FONTS: u32 = 148;
 const FIND_DOUBLES: u32 = 138;
 const CLEAN_UP: u32 = 139;
 const COMPARE: u32 = 149; // not 140: that is the first tag
@@ -579,6 +580,9 @@ impl Window {
             if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::sound::KINDS.contains(&extension(p).as_str()) && files) {
                 extras.push(line(SOUND, tr("Save the sound as M4A")));
             }
+            if !self.chosen_fonts().is_empty() {
+                extras.push(line(INSTALL_FONTS, if paths.len() == 1 { tr("Install") } else { tr("Install these fonts") }));
+            }
             if !t.drives() && !paths.is_empty() {
                 if paths.iter().all(|p| crate::archive::KINDS.contains(&extension(p).as_str()) && files) {
                     extras.push(line(UNPACK, if paths.len() == 1 { tr("Unpack into a folder") } else { tr("Unpack each into a folder") }));
@@ -643,6 +647,7 @@ impl Window {
                     crate::spots::clear(&folder);
                     each(|w| w.redraw());
                 }
+                Choice::Ours(INSTALL_FONTS) => _ = with(h, |w| w.work_fonts(paths, false)),
                 Choice::Ours(SOUND) => _ = with(h, |w| w.start(crate::jobs::Job { kind: crate::jobs::Kind::Sound, paths, ..Default::default() })),
                 Choice::Ours(id) if (PACK..=UNPACK).contains(&id) => {
                     let kind = if id == UNPACK { crate::jobs::Kind::Unpack } else { crate::jobs::Kind::Pack };

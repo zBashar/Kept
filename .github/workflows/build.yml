@@ -165,6 +165,17 @@ jobs:
         run: |
           $more = if ("${{ contains(github.event.head_commit.message, '[small]') }}" -eq "true") { @{ Pictures = $true } } else { @{} }
           ./tools/small.ps1 (Resolve-Path build\Kept.exe) @more
+  # Fonts and installers looked at with the space bar; a font is installed and removed for real.
+  fonts:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: pwsh
+        run: ./tools/fonts.ps1 (Resolve-Path build\Kept.exe)
   # Pictures of every style for films and front pages, only when a commit asks for them. Publishes nothing.
   pictures:
     if: contains(github.event.head_commit.message, '[pictures]')
@@ -184,7 +195,7 @@ jobs:
           KEPT_QUIET: 1
         run: ./tools/pictures.ps1 build\Kept.exe
   publish:
-    needs: [build, test, setup-test, open, front, small]
+    needs: [build, test, setup-test, open, front, small, fonts]
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:

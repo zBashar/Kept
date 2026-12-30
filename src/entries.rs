@@ -268,6 +268,13 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
     unsafe { DefWindowProcW(h, message, w, l) }
 }
 
+/// Windows' own name for what a line does.
+unsafe fn name_of(one: &Open, id: u32) -> String {
+    let mut name = [0u16; 128];
+    let known = unsafe { one.theirs.GetCommandString((id - FIRST) as usize, GCS_VERBW, None, PSTR(name.as_mut_ptr() as *mut u8), 128) }.is_ok();
+    if known { text(&name).to_lowercase() } else { String::new() }
+}
+
 unsafe fn answer(h: HWND, ask: Ask) {
     unsafe {
         let open = || OPEN.with_borrow(|o| o.clone());
@@ -293,6 +300,10 @@ unsafe fn answer(h: HWND, ask: Ask) {
                     _ = one.theirs.QueryContextMenu(menu, 0, FIRST, 0x7FFF, flags);
                     pass(&one.theirs, WM_INITMENUPOPUP, WPARAM(menu.0 as usize), LPARAM(0));
                     entries = read(&one, menu, dark);
+                    // Kept has its own line for installing fonts.
+                    if !about.paths.is_empty() && about.paths.iter().all(|p| crate::fonts::is_font(p)) {
+                        entries.retain(|e| e.id < FIRST || name_of(&one, e.id) != "install");
+                    }
                 }
                 to.send(message, 0, Answer { ticket, entries });
             }
@@ -305,11 +316,7 @@ unsafe fn answer(h: HWND, ask: Ask) {
                 to.send(message, 0, Answer { ticket, entries });
             }
             Ask::Verb { id, to } => {
-                let verb = open().map_or(String::new(), |one| {
-                    let mut name = [0u16; 128];
-                    let known = one.theirs.GetCommandString((id - FIRST) as usize, GCS_VERBW, None, PSTR(name.as_mut_ptr() as *mut u8), 128).is_ok();
-                    if known { text(&name).to_lowercase() } else { String::new() }
-                });
+                let verb = open().map_or(String::new(), |one| name_of(&one, id));
                 _ = to.send(verb);
             }
             Ask::Do { id, owner, folder, at, control, shift } => {
