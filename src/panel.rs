@@ -467,7 +467,13 @@ fn draw() {
             let (x, y) = (area.left + (area.right - area.left - size.0) / 2, area.top + (area.bottom - area.top - size.1) * 2 / 5);
             _ = SetWindowPos(h, None, x, y, size.0, size.1, SWP_NOZORDER | SWP_NOACTIVATE);
         } else if was != size {
-            _ = SetWindowPos(h, None, 0, 0, size.0, size.1, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+            // It grows downwards, and never out of the screen.
+            let mut r = RECT::default();
+            let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            _ = GetWindowRect(h, &mut r);
+            _ = GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m);
+            let y = if r.top + size.1 > m.rcWork.bottom { (m.rcWork.bottom - size.1 - 8).max(m.rcWork.top).min(r.top) } else { r.top };
+            _ = SetWindowPos(h, None, r.left, y, size.0, size.1, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if first || was != size {
             with(|p| p.canvas.resize());
@@ -510,6 +516,12 @@ fn around() -> RECT {
     }
 }
 
+/// Those that are shown, a question first. Only one question at a time: the others wait.
+fn order(list: &[One]) -> Vec<usize> {
+    let first = list.iter().position(|o| o.asks()).or_else(|| list.iter().position(|o| o.question.is_some()));
+    first.into_iter().chain((0..list.len()).filter(|i| Some(*i) != first)).take(5).collect()
+}
+
 fn time_left(seconds: f64) -> String {
     let s = seconds.ceil() as u64;
     match s {
@@ -526,10 +538,18 @@ impl One {
         let of = |(now, all): (u64, u64)| (all > 0).then(|| (now as f64 / all as f64).clamp(0., 1.) as f32);
         of(self.parts).or(of(self.bytes)).or(of(self.files)).unwrap_or(0.)
     }
+    fn asks(&self) -> bool {
+        matches!(self.question, Some((_, Reply::Waits | Reply::Calls(_))))
+    }
     fn about(&self) -> String {
+        if self.asks() {
+            return tr("Waits for your answer").into();
+        }
         if self.stopped {
             return tr("Stopping\u{2026}").into();
         }
+        // Numbers and units keep their order inside an Arabic line.
+        let size_text = |n: u64| if arabic() { format!("\u{2066}{}\u{2069}", size_text(n)) } else { size_text(n) };
         let mut parts = Vec::new();
         if self.bytes.1 > 0 {
             parts.push(trf("{} of {}", &[&size_text(self.bytes.0), &size_text(self.bytes.1)]));
@@ -598,9 +618,9 @@ impl Panel {
     }
 
     /// What one piece of work needs. The numbers are the same as in `paint`.
-    fn tall(&self, o: &One) -> f32 {
+    fn tall(&self, o: &One, open: bool) -> f32 {
         let c = &self.canvas;
-        let Some((q, _)) = &o.question else { return PAD + BUTTON + 4. + 20. + 12. + 6. + 10. + 18. + PAD };
+        let Some((q, _)) = o.question.as_ref().filter(|_| open) else { return PAD + BUTTON + 4. + 20. + 12. + 6. + 10. + 18. + PAD };
         let wide = WIDTH - 2. * PAD;
         let mut y = PAD + c.tall(&q.title, Font::Title, wide - BUTTON - 8.).max(BUTTON);
         if !q.text.is_empty() {
@@ -625,7 +645,8 @@ impl Panel {
 
     fn height(&self) -> f32 {
         let list = all();
-        let some: f32 = list.iter().take(5).map(|o| self.tall(o)).sum();
+        let open = order(&list).first().copied();
+        let some: f32 = order(&list).into_iter().map(|i| self.tall(&list[i], Some(i) == open)).sum();
         some + (list.len().min(5).max(1) - 1) as f32
     }
 
@@ -663,7 +684,8 @@ impl Panel {
         }
         let mut title = None;
         let mut y = 0.;
-        for (i, o) in list.iter_mut().take(5).enumerate() {
+        for (i, which) in order(&list).into_iter().enumerate() {
+            let o = &mut list[which];
             if i > 0 {
                 self.canvas.fill(rect(PAD, y, WIDTH - PAD, y + 1.), self.look.line, 0.);
                 y += 1.;
@@ -675,9 +697,9 @@ impl Panel {
                 Some((q, _)) => q.title.clone(),
                 None => format!("{}% \u{2013} {}", (share * 100.).floor(), o.title),
             });
-            let tall = self.tall(o);
+            let tall = self.tall(o, i == 0);
             let r = rect(PAD, y + PAD, WIDTH - PAD, y + tall - PAD);
-            if o.question.is_some() { self.paint_question(o, r) } else { self.paint_work(o, r, i == 0) }
+            if o.question.is_some() && i == 0 { self.paint_question(o, r) } else { self.paint_work(o, r, i == 0) }
             y += tall;
         }
         let (c, look) = (&self.canvas, &self.look);
@@ -758,7 +780,7 @@ impl Panel {
             if o.focus == q.buttons.len() {
                 c.stroke(tick.inset(-3., -3.), look.text, look.radius.min(4.) + 2., 1.);
             }
-            c.text(&trf("The same for the other {}", &[&count_text(q.more)]), rect(r.l + 28., y, r.r, y + 24.), Font::Body, look.text);
+            c.text(&if q.more == 1 { tr("The same for the other one").into() } else { trf("The same for the other {}", &[&count_text(q.more)]) }, rect(r.l + 28., y, r.r, y + 24.), Font::Body, look.text);
             self.zones.push((line, Act::All(o.id)));
             y += 24.;
         }

@@ -397,6 +397,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("There is already a \"{}\" here", "يوجد «{}» هنا من قبل"),
     ("Replace", "استبدال"),
     ("Keep both", "إبقاء الاثنين"),
+    ("Waits for your answer", "بانتظار إجابتك"),
+    ("The same for the other one", "الإجابة نفسها للآخر"),
     ("Skip", "تخطٍّ"),
     ("Try again", "إعادة المحاولة"),
     ("There is not enough room", "لا توجد مساحة كافية"),

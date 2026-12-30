@@ -52,15 +52,15 @@ function Paste($files, $cut = $false) {
   $d.SetData("Preferred DropEffect", (New-Object IO.MemoryStream (, [byte[]]($(if ($cut) { 2 } else { 5 }), 0, 0, 0)))); [Windows.Forms.Clipboard]::SetDataObject($d, $true); Start-Sleep -Milliseconds 300; Front; Keys "^v" 100
 }
 function Same($a, $b) { (Test-Path $a) -and (Test-Path $b) -and (Get-FileHash $a).Hash -eq (Get-FileHash $b).Hash }
-$rest = { @(Get-ChildItem $work -Recurse -Force -Filter "~*.kept").Count + @(Get-ChildItem $other -Recurse -Force -Filter "~*.kept").Count }
+$rest = { @(Get-ChildItem $work, $other -Recurse -Force | Where-Object { $_.Name -like "~*.kept" -or $_.Name -like "*.part*" }).Count }
 
 # A film from the other drive: shown, paused, and at last whole.
 $film = "$other\DUNE spring film.mov"; $junk = New-Object byte[] (64MB); (New-Object Random 4).NextBytes($junk); $f = [IO.File]::Create($film); foreach ($i in 1..56) { $f.Write($junk, 0, $junk.Length) }; $f.Close()
 $to = "$work\DUNE spring film.mov"; Open; Paste $film
 Check (Wait-For { (Ours) -ne 0 }) "Kept's window shows the copy"; Shot "copy"; Click 366 32; Start-Sleep 2; $a = [M]::Text((Ours)); Shot "paused"; Start-Sleep 3; $b = [M]::Text((Ours)); Check ($a -eq $b -and $a -match "%") "paused, it stands still: $a, $b"
 Click 366 32; Check (Wait-For { (Ours) -ne 0 -and [M]::Text((Ours)) -ne $b } 20) "and goes on: $([M]::Text((Ours)))"; Check (Gone 200) "the copy comes to its end"; Check (Same $film $to) "the film is whole"
-Remove-Item $to; Start-Sleep 1; Paste $film; $null = Wait-For { (Ours) -ne 0 }; $r = [M]::Box((Ours)); Click 408 32; Check (Gone 15) "the cross stops the copy"; Start-Sleep 2; Check (-not (Test-Path $to)) "and leaves no half film behind"
-foreach ($where in "98", "99") { Remove-Item $to -ErrorAction SilentlyContinue; Paste $film; $late = Wait-For { $w = Ours; $w -ne 0 -and [M]::Text($w) -match "^($where|100)%" } 200; if ($late) { Click 408 32 }; $null = Gone 30; Start-Sleep 2; Check (-not (Test-Path $to) -or (Same $film $to)) "stopped at $where %: no film, or a whole one (there: $(Test-Path $to))" }
+Remove-Item $to; Start-Sleep 1; Paste $film; $null = Wait-For { (Ours) -ne 0 }; $r = [M]::Box((Ours)); Click 408 32; Check (Gone 15) "the cross stops the copy"; Start-Sleep 2; Check (-not (Test-Path $to) -and (& $rest) -eq 0) "and leaves no half film behind, nor a part of it: $(& $rest)"
+foreach ($where in "98", "99") { Remove-Item $to -ErrorAction SilentlyContinue; Paste $film; $late = Wait-For { $w = Ours; $w -ne 0 -and [M]::Text($w) -match "^($where|100)%" } 200; if ($late) { Click 408 32 }; $null = Gone 30; Start-Sleep 2; Check (-not (Test-Path $to) -or (Same $film $to)) "stopped at $where %: no film, or a whole one (there: $(Test-Path $to), parts: $(& $rest))" }
 # The older one stays until the new one is complete.
 Remove-Item $to -ErrorAction SilentlyContinue; Set-Content $to "the older film"; Start-Sleep 1; Paste $film; Check (Asked) "the same name is asked about"; Shot "replace"; Keys "{ENTER}" 100; $null = Wait-For { $w = Ours; $w -ne 0 -and [M]::Text($w) -match "^\d+%" } 20; Shot "replacing"; Click 408 32; $null = Gone 30; Start-Sleep 1
 Check ((Get-Item $to).Length -lt 100 -and (Get-Content $to) -eq "the older film") "stopped while replacing, the older one is still whole"; Check ((& $rest) -eq 0) "and nothing half lies about"
@@ -70,7 +70,7 @@ Get-ChildItem $work -Filter "DUNE*" | Remove-Item
 foreach ($i in 1..6) { New-Item -ItemType Directory -Force "$other\Menu\Prints", "$work\Menu\Prints" | Out-Null; Set-Content "$other\Menu\Prints\card $i.txt" "new $i"; if ($i -le 4) { Set-Content "$work\Menu\Prints\card $i.txt" "old $i" } }
 Paste "$other\Menu"; $null = Asked; Shot "replace-many"; Keys "{TAB}{TAB}{TAB}" 200; Keys " " 200; Shot "replace-all-ticked"; Keys "+{TAB}+{TAB}+{TAB}" 200; Keys "{ENTER}" 1500; $null = Gone
 $now = 1..6 | ForEach-Object { Get-Content "$work\Menu\Prints\card $_.txt" }; Check (($now -join ",") -eq "new 1,new 2,new 3,new 4,new 5,new 6") "one answer for all, and all are replaced: $($now -join ',')"; Check ((& $rest) -eq 0) "and nothing half lies about"
-1..4 | ForEach-Object { Set-Content "$work\Menu\Prints\card $_.txt" "old $_" }; Paste "$other\Menu" $true; $null = Asked; Keys "{TAB}{TAB}" 200; Keys "{ENTER}" 700; foreach ($i in 1..3) { if (Asked 3) { Keys "{ENTER}" 700 } }; $null = Gone
+1..4 | ForEach-Object { Set-Content "$work\Menu\Prints\card $_.txt" "old $_" }; Paste "$other\Menu" $true; $null = Asked; Keys "{TAB}{TAB}" 200; Keys "{ENTER}" 700; foreach ($i in 1..8) { if (Asked 2) { Keys "{ENTER}" 700 } }; $null = Gone
 Check (@(Get-ChildItem "$other\Menu\Prints").Count -lt 4 -and (Get-Content "$work\Menu\Prints\card 1.txt") -eq "old 1" -and (Get-Content "$other\Menu\Prints\card 1.txt") -eq "new 1") "moved, the skipped one stays where it was, whole on both sides"
 # A file another program has open.
 Set-Content "$work\Price list.txt" "coffee"; $hold = [IO.File]::Open("$work\Price list.txt", "Open", "ReadWrite", "None"); New-Item -ItemType Directory -Force "$work\Bills" | Out-Null; Start-Sleep 1

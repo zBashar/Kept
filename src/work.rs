@@ -535,7 +535,9 @@ fn settle(ops: Vec<Op>, ticket: &Ticket, skipped: &mut bool) -> Option<Vec<Op>> 
                     s
                 };
                 let place = |p: &str| if leaf(p).is_empty() { p.to_string() } else { leaf(p).to_string() };
-                let mut files = vec![(trf("The one from {}", &[&place(parent(&op.from))]), line(new, new.1 > old.1)), (trf("The one that is in {}", &[&place(&op.folder)]), line(old, old.1 > new.1))];
+                let (from, to) = (parent(&op.from), &op.folder[..]);
+                let place = |p: &str| if leaf(from).eq_ignore_ascii_case(leaf(to)) { p.to_string() } else { place(p) };
+                let mut files = vec![(trf("The one from {}", &[&place(from)]), line(new, new.1 > old.1)), (trf("The one that is in {}", &[&place(to)]), line(old, old.1 > new.1))];
                 if op.what == What::Rename || op.bin.is_some() {
                     files.remove(0);
                 }
