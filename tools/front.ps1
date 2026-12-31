@@ -71,6 +71,8 @@ function Let-Start($file, $words) { [IO.File]::WriteAllLines($go, @(@($file, $wo
 function Press-Sign($which) {
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object Drawing.Bitmap $s.Width, 60; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, $s.Height - 70, 0, 0, $b.Size); $g.Dispose(); $all = @()
   foreach ($x in ([int]($s.Width / 5))..([int]($s.Width * 4 / 5))) { $n = 0; foreach ($y in 0..19) { $c = $b.GetPixel($x, 3 * $y); if (($which -eq "yellow" -and $c.R -gt 235 -and $c.G -gt 170 -and $c.G -lt 225 -and $c.B -lt 110) -or ($which -eq "black" -and $c.R -lt 24 -and $c.G -lt 24 -and $c.B -lt 28)) { $n++ } }; if ($n -ge 4) { $all += $x } }
+  # Dockt from 1.0.0 on shows Kept in the place of File Explorer: then that is the sign to press.
+  if (-not $all -and $which -eq "yellow") { Write-Host "NOTE no yellow sign in the dock, Kept stands in its place"; Press-Sign "black"; return }
   if (-not $all) { Write-Host "NOTE no $which sign in the dock"; return }
   $x = $all[[int]($all.Count / 2)]; Write-Host "the $which sign is at $x"
   foreach ($y in 60, 45, 38) { [F]::SetCursorPos($x, $s.Height - $y) | Out-Null; Start-Sleep -Milliseconds 120 }; [F]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60; [F]::mouse_event(4, 0, 0, 0, 0)
