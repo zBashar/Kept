@@ -215,6 +215,12 @@ fn look_installed(asked: bool, places: &[String]) -> What {
     if let Some(data) = std::env::var_os("ProgramData") {
         _ = std::fs::write(std::path::Path::new(&data).join("Kept").join("look-now"), b"");
     }
+    // The word for how the task is doing is in the language of Windows: what it says at rest is compared with later.
+    let state = || {
+        let said = std::process::Command::new("schtasks.exe").args(["/query", "/tn", "Kept update", "/fo", "csv", "/nh"]).creation_flags(0x0800_0000).output().ok()?;
+        said.stdout.split(|b| *b == b',').next_back().map(|w| w.trim_ascii().to_vec()).filter(|w| !w.is_empty())
+    };
+    let rests = state();
     let ran = std::process::Command::new("schtasks.exe").args(["/run", "/tn", "Kept update"]).creation_flags(0x0800_0000).status();
     if !ran.is_ok_and(|s| s.success()) {
         return What::Blocked;
@@ -227,11 +233,8 @@ fn look_installed(asked: bool, places: &[String]) -> What {
             return What::Ready;
         }
         // Nothing after half a minute and the task is done: it did not work.
-        if second >= 30 && second % 5 == 0 {
-            let still = std::process::Command::new("schtasks.exe").args(["/query", "/tn", "Kept update", "/fo", "csv", "/nh"]).creation_flags(0x0800_0000).output();
-            if still.is_ok_and(|o| !String::from_utf8_lossy(&o.stdout).contains("Running")) {
-                break;
-            }
+        if second >= 30 && second % 5 == 0 && rests.is_some() && state() == rests {
+            break;
         }
     }
     if changed() { What::Ready } else { What::Blocked }
@@ -253,6 +256,11 @@ pub fn sweep_old_versions() {
 /// Answers with `message` and an `Answer`.
 pub fn look(window: Win, message: u32, tests: bool, asked: bool) {
     static BUSY: AtomicBool = AtomicBool::new(false);
+    // Pressed while the look of every half hour is on its way: its answer is the one waited for.
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if asked {
+        ASKED.store(true, Ordering::Relaxed);
+    }
     static PLACED: Mutex<Option<String>> = Mutex::new(None);
     if BUSY.swap(true, Ordering::Relaxed) {
         return;
@@ -272,7 +280,7 @@ pub fn look(window: Win, message: u32, tests: bool, asked: bool) {
             let what = look_installed(asked, &places);
             BUSY.store(false, Ordering::Relaxed);
             STAGE.store(0, Ordering::Relaxed);
-            return window.send(message, 0, Answer { what, version: String::new(), asked });
+            return window.send(message, 0, Answer { what, version: String::new(), asked: ASKED.swap(false, Ordering::Relaxed) });
         }
         let (mut what, version) = update_from(&places, own_path(), &current);
         if what == What::Ready {
@@ -282,6 +290,6 @@ pub fn look(window: Win, message: u32, tests: bool, asked: bool) {
         }
         BUSY.store(false, Ordering::Relaxed);
         STAGE.store(0, Ordering::Relaxed);
-        window.send(message, 0, Answer { what, version, asked });
+        window.send(message, 0, Answer { what, version, asked: ASKED.swap(false, Ordering::Relaxed) });
     });
 }

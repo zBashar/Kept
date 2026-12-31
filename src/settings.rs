@@ -167,7 +167,16 @@ impl Settings {
             colors: BTreeMap::new(),
             tags: BTreeMap::new(),
         };
-        let text = std::fs::read(join(&folder(), "settings.txt")).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned());
+        // Another program may be looking at the file just now. Starting without it would throw away what was set.
+        let file = join(&folder(), "settings.txt");
+        let bytes = (0..40).find_map(|_| match std::fs::read(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                None
+            }
+            read => Some(read.unwrap_or_default()),
+        });
+        let text = String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned();
         // Test versions: off unless chosen. Up to version 1.0.0 the setting was written as "tests" and was on for
         // everybody, which was right while there were only test versions. Only a copy that was in use before the
         // first release (23 December 2026, 23:19 world time) keeps it on from that older line. The age of Kept's
