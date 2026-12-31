@@ -334,9 +334,23 @@ pub fn matches(name: &str, words: &[String]) -> bool {
 
 // ---------------------------------------------------------------- showing sizes and dates
 
+/// Windows writes "3 bytes" in its own language. Arabic has a form for one, for two, for three to ten and for more.
+pub fn arabic_bytes(n: u64) -> String {
+    match (n, n % 100) {
+        (1, _) => "بايت واحد".into(),
+        (2, _) => "بايتان".into(),
+        (_, 3..=10) => format!("{n} بايتات"),
+        (_, 11..=99) => format!("{n} بايتًا"),
+        _ => format!("{n} بايت"),
+    }
+}
+
 pub fn size_text(bytes: u64) -> String {
     if bytes == 1 {
         return crate::words::tr("1 byte").into(); // Windows says "1 bytes"
+    }
+    if bytes < 1024 && crate::words::arabic() {
+        return arabic_bytes(bytes);
     }
     let mut out = [0u16; 64];
     unsafe {
