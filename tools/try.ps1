@@ -109,6 +109,7 @@ foreach ($n in 1..30) { if ((Test-Path "$work\Clients\notes.txt") -and -not (Tes
 Check ((Test-Path "$work\Clients\notes.txt") -and -not (Test-Path "$work\notes.txt")) "dragging a file into a folder moves it (there: $(Test-Path "$work\Clients\notes.txt"), still here: $(Test-Path "$work\notes.txt"))"
 Keys "^z" 2000; Check (Test-Path "$work\notes.txt") "Ctrl+Z takes the move back"
 # On the Recycle Bin at the side it is deleted. Where that line stands depends on how many disks the PC has.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $bin = [Windows.Automation.AutomationElement]::FromHandle($h).FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), "Recycle Bin"))
 $by = if ($bin) { [int]($bin.Current.BoundingRectangle.Y + $bin.Current.BoundingRectangle.Height / 2) } else { 503 }
 DragTo 300 421 100 $by; Shot "drag-bin"; LetGo 2500; Check (-not (Test-Path "$work\notes.txt")) "let go on the Recycle Bin a file is deleted (line at $by)"
