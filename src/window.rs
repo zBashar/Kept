@@ -433,6 +433,8 @@ pub struct Window {
     pub weighed: std::cell::RefCell<Option<Weighed>>,
     /// A letter was typed that no name can have: said right at the name, until the next one.
     pub bad_name: bool,
+    /// With the settings open: the files beside them were pressed last, so the keys are for those.
+    pub on_files: bool,
     /// Something changed in an open folder, and it will be read again shortly. And when that was last done.
     changes: bool,
     refreshed: u64,
@@ -825,7 +827,7 @@ impl Window {
             } else if let Some(there) = AT.take() {
                 (place, maximized) = (Some(there), false);
             } else if others > 0 {
-                place = place.map(|[x, y, w, h]| [x + 28 * others as i32, y + 28 * others as i32, w, h]);
+                place = place.map(|[x, y, w, h]| [x + 28 * (others % 8) as i32, y + 28 * (others % 8) as i32, w, h]);
             }
             let tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, None, WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX), 0, 0, 0, 0, Some(h), None, Some(instance), None).unwrap_or_default();
             let tool = TTTOOLINFOW { cbSize: size_of::<TTTOOLINFOW>() as u32, uFlags: TTF_SUBCLASS, hwnd: h, uId: 1, rect: RECT { left: 0, top: 0, right: 32000, bottom: 32000 }, lpszText: PWSTR(-1isize as *mut u16), ..Default::default() };
@@ -893,6 +895,7 @@ impl Window {
                 field: None,
                 renaming: String::new(),
                 bad_name: false,
+                on_files: false,
                 changes: false,
                 refreshed: 0,
                 ring: None,
@@ -960,7 +963,7 @@ impl Window {
             *holder.window.borrow_mut() = Some(window);
             app().windows.push(Win::of(h));
 
-            let kept = place.map(|[x, y, w, t]| RECT { left: x, top: y, right: x + w, bottom: y + t }).filter(|r| r.right - r.left >= 400 && r.bottom - r.top >= 300 && !MonitorFromRect(r, MONITOR_DEFAULTTONULL).is_invalid());
+            let kept = place.map(|[x, y, w, t]| RECT { left: x, top: y, right: x + w, bottom: y + t }).filter(|r| r.right - r.left >= 200 && r.bottom - r.top >= 150 && !MonitorFromRect(r, MONITOR_DEFAULTTONULL).is_invalid());
             let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
             _ = match kept {
                 _ if small => {
@@ -1587,6 +1590,31 @@ impl Window {
             return;
         }
         self.later(|_| restart(false));
+    }
+
+    /// Where this window stands and what is open in it, in one line, for the copy that takes over after an update.
+    pub fn as_line(&self) -> Option<String> {
+        if self.small || self.closing {
+            return None;
+        }
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        unsafe {
+            _ = GetWindowPlacement(self.hwnd, &mut p);
+            if p.showCmd != SW_SHOWMAXIMIZED.0 as u32 && !IsIconic(self.hwnd).as_bool() {
+                _ = GetWindowRect(self.hwnd, &mut p.rcNormalPosition);
+            }
+        }
+        let r = p.rcNormalPosition;
+        let paths: Vec<&str> = self.tabs.iter().map(|t| t.path.as_str()).collect();
+        Some(format!("{},{},{},{},{}|{}", r.left, r.top, r.right - r.left, r.bottom - r.top, self.current, paths.join("|")))
+    }
+
+    /// The other way round.
+    pub fn from_line(line: &str) -> Option<([i32; 4], usize, Vec<String>)> {
+        let (numbers, paths) = line.split_once('|')?;
+        let n: Vec<i32> = numbers.split(',').filter_map(|n| n.parse().ok()).collect();
+        let [x, y, w, h, current] = n[..] else { return None };
+        Some(([x, y, w, h], current.max(0) as usize, paths.split('|').map(String::from).collect()))
     }
 
     pub fn remember(&mut self) {

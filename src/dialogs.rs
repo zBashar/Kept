@@ -854,7 +854,10 @@ impl Window {
             let theirs = String::from_utf16_lossy(&text[..length.min(text.len())]);
             let (ending, mine) = (extension_of(leaf(&theirs)).to_string(), self.save_name.text());
             if !ending.is_empty() && !mine.is_empty() && !extension_of(&mine).eq_ignore_ascii_case(&ending) {
-                self.save_name.set(&format!("{}{ending}", stem(&mine)), false);
+                // "Logo v1.2" has no ending yet: what follows its dot is part of the name.
+                let ends = extension_of(&mine);
+                let known = ends.len() <= 6 && ends.contains(|c: char| c.is_ascii_alphabetic());
+                self.save_name.set(&format!("{}{ending}", if known { stem(&mine) } else { &mine }), false);
                 if let Some(p) = self.pick.as_mut() {
                     p.named = self.save_name.text();
                 }

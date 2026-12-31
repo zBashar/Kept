@@ -148,6 +148,16 @@ Check (@(Get-Content $set | Where-Object { $_ -match '^folder=.*work\t-?\d+\t\d\
 Keys "{HOME}" 500; Keys "{DOWN}" 500; Keys "{DOWN}" 500; Keys "{DOWN}" 500; Keys "{DOWN}" 500; Keys "{DOWN}" 800; Shot "groups-keys"
 Click 410 122 1000; Keys "{UP}{UP}{UP}{UP}{ENTER}" 2000
 Check (@(Get-Content $set | Where-Object { $_ -match '^folder=.*work\t-?\d+\t\d\t\d\t1$' }).Count -eq 0) "No groups puts the files back in one list"
+# Every line of View does what it says, and nothing else: Small icons and List once changed the language.
+$spoke = @(Get-Content $set | Where-Object { $_ -like "language=*" }) -join ""
+Click 500 122 1000; Shot "view-menu"; Keys "{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}" 2000; Shot "view-small"
+Check (@(Get-Content $set | Where-Object { $_ -match '^folder=.*work\t-3\t' }).Count -eq 1) "Small icons is chosen in View"
+Click 500 122 1000; Keys "{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}" 2000; Shot "view-list"
+Check (@(Get-Content $set | Where-Object { $_ -match '^folder=.*work\t-4\t' }).Count -eq 1) "List is chosen in View"
+Check ((@(Get-Content $set | Where-Object { $_ -like "language=*" }) -join "") -eq $spoke) "and the language stays as it was"
+Keys "^+6" 1500
+# With the settings open, the keys are not for the files behind them.
+Keys "poster 1" 1000; Keys "^," 1500; Keys "{DELETE}" 2000; Shot "settings-delete"; Check (Test-Path "$work\Poster 1.png") "Delete with the settings open deletes no file"; Keys "{ESC}" 1200
 Keys "poster 1"; Keys "+{DOWN}+{DOWN}+{DOWN}"; Keys "{F2}"; Keys "Shot ##"; Shot "rename-many"; Keys "{ENTER}" 2500
 Check ((Test-Path "$work\Shot 01.png") -and (Test-Path "$work\Shot 04.png") -and -not (Test-Path "$work\Poster 2.png")) "a pattern renames many files at once"
 Keys "^z" 2500; Check ((Test-Path "$work\Poster 1.png") -and (Test-Path "$work\Poster 4.png")) "Ctrl+Z takes all the names back"

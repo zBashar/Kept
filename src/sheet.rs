@@ -338,6 +338,7 @@ impl Window {
             self.point_at(None);
         } else {
             self.slides.borrow_mut().remove(&SLIDE_SHEET);
+            self.on_files = false;
             (self.sheet, self.sheet_out) = (Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false, sure: None, backups: crate::backup::made() }), false);
         }
         self.redraw();

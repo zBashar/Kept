@@ -146,7 +146,8 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                 let answer = take::<update::Answer>(l);
                 if answer.what == update::What::Ready {
                     app().update = Some(answer.version.clone());
-                    if app().windows.is_empty() {
+                    let none = app().windows.is_empty();
+                    if none && crate::jobs::running() == 0 {
                         restart(true);
                         return LRESULT(0);
                     }
@@ -184,11 +185,9 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                 if std::env::var_os("KEPT_TRACE").is_some() {
                     _ = std::fs::write(std::env::temp_dir().join("kept-quiet.txt"), format!("asked {asked}, untouched for {still} ms, busy {busy}, jobs {}", crate::jobs::running()));
                 }
-                if asked && still > 3 * 60 * 1000 && !busy {
+                let none = app().windows.is_empty();
+                if (none || asked && still > 3 * 60 * 1000) && !busy {
                     _ = KillTimer(Some(window), T_QUIET);
-                    // Asked first, in a line of its own: what is borrowed inside the brackets of a call stays
-                    // borrowed during the call, and remembering the windows needs it too.
-                    let none = app().windows.is_empty();
                     restart(none);
                 }
                 LRESULT(0)
@@ -236,7 +235,8 @@ pub fn nobody_left() {
     if explorer::is_on() || crate::dialogs::is_on() {
         // Folders open in Kept, so it stays and the next one is there at once. It gives back the memory it does not need.
         unsafe { _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) }
-        if app().update.is_some() {
+        let ready = app().update.is_some();
+        if ready && crate::jobs::running() == 0 {
             restart(true);
         }
         return;
@@ -287,6 +287,13 @@ pub fn restart(hidden: bool) {
         front != std::process::id()
     } {
         new.arg("--behind");
+    }
+    // The settings hold one window, the one used last. The others are handed over by themselves.
+    let mut lines = Vec::new();
+    window::each(|w| lines.extend(w.as_line()));
+    lines.pop();
+    for line in &lines {
+        new.args(["--also", line]);
     }
     if new.spawn().is_ok() {
         window::each(|w| w.remember());
@@ -339,7 +346,7 @@ fn await_desktop() {
 /// Kept.exe --wait              only gets ready, for folders that will be opened later
 pub fn run() {
     let mut request = Request::default();
-    let (mut wait, mut after) = (false, None);
+    let (mut wait, mut after, mut also) = (false, None, Vec::new());
     let mut words = std::env::args().skip(1);
     // The task at the sign-in stands for what is under "Run" and would come much later.
     let early = std::env::args().nth(1).is_some_and(|a| a == "--signin");
@@ -363,6 +370,7 @@ pub fn run() {
             "--wait" => wait = true,
             "--window" => request.window = true,
             "--behind" => window::BEHIND.set(true),
+            "--also" => also.extend(words.next().as_deref().and_then(Window::from_line)),
             "--after" => after = words.next().and_then(|p| p.parse::<u32>().ok()),
             "::pc" => request.paths.push(String::new()),
             // The Recycle Bin, by the names other programs know it by. Dockt opens it this way.
@@ -432,6 +440,23 @@ pub fn run() {
         files::drives_in_background(Win::of(hidden), WM_PLACES);
 
         if !wait {
+            let behind = window::BEHIND.get();
+            for (place, current, paths) in also {
+                let paths: Vec<_> = paths.into_iter().filter(|p| p.is_empty() || is_folder(p)).map(|p| (p, None)).collect();
+                if paths.is_empty() {
+                    continue;
+                }
+                window::BEHIND.set(behind);
+                window::AT.set(Some(place));
+                if let Some(window) = Window::create(paths) {
+                    window::with(window.hwnd(), |w| w.show(current));
+                }
+            }
+            window::BEHIND.set(behind);
+            if !app().windows.is_empty() && !app().settings.maximized {
+                let place = app().settings.place;
+                window::AT.set(place); // not a step beside the others: where it was
+            }
             let (tabs, current) = if request.paths.is_empty() {
                 let a = app();
                 (a.settings.tabs.iter().filter(|p| p.is_empty() || is_folder(p)).cloned().collect::<Vec<_>>(), a.settings.tab)

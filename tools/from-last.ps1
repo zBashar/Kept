@@ -71,12 +71,27 @@ $title = ""; foreach ($n in 1..10) { $w = Mine | Where-Object { $_.MainWindowHan
 # Once more, from the new version on: its file is swapped the way the updater swaps it, window open, nobody there.
 $second = Mine | Sort-Object StartTime | Select-Object -Last 1
 Start-Process "$home_\Kept.exe" "C:\Mine\Projects"; Start-Sleep 6
+# And a second window: it comes back too.
+Add-Type @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class All {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+  public static string Titles() { var l = new List<string>(); EnumWindows((h, x) => { var s = new StringBuilder(300); GetClassNameW(h, s, 300); if (s.ToString() == "KeptWindow" && IsWindowVisible(h)) { GetWindowTextW(h, s, 300); l.Add(s.ToString()); } return true; }, IntPtr.Zero); l.Sort(); return String.Join(", ", l); }
+}
+"@
+Start-Process "$home_\Kept.exe" "--window C:\Mine"; Start-Sleep 4; $had = [All]::Titles(); "windows before: $had"
+Start-Process "$home_\Kept.exe" "C:\Mine\Projects"; Start-Sleep 4; $had = [All]::Titles(); "windows before: $had"
 Unshut; Rename-Item "$home_\Kept.exe" "Kept.exe.old77"; Copy-Item $New "$home_\Kept.exe"; (Get-Item "$home_\Kept.exe").LastWriteTime = Get-Date; Shut
 $took = 0; foreach ($n in 1..120) { if ($second.HasExited) { break }; Start-Sleep 2; $took += 2 }
 Start-Sleep 8; $title = (Mine | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowTitle
 "starts: " + ((Get-Content "$env:TEMP\kept-starts.txt" -ErrorAction SilentlyContinue) -join " | ")
 "quiet: $(Get-Content "$env:TEMP\kept-quiet.txt" -ErrorAction SilentlyContinue)"
 Check ($second.HasExited -and $title -eq "Projects - Kept") "the new version, updated again with its window open, carries on by itself with the same folder open (after $took seconds; '$title')"
+Check ([All]::Titles() -eq $had) "and every window that was open is open again ('$([All]::Titles())')"
 "now running: file version $((Get-Item "$home_\Kept.exe").VersionInfo.FileVersion)"
 $kept = Get-Content "$own\settings.txt"
 Check (($kept -contains "kit_style=Mac") -and ($kept -contains "kit_style_dark=1") -and ($kept -contains "pin=C:\Mine\Projects")) "and the look and the pinned folder are as they were"

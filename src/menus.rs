@@ -66,15 +66,16 @@ const BIN_RESTORE: u32 = 141;
 const BIN_DESTROY: u32 = 142;
 const BIN_ALL: u32 = 143;
 const BIN_EMPTY: u32 = 144;
-const BESIDE: u32 = 139;
+const BESIDE: u32 = 60;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
-const GALLERY: u32 = 96;
-const SMALL: u32 = 151;
-const LIST: u32 = 152;
+// Every line of the menus that `command` answers has a number of its own.
+const GALLERY: u32 = 57;
+const SMALL: u32 = 58;
+const LIST: u32 = 59;
 const SELECT_OTHERS: u32 = 146;
 const NEW_FILE: u32 = 108; // below 110: from there on the numbers belong to colours, tags and converting
-const DUPLICATE: u32 = 148;
+const DUPLICATE: u32 = 61;
 const SHARE: u32 = 109;
 pub(crate) const KEYS: u32 = 29;
 const MAP: u32 = 153;
@@ -401,6 +402,8 @@ impl Window {
             DETAILS => self.set_view(0),
             COLUMNS => self.set_view(-1),
             GALLERY => self.set_view(crate::paint::GALLERY),
+            SMALL => self.set_view(crate::paint::SMALL),
+            LIST => self.set_view(crate::paint::LIST),
             MEDIUM => self.set_view(96),
             LARGE => self.set_view(176),
             HUGE => self.set_view(256),
@@ -454,7 +457,7 @@ impl Window {
             TERMINAL => {
                 let path = self.tab().path.clone();
                 self.later(move |h| {
-                    let place = format!("-d \"{}\"", if path.ends_with('\\') { format!("{path}.") } else { path.clone() });
+                    let place = format!("-d \"{}\"", if path.ends_with('\\') { format!("{path}.") } else { path.clone() }).replace(';', "\\;"); // else Terminal takes what follows for another order
                     if !shell::open_with(None, None, "wt.exe", &place, &path) {
                         shell::open_with(Some(h), None, "powershell.exe", "", &path);
                     }
@@ -523,7 +526,7 @@ impl Window {
                 }
                 self.redraw();
             }
-            LANGUAGE..=152 => self.later(move |_| {
+            LANGUAGE..MAP => self.later(move |_| {
                 let language = crate::tongue::ALL[(id - LANGUAGE) as usize];
                 // The other programs take it over.
                 let mut seen = app().settings.language_seen;
@@ -799,6 +802,9 @@ impl Window {
                         "open" => _ = with(h, |w| w.go(&place.path)),
                         "properties" => shell::properties(h, &paths),
                         "copy" => _ = shell::put_files(&paths, false),
+                        "cut" => _ = shell::put_files(&paths, true),
+                        // These need the folder in sight: there it is selected, and one more key does it.
+                        "rename" | "delete" if !parent(&place.path).is_empty() => _ = with(h, |w| w.files_command(SHOW_IN_FOLDER, &paths)),
                         _ => {}
                     },
                     Choice::Nothing => {}

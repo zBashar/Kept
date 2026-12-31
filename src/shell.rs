@@ -25,7 +25,9 @@ pub fn items(paths: &[String]) -> Option<IShellItemArray> {
                 SHParseDisplayName(&h(p), None, &mut id, 0, None).ok().map(|_| id as *const _)
             })
             .collect();
-        let array = if ids.is_empty() { None } else { SHCreateShellItemArrayFromIDLists(&ids).ok() };
+        // One that is there but that Windows cannot take is not left out silently: then none are taken.
+        let all = ids.len() == paths.len() || !paths.iter().any(|p| exists(p) && SHParseDisplayName(&h(p), None, &mut std::ptr::null_mut(), 0, None).is_err());
+        let array = if !all || ids.is_empty() { None } else { SHCreateShellItemArrayFromIDLists(&ids).ok() };
         ids.iter().for_each(|&id| CoTaskMemFree(Some(id as *const _)));
         array
     }
@@ -136,7 +138,7 @@ pub fn clipboard_files() -> Option<(IDataObject, Vec<String>, bool)> {
 
 pub fn put_text(value: &str) -> bool {
     unsafe {
-        if OpenClipboard(None).is_err() {
+        if !(0..10).any(|n| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(5 * n)); false }) {
             return false;
         }
         _ = EmptyClipboard();
@@ -318,7 +320,9 @@ pub fn resolve(typed: &str, current: &str) -> Option<String> {
     let n = unsafe { ExpandEnvironmentStringsW(&h(typed), Some(&mut out)) } as usize;
     let mut path = if n > 0 && n <= out.len() { text(&out) } else { typed.into() };
     if let Some(rest) = path.strip_prefix("file:///") {
-        path = rest.replace("%20", " ");
+        path = crate::share::plain(rest);
+    } else if let Some(rest) = path.strip_prefix("file://") {
+        path = format!("\\\\{}", crate::share::plain(rest)); // on another computer
     }
     path = path.replace('/', "\\");
     if path.len() == 2 && path.ends_with(':') {

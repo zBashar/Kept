@@ -388,7 +388,14 @@ impl Window {
         if self.field.is_none() && !control && !alt && self.sheet.is_none() && self.ring_key(key, shift) {
             return true;
         }
-        if self.field.is_some() { self.field_key(key) } else { self.list_key(key, control, shift) }
+        if self.field.is_some() {
+            return self.field_key(key);
+        }
+        // With the settings in front the files behind them are not meant: Delete or Ctrl+X must not reach them.
+        if self.sheet.is_some() && !self.on_files {
+            return control || matches!(key.0, 0x20..=0x2E | 0x70..=0x7B | 0x0D | 0x08);
+        }
+        self.list_key(key, control, shift)
     }
 
     fn field_key(&mut self, key: VIRTUAL_KEY) -> bool {
@@ -632,6 +639,9 @@ impl Window {
             self.redraw();
             return;
         }
+        if self.sheet.is_some() && !self.on_files {
+            return;
+        }
         let now = ticks();
         if now - self.typed_at > 1000 {
             self.typed.clear();
@@ -719,6 +729,11 @@ impl Window {
         }
         unsafe { SetCapture(self.hwnd) };
         self.pressed_zone = hot;
+        match hot.hot {
+            Hot::List | Hot::Place | Hot::Crumb | Hot::Tab => self.on_files = true,
+            Hot::Set | Hot::Gear => self.on_files = false,
+            _ => {}
+        }
         match hot.hot {
             Hot::Tab => {
                 self.show(hot.index);

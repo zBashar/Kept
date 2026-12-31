@@ -68,7 +68,7 @@ pub fn start(paths: Vec<String>, folder: String, arabic: bool) -> std::io::Resul
 }
 
 /// `%D8%B4 name` as it was typed.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let b = text.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

@@ -40,12 +40,36 @@ pub fn words_of(path: &str) -> String {
     if let Ok(file) = std::fs::File::open(crate::archive::open_path(path)) {
         _ = file.take(8 << 20).read_to_end(&mut data);
     }
-    let text = if data.starts_with(&[0xFF, 0xFE]) {
-        String::from_utf16_lossy(&data[2..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<u16>>())
-    } else {
-        String::from_utf8_lossy(data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&data)).into_owned()
+    letters_of(&data).replace('\t', "    ").replace('\r', "")
+}
+
+/// The letters behind these bytes. Older files, and very many subtitles, are stored in the letters of one language only.
+pub fn letters_of(data: &[u8]) -> String {
+    use windows::Win32::Globalization::{MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
+    let wide = |order: fn([u8; 2]) -> u16| String::from_utf16_lossy(&data[2..].chunks_exact(2).map(|p| order([p[0], p[1]])).collect::<Vec<u16>>());
+    if data.starts_with(&[0xFF, 0xFE]) {
+        return wide(u16::from_le_bytes);
+    }
+    if data.starts_with(&[0xFE, 0xFF]) {
+        return wide(u16::from_be_bytes);
+    }
+    let data = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
+    let broken = match std::str::from_utf8(data) {
+        Ok(text) => return text.into(),
+        // Only the last letter is cut in two, as not all of a long file was read.
+        Err(e) if e.error_len().is_none() => 0,
+        Err(_) => data.utf8_chunks().filter(|c| !c.invalid().is_empty()).count(),
     };
-    text.replace('\t', "    ").replace('\r', "")
+    let high = data.iter().filter(|b| **b >= 0x80).count();
+    if broken * 4 < high {
+        return String::from_utf8_lossy(data).into_owned(); // UTF-8 with a fault here and there
+    }
+    // Words made mostly of such letters are Arabic; a few among plain ones are those this PC is set to.
+    let plain = data.iter().filter(|b| b.is_ascii_alphabetic()).count();
+    let page = if data.iter().filter(|b| **b >= 0xC0).count() * 10 > plain * 3 { 1256 } else { 0 };
+    let mut out = vec![0u16; data.len()];
+    let n = unsafe { MultiByteToWideChar(page, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), data, Some(&mut out)) };
+    String::from_utf16_lossy(&out[..n.max(0) as usize])
 }
 
 /// Whether the large look has a thin bar with the name above what it shows, or a card that says the name itself.
@@ -217,7 +241,8 @@ enum Engine {
 
 /// A path as an address, with every unusual letter written in the way addresses want it.
 fn address_of(path: &str) -> String {
-    let mut out = String::from("file:///");
+    // A file of another computer: its name comes right after the two strokes.
+    let mut out = String::from(if path.starts_with("\\\\") { "file:" } else { "file:///" });
     for b in path.replace('\\', "/").bytes() {
         if b.is_ascii_alphanumeric() || b"-._~/:".contains(&b) { out.push(b as char) } else { out.push_str(&format!("%{b:02X}")) }
     }
@@ -768,6 +793,8 @@ pub struct Pdf {
     pub tops: Vec<f32>,
     pub at: usize,
     pub asked: std::collections::HashSet<u32>,
+    /// While this is here, somebody waits for what the thread draws.
+    here: std::sync::Arc<()>,
     /// The thread that holds the file open draws the pages asked for here. It ends when this is gone.
     pub ask: Option<std::sync::mpsc::Sender<u32>>,
     pub scroll: f32,
@@ -786,18 +813,40 @@ pub enum Drawn {
 /// The passwords that were typed for locked PDFs. In memory only, until Kept ends.
 static KEYS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-/// What the threads that draw pages have ready, each with the file it is for.
-static DRAWN: Mutex<Vec<(String, Drawn)>> = Mutex::new(Vec::new());
+type Waits = std::sync::Weak<()>;
 
-fn serve_pdf(path: &str, wide: u32, key: &str, wanted: std::sync::mpsc::Receiver<u32>, tell: &dyn Fn()) -> windows::core::Result<()> {
+/// What the threads that draw pages have ready, each with the view it is for: two windows can show the same file.
+static DRAWN: Mutex<Vec<(Waits, Drawn)>> = Mutex::new(Vec::new());
+
+/// Up to this size a PDF is read whole, so that it is not held open while it is shown and can be moved or deleted.
+const WHOLE: u64 = 96 << 20;
+
+fn serve_pdf(path: &str, wide: u32, view: &Waits, wanted: std::sync::mpsc::Receiver<u32>, tell: &dyn Fn()) -> windows::core::Result<()> {
     use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
     use windows::Storage::StorageFile;
-    use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
-    let file = StorageFile::GetFileFromPathAsync(&windows::core::HSTRING::from(path))?.join()?;
-    let key_to_it = KEYS.lock().unwrap().iter().find(|k| k.0 == path).map(|k| k.1.clone());
-    let document = match key_to_it {
-        Some(word) => PdfDocument::LoadFromFileWithPasswordAsync(&file, &windows::core::HSTRING::from(word))?.join()?,
-        None => PdfDocument::LoadFromFileAsync(&file)?.join()?,
+    use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
+    let word = KEYS.lock().unwrap().iter().find(|k| k.0 == path).map(|k| windows::core::HSTRING::from(&k.1));
+    let open = crate::archive::open_path(path);
+    let small = std::fs::metadata(&open).is_ok_and(|m| m.len() <= WHOLE);
+    let document = match std::fs::read(&open).ok().filter(|_| small) {
+        Some(bytes) => {
+            let stream = InMemoryRandomAccessStream::new()?;
+            let writer = DataWriter::CreateDataWriter(&stream.GetOutputStreamAt(0)?)?;
+            writer.WriteBytes(&bytes)?;
+            drop(bytes);
+            writer.StoreAsync()?.join()?;
+            match word {
+                Some(word) => PdfDocument::LoadFromStreamWithPasswordAsync(&stream, &word)?.join()?,
+                None => PdfDocument::LoadFromStreamAsync(&stream)?.join()?,
+            }
+        }
+        None => {
+            let file = StorageFile::GetFileFromPathAsync(&windows::core::HSTRING::from(path))?.join()?;
+            match word {
+                Some(word) => PdfDocument::LoadFromFileWithPasswordAsync(&file, &word)?.join()?,
+                None => PdfDocument::LoadFromFileAsync(&file)?.join()?,
+            }
+        }
     };
     let count = document.PageCount()?;
     let mut shapes = Vec::with_capacity(count as usize);
@@ -805,11 +854,11 @@ fn serve_pdf(path: &str, wide: u32, key: &str, wanted: std::sync::mpsc::Receiver
         let size = document.GetPage(i)?.Size()?;
         shapes.push(if size.Width > 0. { size.Height / size.Width } else { 1.4 });
     }
-    DRAWN.lock().unwrap().push((key.to_string(), Drawn::Shapes(shapes)));
+    DRAWN.lock().unwrap().push((view.clone(), Drawn::Shapes(shapes)));
     tell();
     let folder = format!("{}Kept", std::env::temp_dir().to_string_lossy());
     _ = std::fs::create_dir_all(&folder);
-    while let Ok(asked) = wanted.recv() {
+    let draw = |asked: u32| -> windows::core::Result<crate::convert::Pixels> {
         // The highest bit asks for the small picture of the page.
         let (i, small) = (asked & 0x7FFF_FFFF, asked >> 31 == 1);
         let page = document.GetPage(i)?;
@@ -823,12 +872,22 @@ fn serve_pdf(path: &str, wide: u32, key: &str, wanted: std::sync::mpsc::Receiver
         let mut bytes = vec![0u8; size as usize];
         reader.ReadBytes(&mut bytes)?;
         // Windows hands the page over as a PNG, which the reader of pictures already knows.
-        let temp = format!("{folder}\\page-{}-{i}.png", std::process::id());
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let temp = format!("{folder}\\page-{}-{}.png", std::process::id(), NEXT.fetch_add(1, Relaxed));
         _ = std::fs::write(&temp, &bytes);
         let read = crate::convert::read(&temp);
         _ = std::fs::remove_file(&temp);
-        DRAWN.lock().unwrap().push((key.to_string(), Drawn::Page(asked, read?)));
-        tell();
+        read
+    };
+    while let Ok(asked) = wanted.recv() {
+        if view.strong_count() == 0 {
+            break; // another file is looked at
+        }
+        // A page that cannot be drawn stays white; the others still come.
+        if let Ok(page) = draw(asked) {
+            DRAWN.lock().unwrap().push((view.clone(), Drawn::Page(asked, page)));
+            tell();
+        }
     }
     Ok(())
 }
@@ -877,21 +936,21 @@ impl Window {
         let mut pdf = self.pdf.borrow_mut();
         if pdf.key != key {
             let (ask, wanted) = std::sync::mpsc::channel();
-            *pdf = Pdf { key: key.clone(), ask: Some(ask), ..Default::default() };
-            let (path, hwnd) = (path.to_string(), self.hwnd.0 as isize);
+            *pdf = Pdf { key, ask: Some(ask), ..Default::default() };
+            let (path, hwnd, view) = (path.to_string(), self.hwnd.0 as isize, std::sync::Arc::downgrade(&pdf.here));
             std::thread::spawn(move || {
                 unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }
                 let tell = || unsafe { _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(HWND(hwnd as *mut _)), None, false) };
-                if serve_pdf(&path, wide, &key, wanted, &tell).is_err() {
-                    DRAWN.lock().unwrap().push((key, Drawn::Shapes(Vec::new())));
+                if serve_pdf(&path, wide, &view, wanted, &tell).is_err() {
+                    DRAWN.lock().unwrap().push((view, Drawn::Shapes(Vec::new())));
                     tell();
                 }
             });
         }
         {
             let mut drawn = DRAWN.lock().unwrap();
-            let mine = pdf.key.clone();
-            let news: Vec<_> = drawn.extract_if(.., |d| d.0 == mine).collect();
+            let mine = std::sync::Arc::downgrade(&pdf.here);
+            let news: Vec<_> = drawn.extract_if(.., |d| d.0.ptr_eq(&mine)).collect();
             for (_, news) in news {
                 match news {
                     Drawn::Shapes(shapes) => {
@@ -911,7 +970,7 @@ impl Window {
                     }
                 }
             }
-            drawn.truncate(64); // what was drawn for a file that is no longer looked at
+            drawn.retain(|d| d.0.strong_count() > 0); // what was drawn for a file that is no longer looked at
         }
         if pdf.shapes.is_empty() {
             let (failed, locked) = (pdf.failed, pdf.locked);
