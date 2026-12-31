@@ -39,6 +39,11 @@ pub struct Grid {
     pub narrow: bool,
     /// Gallery: one file large, and all of them in a strip below it, which is `area` and moves sideways.
     pub gallery: bool,
+    /// It moves sideways, with this many files below each other: the gallery with one, and the list.
+    pub aside: bool,
+    pub rows: usize,
+    /// Small signs with names beside them, in several columns.
+    pub compact: bool,
     /// How big the pictures are: as chosen, or as there is room for.
     pub icon: f32,
     /// The column titles have room.
@@ -47,6 +52,11 @@ pub struct Grid {
 
 /// The view that is a gallery, in `View::icons`.
 pub const GALLERY: i32 = -2;
+/// Names with a small sign, in several columns: row by row, or down and then across, in `View::icons`.
+pub const SMALL: i32 = -3;
+pub const LIST: i32 = -4;
+/// The least width of a name in these two.
+const NAME_CELL: f32 = 240.;
 /// The strip of the gallery: how high it is, how wide one file stands in it, and its picture.
 const STRIP: f32 = 124.;
 const STRIP_CELL: f32 = 104.;
@@ -127,9 +137,10 @@ impl Grid {
             let all = count as f32 * STRIP_CELL + 16.;
             // A few files stand in the middle, many begin at the side.
             let first = ((area.w() - all) / 2.).max(0.) + 8.;
-            return Grid { area, columns: count.max(2), width: STRIP_CELL, height: STRIP - 12., left: first, top: 4., all, gallery: true, ..Default::default() };
+            return Grid { area, columns: count.max(2), width: STRIP_CELL, height: STRIP - 12., left: first, top: 4., all, gallery: true, aside: true, rows: 1, ..Default::default() };
         }
-        let details = !t.drives() && (t.view.icons <= 0 || !t.query.is_empty());
+        let compact = t.compact();
+        let details = !t.drives() && !compact && (t.view.icons <= 0 || !t.query.is_empty());
         // Column view: as many of the folders above as fit, and at least 300 for this one.
         let above = if t.view.icons < 0 && details && t.query.is_empty() { (((right - left - 300.) / BESIDE).max(0.) as usize).min(3).min(t.path.trim_end_matches('\\').matches('\\').count() + 1) } else { 0 };
         let beside = above as f32 * BESIDE;
@@ -140,6 +151,19 @@ impl Grid {
         let mut g = Grid { area, columns: 1, details, beside, above, narrow, titled, ..Default::default() };
         if details {
             (g.width, g.height, g.left, g.top) = (space - 16., w.look.row, 6., 4.);
+        } else if compact {
+            // As many columns as fit whole, with the room shared among them.
+            g.compact = true;
+            let fit = (((space - 16.) / NAME_CELL) as usize).max(1);
+            (g.width, g.height, g.left, g.top) = ((space - 16.) / fit as f32, w.look.row, 6., 4.);
+            g.columns = fit;
+            if t.list() {
+                g.aside = true;
+                g.rows = (((area.h() - 18.) / g.height) as usize).max(1);
+                g.columns = count.div_ceil(g.rows).max(2);
+                g.all = 14. + count.div_ceil(g.rows) as f32 * g.width;
+                return g;
+            }
         } else {
             let mut icons = t.view.icons as f32;
             // Where a picture and its name would not be seen whole it takes the next smaller size.
@@ -162,7 +186,7 @@ impl Grid {
             (g.left, g.top) = (8., 8.);
         }
         g.all = g.top + if t.groups.is_empty() { count.div_ceil(g.columns) as f32 * g.height } else { g.cell(t, count).1 } + 12.;
-        g.free = t.groups.is_empty() && !details && !t.drives() && !t.packed && t.query.is_empty() && crate::spots::any(&t.path);
+        g.free = t.groups.is_empty() && !details && !compact && !t.drives() && !t.packed && t.query.is_empty() && crate::spots::any(&t.path);
         if g.free {
             g.all = g.all.max(crate::spots::lowest(&t.path) + g.height + 12.);
         }
@@ -171,14 +195,14 @@ impl Grid {
 
     /// How much of the files is in sight, along the way they scroll.
     pub fn seen(&self) -> f32 {
-        if self.gallery { self.area.w() } else { self.area.h() }
+        if self.aside { self.area.w() } else { self.area.h() }
     }
 
     /// Where the thumb of the scroll bar begins, how long it can go, and how long it is.
     pub fn thumb(&self) -> (f32, f32, f32) {
         let track = self.seen() - 8.;
         let size = (track * self.seen() / self.all).max(32.).min(track);
-        (if self.gallery { self.area.l } else { self.area.t } + 4., track - size, size)
+        (if self.aside { self.area.l } else { self.area.t } + 4., track - size, size)
     }
 
     /// Where this file was put by hand, if it was: from the corner of the files, before scrolling.
@@ -192,6 +216,9 @@ impl Grid {
     /// In which column a file stands and how far down, from the first file, before scrolling. With groups, each
     /// group begins on a row of its own below its title. Asked for one past the last file, it says where all ends.
     pub fn cell(&self, t: &Tab, i: usize) -> (usize, f32) {
+        if self.aside {
+            return (i / self.rows, (i % self.rows) as f32 * self.height);
+        }
         if t.groups.is_empty() {
             return (i % self.columns, (i / self.columns) as f32 * self.height);
         }
@@ -209,6 +236,10 @@ impl Grid {
 
     /// The file at a point given from the first file's corner, scrolling counted in.
     pub fn index_at(&self, t: &Tab, x: f32, y: f32) -> Option<usize> {
+        if self.aside {
+            let (column, row) = ((x.max(0.) / self.width) as usize, (y.max(0.) / self.height) as usize);
+            return Some(column * self.rows + row).filter(|i| x >= 0. && y >= 0. && row < self.rows && *i < t.items.len());
+        }
         if x < 0. || y < 0. || x >= self.columns as f32 * self.width {
             return None;
         }
@@ -235,9 +266,9 @@ impl Grid {
     /// The files that can be in sight, from the first to one past the last.
     pub fn range(&self, t: &Tab) -> (usize, usize) {
         let count = t.items.len();
-        if self.gallery {
-            let first = (((t.scroll - self.left) / self.width).max(0.) as usize).min(count);
-            return (first, (((t.scroll + self.area.w() - self.left) / self.width).max(0.) as usize + 1).clamp(first, count));
+        if self.aside {
+            let first = (((t.scroll - self.left) / self.width).max(0.) as usize * self.rows).min(count);
+            return (first, ((((t.scroll + self.area.w() - self.left) / self.width).max(0.) as usize + 1) * self.rows).clamp(first, count));
         }
         if t.groups.is_empty() {
             let first = (((t.scroll - self.top) / self.height).max(0.) as usize) * self.columns;
@@ -269,8 +300,8 @@ impl Grid {
             return rect(x, y, x + self.width, y + self.height);
         }
         let (column, down) = self.cell(t, i);
-        if self.gallery {
-            let (x, y) = (self.area.l + self.left + column as f32 * self.width - t.scroll, self.area.t + self.top);
+        if self.aside {
+            let (x, y) = (self.area.l + self.left + column as f32 * self.width - t.scroll, self.area.t + self.top + down);
             return rect(x, y, x + self.width, y + self.height);
         }
         let x = self.area.l + self.left + column as f32 * self.width;
@@ -294,7 +325,11 @@ impl Grid {
     }
 
     pub fn name(&self, r: Rect) -> Rect {
-        if self.details { rect(r.l + 36., r.t + 2., self.edges()[1], r.b - 2.) } else { rect(r.l + 4., r.b - 42., r.r - 4., r.b - 6.) }
+        if self.compact {
+            rect(r.l + 36., r.t + 2., r.r - 2., r.b - 2.)
+        } else if self.details {
+            rect(r.l + 36., r.t + 2., self.edges()[1], r.b - 2.)
+        } else { rect(r.l + 4., r.b - 42., r.r - 4., r.b - 6.) }
     }
 }
 
@@ -308,7 +343,7 @@ pub const FOLDER_COLORS: [(&str, u32); 9] =
     [("Red", 0xE5534B), ("Orange", 0xEE8B3A), ("Yellow", 0xEFC044), ("Green", 0x57B26A), ("Teal", 0x3DB4B0), ("Blue", 0x4C8DF0), ("Purple", 0x9A6BE8), ("Pink", 0xE96AA8), ("Grey", 0x8B94A0)];
 
 /// The folders Kept can draw, and last the one of Windows.
-pub const FOLDER_LOOKS: [&str; 8] = ["Soft", "Flat", "Line", "Glass", "As Windows", "Paper", "Block", "Pocket"];
+pub const FOLDER_LOOKS: [&str; 8] = ["Soft", "Flat", "Line", "Glass", "Match Windows", "Paper", "Block", "Pocket"];
 /// The colour of a folder that was given none.
 pub const FOLDER_YELLOW: u32 = 0xF2B63C;
 
@@ -973,7 +1008,11 @@ impl Window {
             self.paint_pane();
         }
         self.paint_status();
+        if self.bad_name && self.field == Some(Which::Rename) {
+            self.paint_bad_name();
+        }
         if !self.looking {
+            *self.weighed.borrow_mut() = None;
             self.slides.borrow_mut().remove(&SLIDE_LOOK);
         }
         if self.looking {
@@ -1693,6 +1732,8 @@ impl Window {
                 self.paint_drive(i, r);
             } else if g.details {
                 self.paint_row(i, r, &x, extensions);
+            } else if g.compact {
+                self.paint_row(i, rect(r.l + 1., r.t, r.r - 1., r.b), &[r.l, r.r - 1., r.r - 1., r.r - 1., r.r - 1.], extensions);
             } else {
                 self.paint_tile(i, r, g.icon, extensions);
             }
@@ -1719,8 +1760,8 @@ impl Window {
         }
 
         if self.hold == Hold::Marquee {
-            let (m, dy) = (self.marquee, g.area.t - t.scroll);
-            let r = rect(g.area.l + m.l.min(m.r), dy + m.t.min(m.b), g.area.l + m.l.max(m.r), dy + m.t.max(m.b));
+            let (m, dx, dy) = (self.marquee, g.area.l - if g.aside { t.scroll } else { 0. }, g.area.t - if g.aside { 0. } else { t.scroll });
+            let r = rect(dx + m.l.min(m.r), dy + m.t.min(m.b), dx + m.l.max(m.r), dy + m.t.max(m.b));
             c.fill(r, alpha(look.text, 0.1), 2.);
             c.stroke(r, alpha(look.text, 0.45), 2., 1.);
         }
@@ -1734,7 +1775,7 @@ impl Window {
             let (start, room, size) = g.thumb();
             let at = start + room * t.scroll / (g.all - g.seen()).max(1.);
             let w = if wide { 6. } else { 2. };
-            if g.gallery {
+            if g.aside {
                 c.fill(rect(at, g.area.b - 4. - w, at + size, g.area.b - 4.), look.faint, w / 2.);
                 return self.add(Hot::Scroll, rect(g.area.l, g.area.b - 11., g.area.r, g.area.b), 0, "");
             }
@@ -1865,7 +1906,7 @@ impl Window {
                 c.fill(rect(r.l + 1., r.t + 1., r.r - 1., (r.t + r.b) / 2.), rgb(0xFFFFFF, look.gloss * 0.25), radius);
                 c.stroke(r, alpha(look.accent, 0.7), radius, 1.);
             }
-            if look.mark && matches!(self.tab().view.icons, -1 | 0) {
+            if look.mark && matches!(self.tab().view.icons, SMALL | LIST | -1 | 0) {
                 let middle = (r.t + r.b) / 2.;
                 c.fill(rect(r.l + 1., middle - 8., r.l + 4., middle + 8.), look.accent, 1.5);
             }
@@ -1893,12 +1934,32 @@ impl Window {
         self.add(Hot::RenameField, r, 0, "");
     }
 
+    /// Right at the name that is being typed: why a letter was not taken.
+    fn paint_bad_name(&self) {
+        let (c, look) = (&self.canvas, &self.look);
+        let (words, name) = (tr("A name can't contain  \\ / : * ? \" < > |"), self.rename_box.get());
+        let area = self.grid(self.tab()).area;
+        if name.b < area.t || name.t > area.b {
+            return;
+        }
+        let wide = (c.measure(words, Font::Small) + 24.).min(self.width - 16.);
+        let l = name.l.min(self.width - 8. - wide).max(8.);
+        let t = if name.b + 38. < self.height { name.b + 6. } else { name.t - 36. };
+        let r = rect(l, t, l + wide, t + 30.);
+        for i in 1..4 {
+            c.fill(r.inset(-(i as f32) * 1.5, -(i as f32) * 1.5), rgb(0, if look.dark { 0.1 } else { 0.04 }), look.radius + i as f32 * 1.5);
+        }
+        c.fill(r, Color { a: 1., ..look.card }, look.radius);
+        c.stroke(r, look.warn, look.radius, 1.);
+        c.text_in(words, r.inset(12., 0.), Font::Small, look.text, Align::Center, false);
+    }
+
     fn paint_row(&self, index: usize, r: Rect, x: &[f32; 5], extensions: bool) {
         let (c, look, t) = (&self.canvas, &self.look, self.tab());
         let item = &t.items[index];
         let path = t.path_of(item);
         // Every other row a little darker, as the people who like that style know it.
-        if look.mac && index % 2 == 1 {
+        if look.mac && index % 2 == 1 && !t.compact() {
             c.fill(r, look.stripe, look.radius);
         }
         let place = r.inset(0., (look.gap / 2.).max(if look.linux || look.kashkool { 0. } else { 1. }));
@@ -2318,27 +2379,62 @@ impl Window {
         let cross = rect(end - 28., y, end, y + 28.);
         chip(Hot::Look, cross, tr("Close"));
         c.icon(0xE8BB, cross, 10., rgb(0xFFFFFF, 0.95));
+        let mut free = cross.l - 8.;
         if !item.folder() {
             let word = tr("Open");
             let wide = c.measure(word, Font::Small) + 24.;
             let open = rect(cross.l - 8. - wide, y, cross.l - 8., y + 28.);
+            free = open.l - 8.;
             chip(Hot::LookOpen, open, "");
             c.text_in(word, open, Font::Small, rgb(0xFFFFFF, 0.95), Align::Center, false);
         }
+        // At the other end: which file it is, and how large. Some cards say it themselves.
+        if details || crate::peek::has_bar(&path, item, self) {
+            return;
+        }
+        let (name, size) = (shown_name(item), if item.folder() { String::new() } else { size_text(item.size) });
+        let more = if size.is_empty() { 0. } else { c.measure(&size, Font::Small) + 10. };
+        let wide = c.measure(name, Font::Small) + more + 28.;
+        let from = if above { card.l.min(free - wide).max(12.) } else { card.l + 6. };
+        let r = rect(from, y, (from + wide).min(free), y + 28.);
+        if r.w() < 70. {
+            return;
+        }
+        c.fill(r, rgb(0x202020, 0.62), 14.);
+        c.text(name, rect(r.l + 14., r.t, r.r - 12. - more, r.b), Font::Small, rgb(0xFFFFFF, 0.95));
+        if !size.is_empty() {
+            c.text_in(&size, rect(r.r - 14. - more, r.t, r.r - 14., r.b), Font::Small, rgb(0xFFFFFF, 0.7), Align::Right, false);
+        }
+    }
+
+    /// What is in the folder of the large look: its size, its files and folders. Counted away from the window.
+    fn weight(&self, path: &str) -> String {
+        if self.tab().packed || beyond(path) || path.starts_with("::") {
+            return String::new();
+        }
+        let mut held = self.weighed.borrow_mut();
+        if held.as_ref().is_none_or(|w| w.path != path) {
+            let stop = Cancel::default();
+            weigh_in_background(self.win(), WM_WEIGHED, path.into(), stop.clone());
+            *held = Some(Weighed { path: path.into(), all: (0, 0, 0), stop });
+        }
+        let (bytes, files, folders) = held.as_ref().unwrap().all;
+        format!("{}     {}", size_text(bytes), trf("Files: {}, folders: {}", &[&count_text(files), &count_text(folders)]))
     }
 
     fn paint_card(&self, item: &Item, path: &str, card: Rect, pad: f32, radius: f32, details: bool) {
         let (c, look) = (&self.canvas, &self.look);
         c.fill(card, Color { a: 1., ..look.card }, radius); // never see-through, on glass either
         let pdf = !item.folder() && crate::peek::is_pdf(&item.name);
-        let top = if pdf { 34. } else { pad };
-        let crowded = card.t < TITLE + 40. && (self.shows_font(path, item) || self.shows_setup(path, item));
-        let r = rect(card.l + pad, card.t + top + if crowded { 18. } else { 0. }, card.r - pad, card.b - if details { 60. } else { pad });
+        let bar = crate::peek::has_bar(path, item, self) && !self.shows_setup(path, item);
+        let top = if bar { 34. } else { pad };
+        let crowded = !bar && card.t < TITLE + 40. && (self.shows_font(path, item) || self.shows_setup(path, item));
+        let r = rect(card.l + pad, card.t + top + if crowded { 18. } else { 0. }, card.r - pad, card.b - if details { 60. } else { pad } - if item.folder() { 26. } else { 0. });
         let size = (self.width.max(self.height).clamp(256., 1600.) / 256.).round() * 256.;
         let (dimensions, _) = self.paint_peek(path, item, r, size);
-        if pdf {
-            // The name, and which page of how many, in a thin bar above the pages.
-            let count = self.pdf_count();
+        if bar {
+            // The name, and which page of how many or how large it is, in a thin bar above what is shown.
+            let count = if pdf { self.pdf_count() } else { size_text(item.size) };
             let wide = c.measure(&count, Font::Small);
             // Open and the cross may sit in this corner: the count steps aside for them.
             let end = card.r - if card.t < TITLE + 40. { 56. + c.measure(tr("Open"), Font::Small) + 24. } else { 12. };
@@ -2347,10 +2443,17 @@ impl Window {
         }
         c.stroke(card, look.line, radius, 1.);
         self.info_button(dot(card.r - 8., card.b - 8.), details);
+        let weight = if item.folder() { self.weight(path) } else { String::new() };
         if !details {
+            if !weight.is_empty() {
+                c.text_in(&weight, rect(card.l + 36., card.b - 34., card.r - 36., card.b - 12.), Font::Small, look.dim, Align::Center, false);
+            }
             return;
         }
         let mut about = item.kind.to_string();
+        if !weight.is_empty() {
+            about += &format!("     {weight}");
+        }
         if !item.folder() {
             about += &format!("     {}", size_text(item.size));
         }

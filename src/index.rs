@@ -190,7 +190,11 @@ pub fn find(words: &[String], under: &str, most: usize) -> Vec<String> {
         work.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
     found.sort_unstable();
-    found.into_iter().filter_map(|(_, i)| all.path(i as usize)).take(most).collect()
+    found.truncate(most);
+    // Those that fit equally well stand as in a folder: 1, 2, 10.
+    let names: Vec<&str> = found.iter().map(|f| all.name(f.1 as usize)).collect();
+    let order = crate::files::in_order(&names, |i| found[i].0);
+    order.into_iter().map(|i| found[i]).filter_map(|(_, i)| all.path(i as usize)).take(most).collect()
 }
 
 /// How many names there are, and whether every disk has been read.

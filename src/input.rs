@@ -77,7 +77,7 @@ impl Window {
     pub fn index_at(&self, p: Dot) -> Option<usize> {
         let t = self.tab();
         let g = self.grid(t);
-        let (x, y) = if g.gallery { (p.x - g.area.l - g.left + t.scroll, p.y - g.area.t - g.top) } else { (p.x - g.area.l - g.left, p.y - g.area.t - g.top + t.scroll) };
+        let (x, y) = if g.aside { (p.x - g.area.l - g.left + t.scroll, p.y - g.area.t - g.top) } else { (p.x - g.area.l - g.left, p.y - g.area.t - g.top + t.scroll) };
         if g.free && g.area.has(p) {
             // What was put by hand lies on top.
             if let Some(i) = (0..t.items.len()).rev().find(|&i| g.spot(t, i).is_some() && g.place(t, i).has(p)) {
@@ -137,6 +137,8 @@ impl Window {
             "Preview" => self.toggle_preview(),
             "Details" => self.set_view(0),
             "Columns" => self.set_view(-1),
+            "Small icons" => self.set_view(crate::paint::SMALL),
+            "List" => self.set_view(crate::paint::LIST),
             "Gallery" => self.set_view(crate::paint::GALLERY),
             "Large icons" => self.set_view(176),
             "Side by side" => self.beside(),
@@ -399,6 +401,10 @@ impl Window {
             }
             VK_RETURN => {
                 match which {
+                    Which::Rename if self.name_is_bad() => {
+                        self.bad_name = true;
+                        self.redraw();
+                    }
                     Which::Rename => self.end_rename(true),
                     Which::Save => self.answer_save(),
                     Which::Extra | Which::Sample => self.focus(None),
@@ -454,7 +460,9 @@ impl Window {
         let t = self.tab();
         let g = self.grid(t);
         let (columns, count) = (g.columns as isize, t.items.len() as isize);
-        let page = if g.gallery { (g.seen() / g.width) as isize - 1 } else { ((g.area.h() / g.height) as isize - 1) * columns }.max(1);
+        let page = if g.compact && g.aside {
+            ((g.seen() / g.width) as isize - 1).max(1) * g.rows as isize
+        } else if g.gallery { (g.seen() / g.width) as isize - 1 } else { ((g.area.h() / g.height) as isize - 1) * columns }.max(1);
         let focus = t.focus.map_or(-1, |f| f as isize);
         if control {
             let used = match (key, shift) {
@@ -462,6 +470,8 @@ impl Window {
                 (VK_1, true) => self.set_view(256),
                 (VK_2, true) => self.set_view(176),
                 (VK_3, true) => self.set_view(96),
+                (VK_4, true) => self.set_view(crate::paint::SMALL),
+                (VK_5, true) => self.set_view(crate::paint::LIST),
                 (VK_6, true) => self.set_view(0),
                 (VK_7, true) => self.set_view(-1),
                 (VK_8, true) => self.set_view(crate::paint::GALLERY),
@@ -508,6 +518,23 @@ impl Window {
                     y += if key == VK_UP { -crate::paint::GROUP_HEAD } else { crate::paint::GROUP_HEAD };
                 }
                 self.move_to(to)
+            }
+            VK_UP if self.tab().list() => self.move_to((focus - 1).max(0)),
+            VK_DOWN if self.tab().list() => self.move_to((focus + 1).min(count - 1)),
+            // To the next column, and from beside a shorter last one to its end.
+            VK_LEFT | VK_RIGHT if self.tab().list() => {
+                let rows = self.grid(self.tab()).rows as isize;
+                self.move_to(if focus < 0 {
+                    0
+                } else if key == VK_LEFT {
+                    if focus < rows { focus } else { focus - rows }
+                } else if focus + rows < count {
+                    focus + rows
+                } else if focus / rows < (count - 1) / rows {
+                    count - 1
+                } else {
+                    focus
+                })
             }
             VK_UP | VK_DOWN if self.tab().gallery() => {
                 self.pdf_turn(if key == VK_UP { -1 } else { 1 });
@@ -565,9 +592,13 @@ impl Window {
 
     pub fn char(&mut self, unit: u16) {
         if let Some(which) = self.field {
-            if which == Which::Rename && unit >= 32 && "\\/:*?\"<>|".encode_utf16().any(|c| c == unit) {
-                self.say(tr("A name can't contain  \\ / : * ? \" < > |"), false);
-                return;
+            if which == Which::Rename && unit >= 32 {
+                // With several selected a star stands for the name each of them has.
+                let pattern = unit == '*' as u16 && self.tab().chosen() > 1;
+                self.bad_name = !pattern && "\\/:*?\"<>|".encode_utf16().any(|c| c == unit);
+                if self.bad_name {
+                    return self.redraw();
+                }
             }
             if self.field_mut().is_some_and(|f| f.char(unit)) && which == Which::Search {
                 self.search_changed();
@@ -748,7 +779,7 @@ impl Window {
             Hot::PaneEdge => (self.hold, self.grab) = (Hold::Pane, at.x + self.pane_wide()),
             Hot::ColumnEdge => (self.hold, self.grab) = (Hold::Column, at.x + app().settings.columns[hot.index]),
             Hot::Scroll => {
-                (self.hold, self.grab, self.jumped) = (Hold::Scroll, if self.tab().gallery() { at.x } else { at.y }, false);
+                (self.hold, self.grab, self.jumped) = (Hold::Scroll, if self.tab().aside() { at.x } else { at.y }, false);
                 self.marquee.t = self.tab().scroll;
                 self.drag(at);
             }
@@ -814,7 +845,7 @@ impl Window {
         }
         if self.hold == Hold::Marquee {
             let t = self.tab();
-            let (x, y) = (at.x - g.area.l, at.y - g.area.t + t.scroll);
+            let (x, y) = if g.aside { (at.x - g.area.l + t.scroll, at.y - g.area.t) } else { (at.x - g.area.l, at.y - g.area.t + t.scroll) };
             self.before = if control || shift { t.items.iter().enumerate().filter(|(_, i)| i.selected).map(|(i, _)| i).collect() } else { Default::default() };
             self.marquee = rect(x, y, x, y);
         }
@@ -850,7 +881,7 @@ impl Window {
             Hold::Column => app().settings.columns[self.pressed_zone.index] = (self.grab - at.x).clamp(60., 400.),
             Hold::Scroll => {
                 let (start, room, size) = g.thumb();
-                let (room, all, now) = (room.max(1.), most.max(1.), if g.gallery { at.x } else { at.y });
+                let (room, all, now) = (room.max(1.), most.max(1.), if g.aside { at.x } else { at.y });
                 let thumb = start + room * self.marquee.t / all;
                 if !self.jumped {
                     self.jumped = true;
@@ -875,14 +906,14 @@ impl Window {
                 }
                 self.timer(T_MARQUEE, 16);
                 let t = self.tab_mut();
-                let over = (at.y - g.area.b + 12.).max(0.) - (g.area.t + 12. - at.y).max(0.);
+                let over = if g.aside { (at.x - g.area.r + 12.).max(0.) - (g.area.l + 12. - at.x).max(0.) } else { (at.y - g.area.b + 12.).max(0.) - (g.area.t + 12. - at.y).max(0.) };
                 if over != 0. {
                     t.scroll = (t.scroll + over * 0.4).clamp(0., most);
                     t.scroll_to = t.scroll;
                 }
                 let scroll = t.scroll;
-                self.marquee.r = at.x.clamp(g.area.l, g.area.r) - g.area.l;
-                self.marquee.b = at.y.clamp(g.area.t, g.area.b) - g.area.t + scroll;
+                self.marquee.r = at.x.clamp(g.area.l, g.area.r) - g.area.l + if g.aside { scroll } else { 0. };
+                self.marquee.b = at.y.clamp(g.area.t, g.area.b) - g.area.t + if g.aside { 0. } else { scroll };
                 self.select_in_marquee();
             }
             Hold::Tab => return self.drag_tab(at),

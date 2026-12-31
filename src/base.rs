@@ -335,6 +335,9 @@ pub fn matches(name: &str, words: &[String]) -> bool {
 // ---------------------------------------------------------------- showing sizes and dates
 
 pub fn size_text(bytes: u64) -> String {
+    if bytes == 1 {
+        return crate::words::tr("1 byte").into(); // Windows says "1 bytes"
+    }
     let mut out = [0u16; 64];
     unsafe {
         StrFormatByteSizeW(bytes as i64, &mut out);

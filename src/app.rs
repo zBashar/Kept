@@ -30,6 +30,7 @@ pub const WM_FONTS: u32 = WM_APP + 14; // fonts::Worked
 pub const WM_PANEL: u32 = WM_APP + 15; // something new for the window of panel.rs
 pub const WM_TOOLS: u32 = WM_APP + 16; // Vec<tools::Tool>: the tools that are on this PC now
 pub const WM_PRESS: u32 = WM_APP + 17; // which: a part of the settings that a screen reader presses, see describe.rs
+pub const WM_WEIGHED: u32 = WM_APP + 18; // (path, (bytes, files, folders)): of the folder in the large look
 pub const WM_SCROLLTO: u32 = WM_APP + 10; // which: how far down a program wants the files, see describe.rs
 
 /// Someone wants to see these. "" is This PC.

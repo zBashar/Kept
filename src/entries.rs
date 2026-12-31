@@ -62,6 +62,7 @@ impl Entry {
             keys: keys.into(),
             checked: l.checked,
             off: l.off,
+            strong: l.strong,
             gap: l.text.is_empty(),
             below: if l.below.is_empty() { Below::None } else { Below::Ours(l.below.iter().map(Entry::of).collect()) },
             logo: l.logo.clone(),
@@ -300,6 +301,12 @@ unsafe fn answer(h: HWND, ask: Ask) {
                     _ = one.theirs.QueryContextMenu(menu, 0, FIRST, 0x7FFF, flags);
                     pass(&one.theirs, WM_INITMENUPOPUP, WPARAM(menu.0 as usize), LPARAM(0));
                     entries = read(&one, menu, dark);
+                    // What Kept's own lines above do already is not said again.
+                    let twice: &[&str] = if about.paths.is_empty() { &["paste", "undo", "redo"] } else { &["open", "kept", "opennewwindow", "opennewtab", "pintohome"] };
+                    entries.retain(|e| e.gap || e.id < FIRST || !matches!(e.below, Below::None) || !twice.contains(&name_of(&one, e.id).as_str()));
+                    if !about.paths.is_empty() {
+                        entries.iter_mut().for_each(|e| e.strong = false);
+                    }
                     // Kept has its own line for installing fonts.
                     if !about.paths.is_empty() && about.paths.iter().all(|p| crate::fonts::is_font(p)) {
                         entries.retain(|e| {

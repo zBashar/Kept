@@ -48,7 +48,7 @@ Prefer no installer? **Kept.exe** from the same release runs from any folder.
 ## Everything it does
 
 **Find your way**
-- Tabs that you can drag along the row, out into a window of their own and into another window, two windows side by side, and details, icons, column view and a gallery with one file large
+- Tabs that you can drag along the row, out into a window of their own and into another window, two windows side by side, and details, list, icons from small to extra large, column view and a gallery with one file large
 - Group by type, date or size
 - Search of the whole PC while you type, from a list of names Kept keeps on your PC
 - Tags in colours, folder sizes, finding duplicates and comparing two folders
@@ -80,7 +80,7 @@ Prefer no installer? **Kept.exe** from the same release runs from any folder.
 
 Each of these is one switch, off at first, and turning it off puts everything back.
 
-- Kept in place of File Explorer, with Windows + E
+- Kept in place of File Explorer, with Win+E
 - Kept for the Open and Save windows of other programs
 
 **Works with your other tools**
@@ -105,7 +105,7 @@ The first list of a whole disk takes a few minutes, once. After that it keeps it
 
 ## In place of File Explorer
 
-More (`···`) > "Use Kept in place of File Explorer". Folders opened anywhere, Windows + E and the folder button on the taskbar then open Kept. It changes only settings of the signed-in person, and the same line takes all of them back. So does "Kept in place of File Explorer" in Settings > Apps. Turn it off before deleting Kept. If Kept is missing or does not answer, the folder opens in File Explorer.
+More (`···`) > "Use Kept in place of File Explorer". Folders opened anywhere, Win+E and the folder button on the taskbar then open Kept. It changes only settings of the signed-in person, and the same line takes all of them back. So does "Kept in place of File Explorer" in Settings > Apps. Turn it off before deleting Kept. If Kept is missing or does not answer, the folder opens in File Explorer.
 
 The Recycle Bin, This PC, the network with its shared computers, and libraries open in Kept too. These stay with Windows, because they are not places with files: the taskbar, the desktop and Start, Control Panel, Printers and the list of installed apps. The Open and Save windows of programs have a switch of their own, in Settings > Windows.
 

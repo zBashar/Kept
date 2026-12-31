@@ -180,6 +180,23 @@ Keys "zz l" 1500; Keys " " 6000; Shot "layout-look"; Keys "{ESC}" 1500; Shot "la
 Keys "{HOME}" 500; Keys "^+8" 3500; Shot "gallery"; Keys "{RIGHT}" 3000; Shot "gallery-next"; Keys "{END}" 5000; Shot "gallery-end"
 Check (@(Get-Content $set | Where-Object { $_ -match '^folder=.*real\t-2\t' }).Count -eq 1) "the gallery is remembered for the folder"
 Keys "^+6" 1500; Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the real files: $($p.MainWindowTitle)"
+# Numbered files: a search counts them as the folder does, 1, 2, 3 and not 1, 10, 11. The views of names with small signs,
+# the message at a name that cannot be, and what the large look says of a file and of a folder.
+New-Item -ItemType Directory -Force c:\counts, c:\counts\Sketches | Out-Null; foreach ($i in 1..90) { [IO.File]::WriteAllText("c:\counts\Frame $i.txt", "x" * $i) }; foreach ($i in 1..3) { [IO.File]::WriteAllText("c:\counts\Sketches\part $i.txt", "words") }
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$isFile = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::ListItem)
+function Names($like) { @([Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle).FindAll([Windows.Automation.TreeScope]::Descendants, $isFile) | ForEach-Object { $_.Current.Name } | Where-Object { $_ -like $like }) }
+Keys "^l"; Keys "c:\counts{ENTER}" 2500; Keys "^f"; Keys "frame" 2500; Shot "counts-search"; $n = Names "Frame*"
+Check (($n[0..11] -join ",") -eq ((1..12 | ForEach-Object { "Frame $_.txt" }) -join ",")) "a search counts as the folder does: $($n[0..11] -join ', ')"; Keys "{ESC}" 1000
+Keys "^+4" 1500; Shot "view-small"; $n = Names "Frame*"; Check ($n.Count -gt 40) "small icons stand in several columns ($($n.Count) in sight)"
+Keys "^+5" 1500; Shot "view-list"; $n = Names "Frame*"; Check ($n.Count -gt 30) "the list goes down and then across ($($n.Count) in sight)"
+Keys "{HOME}{DOWN}{DOWN}" 500; Keys "{RIGHT}" 800; Shot "view-list-right"; Keys "{END}" 1500; Shot "view-list-end"; Check (@(Names "Frame 90*").Count -eq 1) "the End key goes to the last column"
+DragTo 760 640 420 330; Shot "view-list-marquee"; LetGo 300
+Keys "{HOME}{DOWN}{DOWN}" 800; Keys "{F2}" 500; Keys "Take"; Keys "?" 500; Shot "name-bad"; Keys " one" 500; Shot "name-good"; Keys "{ENTER}" 1500; Check (Test-Path "c:\counts\Take one.txt") "a letter that no name can have is left out"
+Keys "^+6" 1000; Keys "sketches" 1200; Keys " " 2500; Shot "look-folder"; Keys "{ESC}" 1200; Keys "frame 1" 1200; Keys " " 2000; Shot "look-one-byte"; Keys "{ESC}" 1200
+RightClick 600 640 3000; Shot "menu-empty"; Keys "{ESC}" 500; Keys "{ESC}" 500; RightClick 400 235 3000; Shot "menu-folder"; Keys "{ESC}" 500; Keys "{ESC}" 500
+Click 410 122 800; Shot "menu-sort-or-view"; Keys "{ESC}" 500
+Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the numbered files: $($p.MainWindowTitle)"
 Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
 Keys "^t" 2000; Shot "pc"
 Keys "^l"; Keys "c:\windows{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Windows - Kept") "an address can be typed: $($p.MainWindowTitle)"
@@ -279,7 +296,7 @@ $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "the settings open an
 RightClick 420 456 4000; Shot "filemenu"
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\menu.ps1" "$work\Poster 3.png" | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
 # Its second level, by the keys: first Kept's own, then those that Windows fills only when they open.
-Keys "{DOWN}" 300; Keys "{RIGHT}" 800; Shot "filemenu-convert"; Check ([W]::Menus() -eq 2) "the keys open the menu below a line ($([W]::Menus()))"; Keys "{ESC}" 500
+Keys "{DOWN}{DOWN}" 300; Keys "{RIGHT}" 800; Shot "filemenu-convert"; Check ([W]::Menus() -eq 2) "the keys open the menu below a line ($([W]::Menus()))"; Keys "{ESC}" 500
 Keys "h" 2500; Shot "filemenu-openwith"; "levels after Open with: $([W]::Menus())"; Keys "{LEFT}" 500; Keys "n" 2500; Shot "filemenu-sendto"; "levels after Send to: $([W]::Menus())"; Keys "{ESC}" 500; Keys "{ESC}" 500; Keys "{ESC}" 500
 $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 

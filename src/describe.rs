@@ -190,7 +190,7 @@ impl Window {
         let first = g.range(t).0;
         for i in first..t.items.len().min(first + 600) {
             let r = g.place(t, i);
-            if r.t >= g.area.b || g.gallery && r.l >= g.area.r {
+            if r.t >= g.area.b || g.aside && r.l >= g.area.r {
                 break;
             }
             let seen = rect(r.l.max(g.area.l), r.t.max(g.area.t), r.r.min(g.area.r), r.b.min(g.area.b));

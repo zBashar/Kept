@@ -375,7 +375,7 @@ impl Window {
             return;
         }
         if first && std::env::var_os("KEPT_QUIET").is_none() {
-            // A new copy takes the place of File Explorer at once, Windows + E included, and says so with the
+            // A new copy takes the place of File Explorer at once, Win+E included, and says so with the
             // switch in sight. A copy that was here before keeps what its owner chose.
             self.toggle_sheet();
             let chosen = app().settings.chosen;
@@ -388,7 +388,7 @@ impl Window {
                 if let Some(sheet) = &mut self.sheet {
                     sheet.page = 2;
                 }
-                self.say(tr("Kept now opens in place of File Explorer, also with Windows + E. The first switch here turns that off."), true);
+                self.say(tr("Kept now opens in place of File Explorer, also with Win+E. The first switch here turns that off."), true);
             }
         }
     }
@@ -511,8 +511,8 @@ impl Window {
                         self.little(&crate::kit::Own { look: m.base.clone(), colour: m.colour, dark: m.dark.or(Some(windows_dark_now())), made: Some(m.clone()), ..Default::default() }, r)
                     });
                 }
-                p.action(UNIVERSAL, tr("Make it universal"), tr("Gives this style, its colour and light or dark to all Kashkool programs on this PC."), tr("Make it universal"));
-                p.choice(LIGHT, tr("Light or dark"), "", &[tr("As Windows"), tr("Light"), tr("Dark")], Some(match t.kit.dark {
+                p.action(UNIVERSAL, tr("All your apps"), tr("Gives this style, its colour and light or dark to all Kashkool programs on this PC."), tr("Make it universal"));
+                p.choice(LIGHT, tr("Light or dark"), "", &[tr("Match Windows"), tr("Light"), tr("Dark")], Some(match t.kit.dark {
                     None => 0,
                     Some(false) => 1,
                     Some(true) => 2,
@@ -527,11 +527,11 @@ impl Window {
                         c.icon(0xE8B7, box_, 26., look.dim);
                     }
                 });
-                p.choice(FONT, tr("Font"), &trf("Any font installed on this PC, for English and Arabic alike. Now: {}", &[if t.font.is_empty() { tr("As Windows") } else { &t.font }]), &[tr("As Windows"), tr("Choose a font\u{2026}")], t.font.is_empty().then_some(0));
+                p.choice(FONT, tr("Font"), &trf("Any font installed on this PC, for English and Arabic alike. Now: {}", &[if t.font.is_empty() { tr("Match Windows") } else { &t.font }]), &[tr("Match Windows"), tr("Choose a font\u{2026}")], t.font.is_empty().then_some(0));
                 let sizes: Vec<&str> = TEXT_SIZES.iter().map(|s| tr(s.1)).collect();
                 p.choice(SIZE, tr("Text size"), "", &sizes, TEXT_SIZES.iter().position(|s| (s.0 - t.text).abs() < 0.02));
                 p.choice(ROOM, tr("Spacing"), tr("How much air there is between the lines of a list."), &[tr("Tight"), tr("Normal"), tr("Roomy")], Some(t.room));
-                p.choice(LANGUAGE, tr("Language"), tr("Arabic turns the whole window around, from right to left."), &[tr("As Windows"), "English", "العربية"], Some(match settings.language.as_str() {
+                p.choice(LANGUAGE, tr("Language"), tr("Arabic turns the whole window around, from right to left."), &[tr("Match Windows"), "English", "العربية"], Some(match settings.language.as_str() {
                     "en" => 1,
                     "ar" => 2,
                     _ => 0,
@@ -543,13 +543,10 @@ impl Window {
                 p.toggle(SIZES, tr("Folder sizes"), tr("Counts how much is inside every folder. Takes a moment in large folders."), settings.sizes);
                 p.toggle(PREVIEW, tr("Preview at the side"), tr("Shows the selected file large beside the list. Also Alt+P."), self.preview);
                 p.toggle(FIND, tr("Instant search of the whole PC"), tr("Kept keeps a list of every file name so that a search answers at once. Off: only the open folder is searched."), settings.find);
-                p.note(tr("Packing and unpacking"), tr("Right-click files to pack them into a ZIP or 7z. ZIP is quick and opens everywhere, 7z is smaller but slower."));
-                p.note(tr("Downloads"), tr("Copy a link anywhere, then press Ctrl+V in a folder: Kept downloads the file into it."));
-                p.note(tr("Phone"), tr("Right-click a file and choose Send to a phone, then scan the code. Both must be on the same Wi-Fi."));
             }
             2 => {
                 p.toggle(REPLACE, tr("Kept in place of File Explorer"), tr("Folders opened anywhere in Windows open in Kept: from the desktop, from programs, from Show in folder."), on);
-                p.toggle(WIN_E, tr("Windows + E opens Kept"), tr("The keys that normally open File Explorer."), settings.win_e || on);
+                p.toggle(WIN_E, tr("Win+E opens Kept"), tr("The keys that normally open File Explorer."), settings.win_e || on);
                 let own = !settings.hotkey.is_empty() && !READY_KEYS.contains(&settings.hotkey.as_str());
                 let last = if sheet.listening { tr("Press the keys now\u{2026}").to_string() } else if own { settings.hotkey.clone() } else { tr("Your own\u{2026}").to_string() };
                 p.choice(
@@ -588,6 +585,7 @@ impl Window {
                 }
                 p.y += 6.;
                 p.note(tr("How they work together"), tr("Each tool has its own button above the files. What you selected goes straight to the tool."));
+                p.note(tr("Good to know"), tr("Right-click files to pack them into a ZIP or 7z, or to send them to a phone. Copy a link and press Ctrl+V in a folder: Kept downloads the file."));
                 p.action(TOOLS_FOLDER, tr("Add a tool of your own"), tr("Every tool is one small text file in a folder. A new file there becomes a new button."), tr("Open the folder"));
                 p.action(KEYS, tr("Your own shortcuts"), tr("A text file with one line for each shortcut, such as F9 = Open: C:\\Work."), tr("Open the list"));
             }

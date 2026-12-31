@@ -97,6 +97,19 @@ impl Tab {
         self.view.icons == crate::paint::GALLERY && self.query.is_empty() && !self.drives()
     }
 
+    /// Names with small signs, in several columns.
+    pub fn compact(&self) -> bool {
+        matches!(self.view.icons, crate::paint::SMALL | crate::paint::LIST) && self.query.is_empty() && !self.drives()
+    }
+    /// The one of these that goes down and then across.
+    pub fn list(&self) -> bool {
+        self.view.icons == crate::paint::LIST && self.compact()
+    }
+    /// The files move sideways.
+    pub fn aside(&self) -> bool {
+        self.gallery() || self.list()
+    }
+
     /// The list shows the drives.
     pub fn drives(&self) -> bool {
         self.path.is_empty() && self.query.is_empty()
@@ -409,6 +422,9 @@ pub struct Window {
 
     pub hold: Hold,
     /// In the list's own coordinates.
+    pub weighed: std::cell::RefCell<Option<Weighed>>,
+    /// A letter was typed that no name can have: said right at the name, until the next one.
+    pub bad_name: bool,
     pub marquee: Rect,
     /// Selected when the marquee started.
     pub before: HashSet<usize>,
@@ -611,7 +627,7 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 }
                 WM_SIZE => holder.size.set(true),
                 WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
-                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED | WM_FONTS | WM_TOOLS | WM_PRESS => _ = PostMessageW(Some(h), message, w, l),
+                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED | WM_FONTS | WM_TOOLS | WM_WEIGHED | WM_PRESS => _ = PostMessageW(Some(h), message, w, l),
                 _ => return usual(),
             }
             return LRESULT(0);
@@ -647,7 +663,7 @@ thread_local! {
 /// Not in a search, in This PC, or in column view.
 pub(crate) fn regroup(t: &mut Tab) {
     t.groups.clear();
-    if t.view.group == 0 || t.drives() || !t.query.is_empty() || t.view.icons < 0 || t.items.is_empty() {
+    if t.view.group == 0 || t.drives() || !t.query.is_empty() || (t.view.icons < 0 && t.view.icons != crate::paint::SMALL) || t.items.is_empty() {
         return;
     }
     // A FILETIME counts tenths of microseconds since 1601.
@@ -865,6 +881,8 @@ impl Window {
                 save_window: false,
                 field: None,
                 renaming: String::new(),
+                bad_name: false,
+                weighed: Default::default(),
                 hold: Hold::None,
                 marquee: Rect::default(),
                 before: HashSet::new(),
@@ -1331,6 +1349,14 @@ impl Window {
                     self.sized(*take::<Sizes>(l));
                     Some(0)
                 }
+                WM_WEIGHED => {
+                    let (path, all) = *take::<(String, (u64, usize, usize))>(l);
+                    if let Some(w) = self.weighed.borrow_mut().as_mut().filter(|w| w.path == path) {
+                        w.all = all;
+                    }
+                    self.redraw();
+                    Some(0)
+                }
                 WM_TOOLS => {
                     self.tools_are(*take::<Vec<crate::tools::Tool>>(l));
                     Some(0)
@@ -1650,7 +1676,7 @@ impl Window {
         t.whole = false;
         t.packed = false;
         // Column view and the gallery go along from folder to folder.
-        t.view = if t.view.icons < 0 { View { icons: t.view.icons, ..view } } else { view };
+        t.view = if matches!(t.view.icons, -1 | crate::paint::GALLERY) { View { icons: t.view.icons, ..view } } else { view };
         t.items.clear();
         t.groups.clear();
         t.fresh = true;
@@ -1770,8 +1796,20 @@ impl Window {
         t.held = if a.more { t.held + held } else { held };
         t.loading = !a.done;
         t.packed = a.packed;
+        // Found files come best first. Another order, once chosen, holds for them too.
+        let chosen_order = a.search && (t.view.sort, t.view.down) != (Sort::Name, false) && !t.query.starts_with(COMPARE) && t.query.trim() != DUPLICATES;
+        if chosen_order && !a.more {
+            sort_items(&mut a.items, t.view.sort, t.view.down);
+        }
         if a.more {
+            let some = !a.items.is_empty();
             t.items.append(&mut a.items);
+            if chosen_order && some {
+                let (focused, anchored) = (t.focus.map(|i| t.path_at(i)), t.anchor.map(|i| t.path_at(i)));
+                sort_items(&mut t.items, t.view.sort, t.view.down);
+                let find = |t: &Tab, path: Option<String>| path.and_then(|p| (0..t.items.len()).find(|&i| t.path_at(i) == p));
+                (t.focus, t.anchor) = (find(t, focused), find(t, anchored));
+            }
             self.redraw();
             return;
         }
@@ -2124,7 +2162,7 @@ impl Window {
     pub fn takes_spots(&self) -> bool {
         let t = self.tab();
         let g = self.grid(t);
-        self.dragging && !g.details && !g.gallery && !t.drives() && !t.packed && t.query.is_empty()
+        self.dragging && !g.details && !g.gallery && !g.compact && !t.drives() && !t.packed && t.query.is_empty()
     }
 
     pub fn pin(&mut self, path: &str, on: bool) {
@@ -2555,8 +2593,15 @@ impl Window {
         self.rename.set(&text, false);
         self.rename.select(0, length); // the extension stays unless someone means to change it
         self.renaming = path;
+        self.bad_name = false;
         self.reveal(index);
         self.focus(Some(Which::Rename));
+    }
+
+    /// Whether the name that is being typed holds letters no name can have, such as from a paste.
+    pub fn name_is_bad(&self) -> bool {
+        let several = self.tab().chosen() > 1;
+        self.rename.text().chars().any(|c| "\\/:*?\"<>|".contains(c) && !(several && c == '*'))
     }
 
     pub fn end_rename(&mut self, keep: bool) {
@@ -2564,6 +2609,7 @@ impl Window {
             return;
         }
         self.field = None;
+        self.bad_name = false;
         self.stop_timer(T_BLINK);
         self.redraw();
         let path = std::mem::take(&mut self.renaming);
@@ -2669,6 +2715,7 @@ impl Window {
             return;
         }
         t.view.icons = icons;
+        regroup(t); // some views have no groups
         let (path, view, focus) = (t.path.clone(), t.view, t.focus);
         {
             let mut a = app();
@@ -2796,9 +2843,10 @@ impl Window {
     }
 
     pub fn zoom(&mut self, steps: i32) {
-        const SIZES: [i32; 6] = [0, 64, 96, 128, 176, 256];
-        let at = SIZES.iter().rposition(|&s| s <= self.tab().view.icons.max(0)).unwrap_or(0) as i32;
-        self.set_view(SIZES[(at + steps).clamp(0, 5) as usize]);
+        const SIZES: [i32; 8] = [0, crate::paint::LIST, crate::paint::SMALL, 64, 96, 128, 176, 256];
+        let now = self.tab().view.icons;
+        let at = SIZES.iter().position(|&s| s == now).or_else(|| SIZES.iter().rposition(|&s| s > 0 && s <= now)).unwrap_or(0) as i32;
+        self.set_view(SIZES[(at + steps).clamp(0, 7) as usize]);
     }
 
     pub fn reveal(&mut self, index: usize) {
@@ -2809,6 +2857,12 @@ impl Window {
             let t = self.tab_mut();
             // The chosen one keeps a neighbour in sight on both sides.
             t.scroll_to = t.scroll_to.min((at - g.width).max(0.)).max(at + g.width * 2. - g.seen() + 16.);
+            return self.redraw();
+        }
+        if g.aside {
+            let at = (index / g.rows) as f32 * g.width;
+            let t = self.tab_mut();
+            t.scroll_to = t.scroll_to.min(at).max(at + g.width + 14. - g.seen());
             return self.redraw();
         }
         let t = self.tab_mut();

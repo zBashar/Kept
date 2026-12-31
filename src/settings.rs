@@ -117,7 +117,7 @@ fn view_text(v: &View) -> String {
 fn read_view(text: &str) -> View {
     let n: Vec<i32> = text.split('\t').map(|p| p.parse().unwrap_or(0)).collect();
     let at = |i: usize| n.get(i).copied().unwrap_or(0);
-    View { icons: if at(0) <= 0 { at(0).max(crate::paint::GALLERY) } else { at(0).clamp(48, 256) }, sort: Sort::from(at(1)), down: at(2) != 0, group: at(3).clamp(0, 3) as u8 }
+    View { icons: if at(0) <= 0 { at(0).max(crate::paint::LIST) } else { at(0).clamp(48, 256) }, sort: Sort::from(at(1)), down: at(2) != 0, group: at(3).clamp(0, 3) as u8 }
 }
 
 /// Whether Kept's own folder on this PC was made before that moment (seconds since 1970).

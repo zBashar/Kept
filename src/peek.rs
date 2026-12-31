@@ -48,6 +48,12 @@ pub fn words_of(path: &str) -> String {
     text.replace('\t', "    ").replace('\r', "")
 }
 
+/// Whether the large look has a thin bar with the name above what it shows, or a card that says the name itself.
+pub(crate) fn has_bar(path: &str, item: &Item, w: &Window) -> bool {
+    let name = item.name.as_str();
+    !item.folder() && (is_pdf(name) || is_words(name) || crate::layout::shows(name) || w.shows_font(path, item) || w.shows_setup(path, item))
+}
+
 pub fn is_words(name: &str) -> bool {
     crate::office::is(name) || WORDS.contains(&extension(name).as_str())
 }
@@ -150,7 +156,7 @@ impl Window {
         // A file that lies only in the cloud is not fetched just to be looked at.
         if !item.folder() && r.h() > 120. && !item.in_cloud() && crate::layout::shows(&item.name) {
             // Its window lies on Kept's: in the large look it leaves room for the buttons and for the small "i".
-            r = if self.looking { rect(r.l, r.t + 16., r.r, r.b - 18.) } else { r };
+            r = if self.looking { rect(r.l, r.t + 4., r.r, r.b - 18.) } else { r };
             self.want_layout(path, r);
             if self.layout.borrow().as_ref().is_some_and(|l| l.shown(path)) {
                 return Default::default();

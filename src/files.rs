@@ -315,6 +315,67 @@ pub fn compare_names(a: &str, b: &str) -> Order {
     k.at(0).cmp(k.at(1))
 }
 
+/// How much is in these folders, with everything below them: bytes, files and folders. `go` hears of it after each
+/// folder and can end it.
+pub fn weigh(mut left: Vec<String>, mut go: impl FnMut(u64, usize, usize) -> bool) -> Option<(u64, usize, usize)> {
+    let (mut bytes, mut files, mut folders, mut buffer) = (0, 0, 0, Vec::new());
+    while let Some(folder) = left.pop() {
+        each_entry(&folder, &mut buffer, |e| {
+            if e.attributes & FOLDER != 0 {
+                folders += 1;
+                if e.attributes & LINK == 0 {
+                    left.push(join(&folder, &String::from_utf16_lossy(e.name)));
+                }
+            } else {
+                files += 1;
+                bytes += e.size;
+            }
+            true
+        });
+        if !go(bytes, files, folders) {
+            return None;
+        }
+    }
+    Some((bytes, files, folders))
+}
+
+/// The folder in the large look, and what is known of what is in it.
+pub struct Weighed {
+    pub path: String,
+    pub all: (u64, usize, usize),
+    pub stop: Cancel,
+}
+impl Drop for Weighed {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Tells how much is in a folder, now and then while it counts.
+pub fn weigh_in_background(window: Win, message: u32, path: String, stop: Cancel) {
+    std::thread::spawn(move || {
+        let mut said = ticks();
+        let all = weigh(vec![path.clone()], |b, f, d| {
+            if ticks() - said > 120 {
+                said = ticks();
+                window.send(message, 0, (path.clone(), (b, f, d)));
+            }
+            !stop.load(Ordering::Relaxed)
+        });
+        if let Some(all) = all {
+            window.send(message, 0, (path, all));
+        }
+    });
+}
+
+/// The places of these names in the order a folder counts them, those with a smaller number first.
+pub fn in_order(names: &[&str], first: impl Fn(usize) -> u32) -> Vec<usize> {
+    let keys = Keys::of(names);
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    order.sort_by(|&a, &b| first(a).cmp(&first(b)).then_with(|| keys.at(a).cmp(keys.at(b))));
+    order
+}
+
 pub fn sort_items(items: &mut Vec<Item>, by: Sort, down: bool) {
     let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
     let part = (names.len() / cores() + 1).max(2000);
@@ -563,6 +624,7 @@ pub fn search_in_background(window: Win, message: u32, tab: usize, serial: u32, 
                     break;
                 }
                 let folder = join(&path, below);
+                let (mut here, mut inner) = (Vec::new(), Vec::new());
                 each_entry(&folder, &mut buffer, |e| {
                     if !seen(e.attributes, hidden) {
                         return true;
@@ -571,18 +633,23 @@ pub fn search_in_background(window: Win, message: u32, tab: usize, serial: u32, 
                     let is_folder = e.attributes & FOLDER != 0;
                     // A link to another folder could lead round in circles.
                     if is_folder && e.attributes & LINK == 0 {
-                        next.push(join(below, &name));
+                        inner.push(name.clone());
                     }
                     fold_into(&name, &mut folded);
                     if matches(&folded, &words) {
                         let whole = join(&folder, &name);
                         if sent.insert(whole) {
                             let kind = types.of(&name, is_folder);
-                            batch.push(Item { name, place: below.clone(), attributes: e.attributes, size: e.size, modified: e.modified, kind, ..Default::default() });
+                            here.push(Item { name, place: below.clone(), attributes: e.attributes, size: e.size, modified: e.modified, kind, ..Default::default() });
                         }
                     }
                     !stopped()
                 });
+                // What one folder holds stands in the order it has there.
+                sort_items(&mut here, Sort::Name, false);
+                batch.append(&mut here);
+                let names: Vec<&str> = inner.iter().map(String::as_str).collect();
+                next.extend(in_order(&names, |_| 0).into_iter().map(|i| join(below, names[i])));
                 if !batch.is_empty() && ticks() - last > 80 {
                     window.send(message, 0, answer(std::mem::take(&mut batch), false, any));
                     any = true;

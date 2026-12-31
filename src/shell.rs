@@ -253,28 +253,16 @@ pub fn properties(window: HWND, paths: &[String]) {
         };
         // The folder itself is not one of those in it.
         folders = folders.saturating_sub((paths.len() == 1) as usize);
-        let mut buffer = Vec::new();
-        while let Some(folder) = left.pop() {
-            crate::files::each_entry(&folder, &mut buffer, |e| {
-                if e.attributes & crate::files::FOLDER != 0 {
-                    folders += 1;
-                    if e.attributes & crate::files::LINK == 0 {
-                        left.push(join(&folder, &String::from_utf16_lossy(e.name)));
-                    }
-                } else {
-                    files += 1;
-                    bytes += e.size;
-                }
-                true
-            });
+        let whole = crate::files::weigh(left, |b, f, d| {
             if ticks() - said > 200 {
                 said = ticks();
-                if !crate::panel::learn(id, at, words(bytes, files, folders)) {
-                    return;
-                }
+                return crate::panel::learn(id, at, words(bytes + b, files + f, folders + d));
             }
+            true
+        });
+        if let Some((b, f, d)) = whole {
+            crate::panel::learn(id, at, words(bytes + b, files + f, folders + d));
         }
-        crate::panel::learn(id, at, words(bytes, files, folders));
     });
 }
 
@@ -423,6 +411,8 @@ pub struct Line {
     pub text: String,
     pub checked: bool,
     pub off: bool,
+    /// What a double click does.
+    pub strong: bool,
     pub below: Vec<Line>,
     /// The name of one of our tools, whose logo stands in front.
     pub logo: String,

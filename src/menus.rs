@@ -70,6 +70,8 @@ const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
 const GALLERY: u32 = 96;
+const SMALL: u32 = 151;
+const LIST: u32 = 152;
 const SELECT_OTHERS: u32 = 146;
 const NEW_FILE: u32 = 108; // below 110: from there on the numbers belong to colours, tags and converting
 const DUPLICATE: u32 = 148;
@@ -208,6 +210,8 @@ impl Window {
             check(HUGE, &format!("{}\tCtrl+Shift+1", tr("Extra large icons")), now >= 256),
             check(LARGE, &format!("{}\tCtrl+Shift+2", tr("Large icons")), (128..256).contains(&now)),
             check(MEDIUM, &format!("{}\tCtrl+Shift+3", tr("Medium icons")), (1..128).contains(&now)),
+            check(SMALL, &format!("{}\tCtrl+Shift+4", tr("Small icons")), now == crate::paint::SMALL),
+            check(LIST, &format!("{}\tCtrl+Shift+5", tr("List")), now == crate::paint::LIST),
             check(DETAILS, &format!("{}\tCtrl+Shift+6", tr("Details")), now == 0),
             check(COLUMNS, &format!("{}\tCtrl+Shift+7", tr("Columns")), now == -1),
             check(GALLERY, &format!("{}\tCtrl+Shift+8", tr("Gallery")), now == crate::paint::GALLERY),
@@ -288,13 +292,13 @@ impl Window {
             colour.push(line(COLOUR_OWN, tr("Reset colour")));
         }
         let sizes = SIZES.iter().enumerate().map(|(i, s)| check(SIZE + i as u32, tr(s.1), (t.text - s.0).abs() < 0.02)).collect();
-        let mut fonts = vec![check(FONT, tr("As Windows"), t.font.is_empty())];
+        let mut fonts = vec![check(FONT, tr("Match Windows"), t.font.is_empty())];
         if !t.font.is_empty() {
             fonts.push(check(0, &t.font, true));
         }
         fonts.push(line(OTHER_FONT, tr("Another font\u{2026}")));
         vec![
-            check(LIGHT, tr("Light or dark as Windows"), t.kit.dark.is_none()),
+            check(LIGHT, tr("Match Windows"), t.kit.dark.is_none()),
             check(LIGHT + 1, tr("Always light"), t.kit.dark == Some(false)),
             check(LIGHT + 2, tr("Always dark"), t.kit.dark == Some(true)),
             gap(),
@@ -304,7 +308,7 @@ impl Window {
             group(tr("Text size"), sizes),
             group(tr("Language"), {
                 let now = app().settings.language.clone();
-                vec![check(LANGUAGE, tr("As Windows"), !matches!(now.as_str(), "en" | "ar")), check(LANGUAGE + 1, "English", now == "en"), check(LANGUAGE + 2, "العربية", now == "ar")]
+                vec![check(LANGUAGE, tr("Match Windows"), !matches!(now.as_str(), "en" | "ar")), check(LANGUAGE + 1, "English", now == "en"), check(LANGUAGE + 2, "العربية", now == "ar")]
             }),
             group(tr("Spacing"), [tr("Tight"), tr("Normal"), tr("Roomy")].iter().enumerate().map(|(i, n)| check(ROOM + i as u32, n, t.room == i)).collect()),
         ]
@@ -576,6 +580,9 @@ impl Window {
             return;
         }
         let mut extras = Vec::new();
+        if !paths.is_empty() {
+            extras.push(Line { strong: true, ..line(OPEN_PACKED, &format!("{}\tEnter", tr("Open"))) });
+        }
         {
             let a = app();
             let folders = !t.drives() && !paths.is_empty() && t.items.iter().filter(|i| i.selected).all(|i| i.folder());
@@ -587,7 +594,7 @@ impl Window {
             }
             if folders {
                 let now = a.settings.colors.get(&key(&paths[0])).copied();
-                extras.push(Line { text: tr("Folder colour").into(), below: colors(COLOR, tr("As Windows"), now), ..Default::default() });
+                extras.push(Line { text: tr("Folder colour").into(), below: colors(COLOR, tr("Match Windows"), now), ..Default::default() });
             }
             if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::convert::KINDS.contains(&extension(p).as_str()) && files) {
                 let kinds = ["PNG", "JPG", "WebP", tr("PDF, one page for each")].iter().enumerate().map(|(i, k)| line(CONVERT + i as u32, k)).collect();
@@ -611,8 +618,8 @@ impl Window {
                 tags.extend([gap(), line(TAG + 7, tr("No tags"))]);
                 extras.push(Line { text: tr("Tags").into(), below: tags, ..Default::default() });
             }
-            if !t.drives() && t.query.is_empty() {
-                extras.push(line(SHARE, if paths.is_empty() { tr("Receive from a phone\u{2026}") } else { tr("Send to a phone\u{2026}") }));
+            if !t.drives() && t.query.is_empty() && !paths.is_empty() {
+                extras.push(line(SHARE, tr("Send to a phone\u{2026}")));
             }
             if paths.len() == 2 && t.query.is_empty() && !t.packed && folders {
                 extras.push(line(COMPARE, tr("Compare these two folders")));
@@ -621,20 +628,24 @@ impl Window {
                 extras.push(line(SHOW_IN_FOLDER, tr("Show in its folder")));
             }
             if paths.is_empty() {
-                extras.push(line(FIND_DOUBLES, tr("Find files that are here twice")));
-                if crate::spots::any(&t.path) {
-                    extras.push(line(CLEAN_UP, tr("Clean up")));
-                }
                 extras.push(line(NEW_FOLDER, &format!("{}\tCtrl+Shift+N", tr("New folder"))));
                 extras.push(line(NEW_FILE, tr("New text file")));
                 if shell::clipboard_has_files() {
-                    extras.push(line(PASTE, tr("Paste")));
+                    extras.push(line(PASTE, &format!("{}\tCtrl+V", tr("Paste"))));
                 } else if crate::download::link(&shell::clipboard_text()).is_some() {
                     extras.push(line(PASTE, tr("Download the copied link here")));
                 }
                 if !a.undo.is_empty() {
-                    extras.push(line(UNDO, tr("Undo")));
+                    extras.push(line(UNDO, &format!("{}\tCtrl+Z", tr("Undo"))));
                 }
+                extras.push(gap());
+                if crate::spots::any(&t.path) {
+                    extras.push(line(CLEAN_UP, tr("Clean up")));
+                }
+                if !t.drives() && t.query.is_empty() {
+                    extras.push(line(SHARE, tr("Receive from a phone\u{2026}")));
+                }
+                extras.push(line(FIND_DOUBLES, tr("Find files that are here twice")));
             }
         }
         let (tools, actions) = if paths.is_empty() { Default::default() } else { tools::lines(&tools::all(), &paths, TOOL) };
@@ -683,6 +694,7 @@ impl Window {
 
     fn files_command(&mut self, id: u32, paths: &[String]) {
         match id {
+            OPEN_PACKED => self.open_selected(),
             OPEN_TAB => self.add_tab(&paths[0], false),
             SHARE => self.share(paths.to_vec()),
             OPEN_WINDOW => {
