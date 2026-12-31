@@ -1,5 +1,6 @@
 //! Dragging files in and out of a window.
 use crate::base::*;
+use crate::bin::BIN;
 use crate::jobs::{Job, Kind};
 use crate::shell;
 use crate::window::*;
@@ -117,7 +118,7 @@ impl Target {
             let folder = match z.hot {
                 Hot::Tab | Hot::TabClose => w.tabs[z.index].path.clone(),
                 Hot::Crumb => w.crumbs.borrow().get(z.index).cloned().unwrap_or_default(),
-                Hot::Place => Some(w.places[z.index].path.clone()).filter(|p| !p.starts_with(':')).unwrap_or_default(),
+                Hot::Place => Some(w.places[z.index].path.clone()).filter(|p| !p.starts_with(':') || same_path(p, BIN)).unwrap_or_default(),
                 Hot::Stage if !w.tab().packed || beyond(&w.tab().path) => w.tab().path.clone(),
                 Hot::List if w.tab().packed && !beyond(&w.tab().path) => String::new(),
                 Hot::List => {
@@ -138,6 +139,17 @@ impl Target {
                 }
                 _ => String::new(),
             };
+            // Let go on the Recycle Bin: deleted, as in File Explorer. Not what lies in it already or in a ZIP.
+            if same_path(&folder, BIN) {
+                let fits = !paths.is_empty() && !paths.iter().any(|p| beyond(p)) && !(w.dragging && (w.tab().bin() || w.tab().packed)) && allowed.contains(DROPEFFECT_MOVE);
+                let on = fits.then_some(folder);
+                w.loose = false;
+                if on != w.drop_on {
+                    w.drop_on = on;
+                    w.redraw();
+                }
+                return if fits { DROPEFFECT_MOVE } else { DROPEFFECT_NONE };
+            }
             let mut effect = if folder.is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_COPY };
             if effect != DROPEFFECT_NONE && !paths.is_empty() {
                 let (control, shift) = (keys.contains(MK_CONTROL), keys.contains(MK_SHIFT));
@@ -150,7 +162,7 @@ impl Target {
                 }
                 let there = effect == DROPEFFECT_MOVE && same_path(parent(&paths[0]), &folder);
                 // Within its own folder a file is put where the mouse lets go of it.
-                let loose = z.hot == Hot::List && same_path(parent(&paths[0]), &folder) && same_path(&folder, &w.tab().path) && w.takes_spots();
+                let loose = !control && z.hot == Hot::List && same_path(parent(&paths[0]), &folder) && same_path(&folder, &w.tab().path) && w.takes_spots();
                 if loose != w.loose {
                     w.loose = loose;
                 }
@@ -248,6 +260,10 @@ impl IDropTarget_Impl for Target_Impl {
                     return Ok(());
                 }
                 shell::drop_with_windows(self.window, data, &folder);
+                return Ok(());
+            }
+            if same_path(&folder, BIN) {
+                with(self.window, |w| w.start(Job { kind: Kind::Recycle, paths, ..Default::default() }));
                 return Ok(());
             }
             let kind = if chosen == DROPEFFECT_MOVE { Kind::Move } else { Kind::Copy };
