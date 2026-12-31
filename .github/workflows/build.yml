@@ -114,6 +114,24 @@ jobs:
         env:
           KEPT_QUIET: 1
         run: ./tools/again.ps1 build\Kept.exe -Rounds 16 -Load ${{ matrix.load }}
+  # A walk through Kept as a person takes it, with a picture of every step. Only when a commit asks for it.
+  probe:
+    if: contains(github.event.head_commit.message, '[probe]')
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [files, looks, arabic]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: pwsh
+        env:
+          KEPT_QUIET: 1
+        run: ./tools/probe.ps1 build\Kept.exe -Part ${{ matrix.part }}
   # A window that opens: no frame without it. With [open] the newest public version is measured the same way, to compare.
   open:
     needs: build

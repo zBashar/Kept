@@ -2091,12 +2091,17 @@ impl Window {
             which.into_iter().for_each(|i| self.open(i, true));
             return;
         }
+        let names: HashSet<String> = which.iter().map(|&i| self.tab().path_at(i)).collect();
         self.later(move |handle| {
             let question = Question { title: trf("Open all {} items?", &[&which.len().to_string()]), text: tr("Each one opens in a tab or a window of its own.").into(), buttons: vec![tr("Open all").into(), tr("Cancel").into()], quit: 1, ..Default::default() };
             let window = Win::of(handle);
             crate::panel::ask_then(question, move |button, _| {
                 if button == 0 {
-                    with(window.hwnd(), |w| which.into_iter().for_each(|i| w.open(i, true)));
+                    // The list may have changed while the question stood there: by name, not by place.
+                    with(window.hwnd(), |w| {
+                        let now: Vec<usize> = (0..w.tab().items.len()).filter(|&i| names.contains(&w.tab().path_at(i))).collect();
+                        now.into_iter().for_each(|i| w.open(i, true))
+                    });
                 }
             });
         });
