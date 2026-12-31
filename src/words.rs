@@ -644,7 +644,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Yesterday", "أمس"),
     ("Last 7 days", "آخر 7 أيام"),
     ("Last 30 days", "آخر 30 يومًا"),
-    ("This year", "هذا العام"),
+    ("Last 12 months", "آخر 12 شهرًا"),
     ("Older", "أقدم"),
     ("Empty", "فارغ"),
     ("Small, under 1 MB", "صغير، أقل من 1 ميغابايت"),

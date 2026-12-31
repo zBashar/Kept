@@ -716,7 +716,7 @@ pub(crate) fn regroup(t: &mut Tab) {
                     1 => (1, tr("Yesterday")),
                     2..=7 => (2, tr("Last 7 days")),
                     8..=30 => (3, tr("Last 30 days")),
-                    31..=365 => (4, tr("This year")),
+                    31..=365 => (4, tr("Last 12 months")),
                     _ => (5, tr("Older")),
                 }
                 .pipe(|(n, s)| (n, s.to_string()))
@@ -1938,6 +1938,20 @@ impl Window {
             });
         }
         let t = &mut self.tabs[index];
+        // Read again: what is known of the sizes of its folders stays until they are counted anew.
+        if !a.search && !t.fresh && app().settings.sizes {
+            let known: HashMap<&str, u64> = t.items.iter().filter(|i| i.folder() && i.total == 1).map(|i| (i.name.as_str(), i.size)).collect();
+            if !known.is_empty() {
+                for item in a.items.iter_mut().filter(|i| i.folder()) {
+                    if let Some(&size) = known.get(item.name.as_str()) {
+                        (item.size, item.total) = (size, 1);
+                    }
+                }
+                if t.view.sort == Sort::Size {
+                    sort_items(&mut a.items, t.view.sort, t.view.down);
+                }
+            }
+        }
         t.items = a.items;
         regroup(t);
         if std::mem::take(&mut t.fresh) {
