@@ -777,6 +777,9 @@ impl Window {
         let mut lines = Vec::new();
         if bin {
             lines.push(line(PLACE_OPEN, tr("Open")));
+            if crate::bin::is(&place.path) {
+                lines.push(line(BIN_EMPTY, tr("Empty the Recycle Bin…")));
+            }
         } else {
             lines.extend([line(OPEN_TAB, tr("Open in new tab")), line(OPEN_WINDOW, tr("Open in new window"))]);
         }
@@ -795,6 +798,7 @@ impl Window {
                 HIDE_PLACE => hide(Some(place.path.clone())),
                 SHOW_PLACES => hide(None),
                 PLACE_OPEN => _ = with(h, |w| w.go(&place.path)),
+                BIN_EMPTY => _ = with(h, |w| w.bin_empty()),
                 PLACE_ABOUT => shell::properties(h, &paths),
                 PLACE_MORE => match shell::context_menu(h, at, "", &paths, &[]) {
                     Choice::Ours(id) => _ = with(h, |w| w.files_command(id, &paths)),
