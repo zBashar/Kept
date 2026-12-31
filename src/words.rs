@@ -630,6 +630,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Resize", "تغيير الحجم"),
     ("Close the settings", "إغلاق الإعدادات"),
     ("Lighter or darker", "أفتح أو أغمق"),
+    ("1 action", "إجراء واحد"),
     ("Colour wheel: {}", "عجلة الألوان: {}"),
     ("As the style", "كما في النمط"),
     ("Make it universal", "تطبيق على جميع التطبيقات"),

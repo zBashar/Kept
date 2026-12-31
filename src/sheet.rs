@@ -578,8 +578,9 @@ impl Window {
                     c.fill(row, look.field, look.radius);
                     self.draw_tool(tool, rect(row.l + 6., row.t, row.l + 34., row.b));
                     c.text(&tool.name, rect(row.l + 40., row.t, row.r - 130., row.b), Font::Body, look.text);
-                    p.reads(&tool.name, &trf("{} actions", &[&tool.actions.len().to_string()]), row);
-                    c.text_in(&trf("{} actions", &[&tool.actions.len().to_string()]), rect(row.r - 130., row.t, row.r - 10., row.b), Font::Small, look.dim, Align::Right, false);
+                    let does = if tool.actions.len() == 1 { tr("1 action").into() } else { trf("{} actions", &[&tool.actions.len().to_string()]) };
+                    p.reads(&tool.name, &does, row);
+                    c.text_in(&does, rect(row.r - 130., row.t, row.r - 10., row.b), Font::Small, look.dim, Align::Right, false);
                     p.y += 40.;
                 }
                 if self.tools.is_empty() {
