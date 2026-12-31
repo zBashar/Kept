@@ -118,4 +118,19 @@ if ($Part -eq "looks" -or $Part -eq "arabic") {
   foreach ($s in "Liquid Glass", "Frosted", "Kashkool", "Linux", "Aero", "Clear") { Open (@("kit_style=$s", "kit_style_dark=$(if ($s -in 'Aero', 'Kashkool') { 0 } else { 1 })", "view=96`t0`t0`t0") + $also); Keys "cups" 700; Keys "%p" 1500; Shot "style-$($s.ToLower().Replace(' ', '-'))"; Keys "%p" 500; Right (X 420) 600; Shot "style-$($s.ToLower().Replace(' ', '-'))-menu"; Keys "{ESC}" 400 }
   Alive "at the end"
 }
+if ($Part -eq "large") {
+  # The largest text, dark, in both languages: every window and menu again, where words run out of room first.
+  foreach ($l in "", "ar") {
+    function X($x) { if ($l) { 1010 - $x } else { $x } }; $t = if ($l) { "ar" } else { "en" }; $also = @("kit_style=Windows", "kit_style_dark=1", "text=150", "language=$(if ($l) { 'ar' } else { 'en' })", $details)
+    Open $also; Shot "$t-details"; Right (X 520) 330; Shot "$t-menu-file"; Keys "{ESC}" 500; Right (X 520) 620; Shot "$t-menu-empty"; Keys "{ESC}" 400
+    Keys "^," 1500; Shot "$t-settings"; foreach ($i in 1..4) { if ($i -eq 1) { Keys "{TAB}" 200 }; Keys $(if ($l) { "{LEFT}" } else { "{RIGHT}" }) 200; Keys "{ENTER}" 900; Shot "$t-settings-$($i + 1)" }; Keys "{ESC}" 400; Keys "{ESC}" 700
+    Keys "clients" 900; Keys "%{ENTER}" 1800; Shot "$t-properties"; Keys "{ESC}" 600; Keys "poster" 1200; Keys "{F2}" 600; Shot "$t-rename"; Keys "{ESC}" 500; Keys "+{DEL}" 1500; Shot "$t-delete-for-good"; Keys "{ESC}" 700; Keys "{ESC}" 700; Check (Test-Path "$work\Poster A2.png") "Esc deletes nothing"
+    Paste "$other\Clients\New one.txt"; Paste "$other\Clients\New one.txt"; Shot "$t-replace"; Keys "{ESC}" 700; Keys "{ESC}" 700
+    Keys "%p" 1200; Keys "cups" 1500; Shot "$t-side"; Keys "%p" 700; Keys "^+2" 1200; Shot "$t-icons"; Keys "^+6" 700
+    [M]::SetWindowPos($script:h, [IntPtr]::Zero, 0, 0, 560, 620, 0x14) | Out-Null; Start-Sleep 1; Shot "$t-narrow"; Keys "^," 1500; Shot "$t-narrow-settings"; Keys "{ESC}" 700; Alive "$t large"
+    Open $also "::pc"; Shot "$t-pc"
+    Open $also "shell:RecycleBinFolder"; Shot "$t-bin"
+    Remove-Item "$work\New one*.txt" -ErrorAction SilentlyContinue
+  }
+}
 "$fails failed"; exit 0

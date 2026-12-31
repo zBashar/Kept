@@ -142,7 +142,11 @@ fn answer(stream: TcpStream, told: &Told, paths: &[String], folder: &str, word: 
             let (file, name, made) = if is_folder(path) {
                 let zip = join(&crate::shell::fresh_temp(), &format!("{}.zip", leaf(path)));
                 std::fs::create_dir_all(parent(&zip))?;
-                crate::archive::zip(&[path.clone()], &zip, || !told.stop.load(Ordering::Relaxed))?;
+                if crate::archive::zip(&[path.clone()], &zip, || !told.stop.load(Ordering::Relaxed)).is_err() {
+                    _ = std::fs::remove_file(crate::archive::open_path(&zip));
+                    let why = if arabic { "تعذّر ضغط هذا المجلد: أحد ملفاته يستخدمه برنامج آخر، أو لا توجد مساحة كافية على الحاسوب." } else { "This folder could not be packed: another program is using one of its files, or the PC has no room left." };
+                    return reply(&mut to, "500 Internal Server Error", "text/plain; charset=utf-8", why.as_bytes());
+                }
                 (zip.clone(), format!("{}.zip", leaf(path)), Some(zip))
             } else {
                 (path.clone(), leaf(path).to_string(), None)

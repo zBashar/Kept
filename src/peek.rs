@@ -187,6 +187,7 @@ impl Window {
             }
         }
         if !item.folder() && is_words(&item.name) && !item.in_cloud() {
+            r = if self.looking { rect(r.l, r.t, r.r, r.b - 14.) } else { r }; // the small "i" stands below the frame
             self.paint_words(path, item, r);
             return Default::default();
         }

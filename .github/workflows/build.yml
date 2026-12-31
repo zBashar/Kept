@@ -121,7 +121,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [files, looks, arabic]
+        part: [files, looks, arabic, large]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
