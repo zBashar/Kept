@@ -149,7 +149,7 @@ impl Pen<'_> {
     }
 
     fn heading(&mut self, text: &str) {
-        self.y += 8.;
+        self.y += 8. * self.w.canvas.large.get();
         self.reads(text, "", rect(self.l, self.y, self.r, self.y + 22.));
         self.w.canvas.text(&self.w.look.titled(text), rect(self.l, self.y, self.r, self.y + 22.), Font::Strong, self.w.look.text);
         self.y += 30.;
@@ -158,13 +158,14 @@ impl Pen<'_> {
     /// The name of a setting and one line on what it does. Answers how tall the two were.
     fn words(&self, title: &str, about: &str, right: f32) -> f32 {
         let (c, look) = (&self.w.canvas, &self.w.look);
-        c.text(title, rect(self.l, self.y, right, self.y + 20.), Font::Body, look.text);
+        let line = 20. * c.large.get();
+        c.text(title, rect(self.l, self.y, right, self.y + line), Font::Body, look.text);
         if about.is_empty() {
-            return 22.;
+            return line + 2.;
         }
         let tall = c.tall(about, Font::Small, right - self.l).max(16.);
-        c.text_in(about, rect(self.l, self.y + 21., right, self.y + 22. + tall), Font::Small, look.dim, Align::Left, true);
-        25. + tall
+        c.text_in(about, rect(self.l, self.y + line + 1., right, self.y + line + 2. + tall), Font::Small, look.dim, Align::Left, true);
+        line + 5. + tall
     }
 
     fn toggle(&mut self, id: usize, title: &str, about: &str, on: bool) {
@@ -240,7 +241,7 @@ impl Pen<'_> {
         c.fill(sample, look.accent, look.radius);
         c.stroke(sample, look.accent_edge, look.radius, 1.);
         c.text_in(&format!("#{now:06X}"), sample, Font::Body, look.on_accent, Align::Center, false);
-        c.text(tr("Words in this colour"), rect(x, round.t + 38., self.r, round.t + 58.), Font::Small, look.accent_text);
+        c.text(tr("Words in this colour"), rect(x, round.t + 36., self.r, round.t + 60.), Font::Small, look.accent_text);
         // Lighter and darker.
         let bar = rect(x, round.t + 76., self.r, round.t + 88.);
         let steps = 24;
@@ -268,7 +269,7 @@ impl Pen<'_> {
         let (c, look) = (&self.w.canvas, &self.w.look);
         self.reads(title, about, rect(self.l, self.y, self.r, self.y + 20.));
         self.y += self.words(title, about, self.r) + 6.;
-        let gap = 8.;
+        let (gap, tile) = (8., 56. + 18. * c.large.get());
         // Up to five stand on one line, up to twelve on two and more on three, so that each stays large enough to tell apart.
         let each = if first == MADE { 4 } else { names.len().div_ceil(match names.len() {
             0..=5 => 1,
@@ -278,7 +279,7 @@ impl Pen<'_> {
         let wide = ((self.r - self.l + gap) / each as f32 - gap).floor();
         for (i, name) in names.iter().enumerate() {
             if i > 0 && i % each == 0 {
-                self.y += 74. + 8.;
+                self.y += tile + 8.;
             }
             let x = self.l + (i % each) as f32 * (wide + gap);
             let r = rect(x, self.y, x + wide, self.y + 52.);
@@ -295,11 +296,11 @@ impl Pen<'_> {
             }
             c.stroke(r, if on { look.accent } else if pointed { look.text } else if over { look.dim } else { look.field_line }, round, if on || pointed { 2. } else { 1. });
             let name = &if on { format!("✓ {name}") } else { name.to_string() };
-            c.text_in(name, rect(x - 4., self.y + 56., x + wide + 4., self.y + 74.), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
-            self.w.add(Hot::Set, rect(x, self.y, x + wide, self.y + 74.), first + i, "");
-            self.part(first + i, Kind::Option, names[i], title, now == Some(i), rect(x, self.y, x + wide, self.y + 74.));
+            c.text_in(name, rect(x - 4., self.y + 56., x + wide + 4., self.y + tile), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
+            self.w.add(Hot::Set, rect(x, self.y, x + wide, self.y + tile), first + i, "");
+            self.part(first + i, Kind::Option, names[i], title, now == Some(i), rect(x, self.y, x + wide, self.y + tile));
         }
-        self.y += 74. + 14.;
+        self.y += tile + 14.;
     }
 
     /// Something to do, as a button below its words.
@@ -416,7 +417,8 @@ impl Window {
     /// In a small window they take all of it.
     fn sheet_wide(&self) -> f32 {
         let all = self.width - 2. * self.sheet_gap();
-        if all < WIDE + 60. { all } else { WIDE }
+        let wide = WIDE * (1. + (self.canvas.large.get() - 1.) * 0.6);
+        if all < wide + 60. { all } else { wide }
     }
 
     /// How high the head and the foot stand. In a very low window the names of the pages take the place of the title,

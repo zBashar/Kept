@@ -16,7 +16,7 @@ public static class M {
   // As "Safely remove hardware" does it. Empty when the drive was let go.
   public static string Eject(string id) {
     uint node; int e = CM_Locate_DevNodeW(out node, id, 0); if (e != 0) return "not found " + e;
-    int type; var name = new StringBuilder(260); e = CM_Query_And_Remove_SubTreeW(node, out type, name, 260, 2); return e == 0 ? "" : "error " + e + ", held by kind " + type + " " + name;
+    int type; var name = new StringBuilder(260); e = CM_Query_And_Remove_SubTreeW(node, out type, name, 260, 1); return e == 0 ? "" : "error " + e + ", held by kind " + type + " " + name;
   }
 }
 "@
@@ -30,13 +30,20 @@ function Shot($name) {
 }
 function Until($what, $for = 10) { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.Elapsed.TotalSeconds -lt $for) { if (& $what) { return $true }; Start-Sleep -Milliseconds 300 }; $false }
 function Part($lines) { Set-Content C:\part.txt $lines; diskpart /s C:\part.txt | Out-Null }
-function Plug { Part "select vdisk file=$vhd", "attach vdisk"; if (-not (Until { Test-Path V:\ } 15)) { "the drive did not come" } }
+function Plug {
+  Part "select vdisk file=$vhd", "attach vdisk"; pnputil /scan-devices | Out-Null
+  if (-not (Until { Test-Path V:\ } 4)) {
+    # Windows Server gives a new drive no letter by itself.
+    $d = Get-Disk | Where-Object { $_.FriendlyName -like "*Virtual Disk*" -and $_.Size -lt 2GB }; "disk: $($d.Number) $($d.OperationalStatus) offline $($d.IsOffline)"; $d | Set-Disk -IsOffline $false; $d | Set-Disk -IsReadOnly $false
+    $d | Get-Partition | Where-Object { $_.Size -gt 100MB } | Set-Partition -NewDriveLetter V
+  }
+  if (-not (Until { Test-Path V:\ } 15)) { "the drive did not come" } }
 function Pull { Part "select vdisk file=$vhd", "detach vdisk" }
 function Eject {
   $id = (Get-CimInstance Win32_DiskDrive | Where-Object { $_.Model -like "*Virtual Disk*" -and $_.Size -lt 2GB } | Select-Object -First 1).PNPDeviceID
   foreach ($i in 1..4) { $why = [M]::Eject($id); if (-not $why) { return "" }; Start-Sleep 1 }; $why
 }
-function Alive($what) { $script:p.Refresh(); Check (-not $script:p.HasExited -and -not [M]::IsHungAppWindow($script:h)) "alive: $what" }
+function Alive($what) { $script:p.Refresh(); $gone = $script:p.HasExited; $hung = [M]::IsHungAppWindow($script:h); Check (-not $gone -and -not $hung) "alive: $what (gone $gone $(if ($gone) { $script:p.ExitCode }), hung $hung, window $($script:h))" }
 function Open($where) {
   Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1; $data = "$env:LOCALAPPDATA\Kept"; New-Item -ItemType Directory -Force $data | Out-Null
   [IO.File]::WriteAllLines("$data\settings.txt", [string[]]@("seen=1", "offered=1", "chosen=1", "extensions=1", "kit_style=Windows"))
@@ -58,7 +65,7 @@ $free = Eject; if ($free) { "this PC does not let the drive go even without Kept
 Open C:\Studio; Start-Sleep 6; $why = Eject; Check (-not $why) "a drive that is not open in Kept is ejected $why"; Pull; Start-Sleep 7; Plug
 Open "V:\Shoots"; Shot "open"; $why = Eject; Check (-not $why) "a drive that is open in Kept is ejected $why"; Start-Sleep 2; Alive "after that"; Shot "ejected"; Pull; Start-Sleep 7
 
-Open "::pc"; Check (Until { [bool](Found "brief") } 90) "the names of this PC are there"; Check (-not (Found "zebrafilm")) "a drive that is not there has nothing to find"
+Open "::pc"; Check (Until { [bool](Found "Brief") } 90) "the names of this PC are there"; Check (-not (Found "zebrafilm")) "a drive that is not there has nothing to find"
 Plug; $there = Until { [bool](Found "zebrafilm") } 60; Check $there "a drive that was plugged in later is searched"; Shot "found"
 Set-Content V:\Shoots\heronfilm.txt "x"; Check (Until { [bool](Found "heronfilm") } 20) "and what is new on it"
 Pull; Start-Sleep 7; Check (-not (Found "zebrafilm")) "pulled out, its files are gone from the search"; Alive "after the drive was pulled out"; Shot "gone"

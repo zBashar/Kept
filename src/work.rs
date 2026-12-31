@@ -566,7 +566,7 @@ fn settle(ops: Vec<Op>, ticket: &Ticket, skipped: &mut bool) -> Option<Vec<Op>> 
             _ => {
                 let (new, old) = (about(&op.from), about(&target));
                 let line = |(size, time): (u64, u64), newer: bool| {
-                    let mut s = if whole { date_text(time) } else { format!("{}  \u{00B7}  {}", size_text(size), date_text(time)) };
+                    let mut s = if whole { date_text(time) } else { format!("{}  \u{00B7}  \u{200E}{}", size_text(size), date_text(time)) };
                     if newer {
                         s += &format!("  \u{00B7}  {}", tr("newer"));
                     }

@@ -24,6 +24,8 @@ pub struct Grid {
     /// Of the files themselves, without the column titles.
     pub area: Rect,
     pub columns: usize,
+    /// How much larger than usual the letters are.
+    pub large: f32,
     pub left: f32,
     pub width: f32,
     pub height: f32,
@@ -148,13 +150,14 @@ impl Grid {
         let titled = details && !narrow && w.fold.get().foot < 0.5;
         let area = rect(left + beside, top + if titled { HEADER } else { 1. }, right.max(left + beside + 60.), (w.height - foot - w.pick_tall()).max(top + 60.));
         let (space, count) = (area.w(), t.items.len());
-        let mut g = Grid { area, columns: 1, details, beside, above, narrow, titled, ..Default::default() };
+        let large = w.canvas.large.get();
+        let mut g = Grid { large, area, columns: 1, details, beside, above, narrow, titled, ..Default::default() };
         if details {
             (g.width, g.height, g.left, g.top) = (space - 16., w.look.row, 6., 4.);
         } else if compact {
             // As many columns as fit whole, with the room shared among them.
             g.compact = true;
-            let fit = (((space - 16.) / NAME_CELL) as usize).max(1);
+            let fit = (((space - 16.) / (NAME_CELL * large)) as usize).max(1);
             (g.width, g.height, g.left, g.top) = ((space - 16.) / fit as f32, w.look.row, 6., 4.);
             g.columns = fit;
             if t.list() {
@@ -172,7 +175,7 @@ impl Grid {
                 icons = ICONS.into_iter().rev().find(|&s| s <= room).unwrap_or(ICONS[0]).min(icons);
             }
             g.icon = icons;
-            (g.width, g.height) = if t.drives() { (270., 80.) } else { ((icons + 28.).max(96.), icons + 64.) };
+            (g.width, g.height) = if t.drives() { (270. * large, 80.) } else { ((icons + 28.).max(96.), icons + 64.) };
             g.columns = (((space - 24.) / g.width) as usize).max(1);
             if t.drives() {
                 g.width = g.width.min(space - 24.);
@@ -315,7 +318,8 @@ impl Grid {
         if self.narrow {
             return [left, right, right, right, right];
         }
-        let mut w = app().settings.columns;
+        // The widths are kept as they are with the usual letters.
+        let mut w = app().settings.columns.map(|w| w * self.large.max(1.));
         for least in [1, 0, 2] {
             if self.width - w.iter().sum::<f32>() < 220. {
                 w[least] = 0.; // the name matters most, then size, date and type

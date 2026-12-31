@@ -817,7 +817,7 @@ impl Window {
             Hot::Place if self.places[hot.index].quick => (self.hold, self.grab) = (Hold::Place, at.y),
             Hot::PlaceEdge => (self.hold, self.grab) = (Hold::Sidebar, at.x - self.sidebar),
             Hot::PaneEdge => (self.hold, self.grab) = (Hold::Pane, at.x + self.pane_wide()),
-            Hot::ColumnEdge => (self.hold, self.grab) = (Hold::Column, at.x + app().settings.columns[hot.index]),
+            Hot::ColumnEdge => (self.hold, self.grab) = (Hold::Column, at.x + app().settings.columns[hot.index] * self.canvas.large.get()),
             Hot::Scroll => {
                 (self.hold, self.grab, self.jumped) = (Hold::Scroll, if self.tab().aside() { at.x } else { at.y }, false);
                 self.marquee.t = self.tab().scroll;
@@ -918,7 +918,7 @@ impl Window {
             }
             Hold::Sidebar => self.sidebar = (at.x - self.grab).clamp(140., 480f32.min(self.width * 0.5)),
             Hold::Pane => self.pane = (self.grab - at.x).clamp(200., 640f32.min(self.width * 0.5)),
-            Hold::Column => app().settings.columns[self.pressed_zone.index] = (self.grab - at.x).clamp(60., 400.),
+            Hold::Column => app().settings.columns[self.pressed_zone.index] = ((self.grab - at.x) / self.canvas.large.get()).clamp(60., 400.),
             Hold::Scroll => {
                 let (start, room, size) = g.thumb();
                 let (room, all, now) = (room.max(1.), most.max(1.), if g.aside { at.x } else { at.y });

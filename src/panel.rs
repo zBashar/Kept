@@ -461,7 +461,7 @@ fn draw() {
         let was = p.size;
         let height = p.height();
         let scale = p.canvas.scale();
-        let size = ((WIDTH * scale).round() as i32, (height * scale).round() as i32);
+        let size = ((p.wide() * scale).round() as i32, (height * scale).round() as i32);
         p.size = size;
         let asks = all().iter().find(|o| matches!(o.question, Some((_, Reply::Waits | Reply::Calls(_))))).map(|o| (o.id, o.begun));
         let asks = asks.filter(|a| p.fronted != a.0);
@@ -631,17 +631,30 @@ impl Panel {
         }
     }
 
+    /// How wide it is, with larger letters wider.
+    fn wide(&self) -> f32 {
+        WIDTH * (1. + (self.canvas.large.get() - 1.) * 0.4)
+    }
+    /// Where the values of Properties begin, beside their names.
+    fn beside(&self) -> f32 {
+        FACT * self.canvas.large.get()
+    }
+    /// One of the two files that have the same name: two lines.
+    fn file_row(&self) -> f32 {
+        44. * self.canvas.large.get()
+    }
+
     /// What one piece of work needs. The numbers are the same as in `paint`.
     fn tall(&self, o: &One, open: bool) -> f32 {
         let c = &self.canvas;
         let Some((q, _)) = o.question.as_ref().filter(|_| open) else { return PAD + BUTTON + 4. + 20. + 12. + 6. + 10. + 18. + PAD };
-        let wide = WIDTH - 2. * PAD;
+        let wide = self.wide() - 2. * PAD;
         let mut y = PAD + c.tall(&q.title, Font::Title, wide - BUTTON - 8.).max(BUTTON);
         if !q.text.is_empty() {
             y += 6. + c.tall(&q.text, Font::Body, wide);
         }
         if !q.files.is_empty() {
-            y += 12. + q.files.len() as f32 * 52. - 8.;
+            y += 12. + q.files.len() as f32 * (self.file_row() + 8.) - 8.;
         }
         if !q.facts.is_empty() {
             y += 12. + q.facts.iter().map(|f| self.fact(f) + 8.).sum::<f32>() - 8.;
@@ -653,11 +666,11 @@ impl Panel {
     }
 
     fn fact(&self, f: &(String, String)) -> f32 {
-        self.canvas.tall(&f.1, Font::Body, WIDTH - 2. * PAD - FACT).max(20.)
+        self.canvas.tall(&f.1, Font::Body, self.wide() - 2. * PAD - self.beside()).max(20.)
     }
 
     fn stacked(&self, q: &Question) -> bool {
-        q.buttons.iter().map(|b| self.broad(b) + 8.).sum::<f32>() - 8. > WIDTH - 2. * PAD
+        q.buttons.iter().map(|b| self.broad(b) + 8.).sum::<f32>() - 8. > self.wide() - 2. * PAD
     }
 
     fn broad(&self, words: &str) -> f32 {
@@ -695,11 +708,11 @@ impl Panel {
         }
         self.zones.clear();
         let mut list = all();
-        self.canvas.mirror(arabic(), WIDTH);
+        self.canvas.mirror(arabic(), self.wide());
         if !self.canvas.begin(self.ground()) {
             return None;
         }
-        let whole = rect(0., 0., WIDTH, self.size.1 as f32 / self.canvas.scale());
+        let whole = rect(0., 0., self.wide(), self.size.1 as f32 / self.canvas.scale());
         if self.look.grain > 0. {
             self.canvas.grain(whole, self.look.grain);
         }
@@ -708,7 +721,7 @@ impl Panel {
         for (i, which) in order(&list).into_iter().enumerate() {
             let o = &mut list[which];
             if i > 0 {
-                self.canvas.fill(rect(PAD, y, WIDTH - PAD, y + 1.), self.look.line, 0.);
+                self.canvas.fill(rect(PAD, y, self.wide() - PAD, y + 1.), self.look.line, 0.);
                 y += 1.;
             }
             let share = o.share();
@@ -719,7 +732,7 @@ impl Panel {
                 None => format!("{}% \u{2013} {}", (share * 100.).floor(), o.title),
             });
             let tall = self.tall(o, i == 0);
-            let r = rect(PAD, y + PAD, WIDTH - PAD, y + tall - PAD);
+            let r = rect(PAD, y + PAD, self.wide() - PAD, y + tall - PAD);
             if o.question.is_some() && i == 0 { self.paint_question(o, r) } else { self.paint_work(o, r, i == 0) }
             y += tall;
         }
@@ -778,13 +791,14 @@ impl Panel {
             }
             if !q.files.is_empty() {
                 y += 12.;
+                let high = self.file_row();
                 for (name, about) in &q.files {
-                    let row = rect(r.l, y, r.r, y + 44.);
+                    let row = rect(r.l, y, r.r, y + high);
                     c.fill(row, look.field, look.radius);
                     c.stroke(row, look.field_line, look.radius, 1.);
-                    c.text(name, rect(row.l + 12., y + 4., row.r - 12., y + 24.), Font::Body, look.text);
-                    c.text(about, rect(row.l + 12., y + 22., row.r - 12., y + 40.), Font::Small, look.dim);
-                    y += 52.;
+                    c.text(name, rect(row.l + 12., y + high * 0.09, row.r - 12., y + high * 0.55), Font::Body, look.text);
+                    c.text(about, rect(row.l + 12., y + high * 0.5, row.r - 12., y + high * 0.91), Font::Small, look.dim);
+                    y += high + 8.;
                 }
                 y -= 8.;
             }
@@ -794,8 +808,8 @@ impl Panel {
             for f in &q.facts {
                 let tall = self.fact(f);
                 let (c, look) = (&self.canvas, &self.look);
-                c.text(&f.0, rect(r.l, y, r.l + FACT - 8., y + 20.), Font::Body, look.dim);
-                c.text_in(&f.1, rect(r.l + FACT, y, r.r, y + tall + 2.), Font::Body, look.text, Align::Left, true);
+                c.text(&f.0, rect(r.l, y, r.l + self.beside() - 8., y + 20.), Font::Body, look.dim);
+                c.text_in(&f.1, rect(r.l + self.beside(), y, r.r, y + tall + 2.), Font::Body, look.text, Align::Left, true);
                 y += tall + 8.;
             }
             y -= 8.;

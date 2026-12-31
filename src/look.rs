@@ -599,6 +599,8 @@ enum Surface {
 }
 
 pub struct Canvas {
+    /// How much larger than usual the letters are, 1 for usual and smaller ones: what has a fixed height grows with it.
+    pub large: Cell<f32>,
     window: HWND,
     dpi: Cell<f32>,
     composed: Cell<bool>,
@@ -719,6 +721,7 @@ impl Canvas {
                 hurry: Cell::new(false),
                 factory,
                 write,
+                large: Cell::new(1.),
                 fonts: RefCell::default(),
                 icon_font,
                 icons: RefCell::default(),
@@ -747,6 +750,7 @@ impl Canvas {
 
     pub fn set_fonts(&self, theme: &Theme) -> Result<()> {
         let own = theme.font.as_str();
+        self.large.set(theme.text.max(1.));
         // Every style has its own letters: how heavy they are, and whether all of them are equally wide.
         let style = theme.kit.style();
         let weight = |w: u16| DWRITE_FONT_WEIGHT(w as i32);
@@ -1169,7 +1173,14 @@ impl Canvas {
         if text.is_empty() || r.w() <= 0. {
             return;
         }
-        let r = self.flip(r);
+        let mut r = self.flip(r);
+        // With larger letters a line needs more than the room it was given: it grows from its middle, so that no letter
+        // loses its foot.
+        let line = 1.45 * self.large.get() * if font == Font::Title { crate::rules::text::TITLE } else if font == Font::Small { crate::rules::text::SMALL } else { crate::rules::text::BODY };
+        if !wrap && self.large.get() > 1. && r.h() < line {
+            let more = (line - r.h()) / 2.;
+            (r.t, r.b) = (r.t - more, r.b + more);
+        }
         // In Arabic the window is mirrored, so what was on the left is on the right. A text without any Arabic in it,
         // such as an English file name or a size, is still written from left to right.
         let mirrored = self.rtl.get();
