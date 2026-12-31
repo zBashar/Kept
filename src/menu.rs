@@ -905,6 +905,9 @@ impl Menu {
             c.rim(all, corner::CARD, look.dark);
         } else if look.linux || look.kashkool || look.bare {
             c.stroke(all, look.panel_line, look.round(8.), look.edge);
+        } else if !c.edged() {
+            // Where Windows puts no line around it, it has one of its own: it would lie white on white over the files.
+            c.stroke(all, if look.panel_line.a > 0.1 { look.panel_line } else { look.field_line }, 0., 1.);
         }
         if !c.end() || c.leaving() {
             unsafe { _ = InvalidateRect(Some(l.pane.h), None, false) }

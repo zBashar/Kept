@@ -750,6 +750,17 @@ impl Canvas {
     pub fn scale(&self) -> f32 {
         self.dpi.get() / 96.
     }
+    /// Whether Windows puts a line, round corners and a shadow around menus and small windows. Windows 10 does not, nor
+    /// any Windows without a graphics card, as over a remote desktop or in a virtual machine.
+    pub fn edged(&self) -> bool {
+        static NEW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let new = *NEW.get_or_init(|| crate::switch::read_machine("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "CurrentBuildNumber").and_then(|b| b.parse::<u32>().ok()).is_some_and(|b| b >= 22000));
+        new && match &*self.surface.borrow() {
+            Surface::Composed(c) => unsafe { c.pace.GetAdapter().and_then(|a| a.GetDesc()).is_ok_and(|d| d.VendorId != 0x1414) }, // Microsoft's own drawing
+            _ => false,
+        }
+    }
+
     pub fn glass(&self) -> bool {
         self.composed.get()
     }

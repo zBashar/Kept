@@ -728,6 +728,9 @@ impl Panel {
             c.rim(whole, crate::rules::corner::CARD, look.dark);
         } else if look.linux || look.kashkool || look.bare {
             c.stroke(whole, look.panel_line, look.round(8.), look.edge);
+        } else if !c.edged() {
+            // Where Windows puts no line around it, it has one of its own: it would lie white on white over the files.
+            c.stroke(whole, if look.panel_line.a > 0.1 { look.panel_line } else { look.field_line }, 0., 1.);
         }
         c.end();
         title

@@ -36,6 +36,14 @@ pub fn read(key: &str, name: &str) -> Option<String> {
     (got == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&value[..(size as usize / 2).saturating_sub(1)]))
 }
 
+/// The same from the part of the registry that belongs to the whole PC.
+pub fn read_machine(key: &str, name: &str) -> Option<String> {
+    let mut value = [0u16; 256];
+    let mut size = 512;
+    let got = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(value.as_mut_ptr() as *mut _), Some(&mut size)) };
+    (got == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&value[..(size as usize / 2).saturating_sub(1)]))
+}
+
 fn write(key: &str, name: &str, value: &str) -> bool {
     let units: Vec<u16> = value.encode_utf16().chain([0]).collect();
     unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), REG_SZ.0, Some(units.as_ptr() as *const _), units.len() as u32 * 2) == ERROR_SUCCESS }
