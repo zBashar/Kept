@@ -378,8 +378,9 @@ const SLIDE_TAB: usize = 100_000;
 pub(crate) const SLIDE_PLACE: usize = 10_000_000;
 pub(crate) const SLIDE_PANE: usize = 9001;
 const SLIDE_LOOK: usize = 9002;
+/// Three numbers from here on.
 const SLIDE_FOLD: usize = 9010;
-pub(crate) const SLIDE_UNDER: usize = 9011;
+pub(crate) const SLIDE_UNDER: usize = 9015;
 const SLIDE_STAGE: usize = 9003;
 
 thread_local! {

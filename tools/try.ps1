@@ -412,9 +412,10 @@ foreach ($kind in "white", "black", "busy") {
 # Clear over a page of words: a ground of its own as soon as a window lies under Kept, and none over the desktop.
 foreach ($dark in 1, 0) {
   Look "clear-desktop-$dark" "kit_style=Clear", "kit_style_dark=$dark", "seen=1"
+  (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
   $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh(); $h = $q.MainWindowHandle; $at = [W]::Place($h)
   # A strip at the foot of the window, where nothing is written: how far its colours are from the ground of the style.
-  function Strip { $b = New-Object Drawing.Bitmap 200, 12; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($at[0] + 420, $at[1] + $at[3] - 16, 0, 0, $b.Size); $g.Dispose(); $most = 0; foreach ($x in 0..199) { foreach ($y in 0..11) { $c = $b.GetPixel($x, $y); $v = ($c.R + $c.G + $c.B) / 3; if (-not $dark) { $v = 255 - $v }; $most = [Math]::Max($most, $v) } }; [int]$most }
+  function Strip { $b = New-Object Drawing.Bitmap 200, 12; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($at[0] + 420, $at[3] - 34, 0, 0, $b.Size); $g.Dispose(); $most = 0; foreach ($x in 0..199) { foreach ($y in 0..11) { $c = $b.GetPixel($x, $y); $v = ($c.R + $c.G + $c.B) / 3; if (-not $dark) { $v = 255 - $v }; $most = [Math]::Max($most, $v) } }; [int]$most }
   $free = Strip; $ground = Ground $(if ($dark) { "white" } else { "black" }); Start-Sleep 5; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2; $over = Strip; Shot "clear-over-$dark"
   Stop-Process $ground.Id -Force; Start-Sleep 2; $again = Strip; Shot "clear-again-$dark"
   Check ($over -le 45) "Clear, dark ${dark}: nothing behind can be read over another window ($over of 255 show through)"
