@@ -659,7 +659,7 @@ Check ([St]::IsWindowVisible($d) -and $at.Left -gt -5000 -and -not [St]::Veiled(
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 $meant += (Flashes) - $before
 # Several files at once, a name typed, a pattern typed, and a folder.
-Ask "several"; Shot "kinds-several"; "LISTED $(Listed)"; Check ((Listed) -eq "4 of 8 [sub|away.lnk|c.png|d.jpg]") "a window for opening shows only its kind of file: $(Listed)"; Keys "c" 700; Keys "+{DOWN}" 700; Shot "kinds-two"; Keys "{ENTER}" 4000; "ASKED $(Said)"
+Ask "several"; Shot "kinds-several"; "LISTED $(Listed)"; Check ((Listed) -eq "4 of 8 [sub|away.lnk|c.png|d.jpg]") "a window for opening shows only its kind of file: $(Listed)"; Keys "c" 700; Shot "kinds-typing"; Keys "{DOWN}" 500; Keys "+{DOWN}" 700; Shot "kinds-two"; Keys "{ENTER}" 4000; "ASKED $(Said)"
 Check ((Said) -eq "2 [$kinds\c.png|$kinds\d.jpg]") "two files chosen in Kept both go to the program: $(Said)"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 # What is typed in the name: a pattern, a folder to go to, and a whole path. And a search in the window.
@@ -668,7 +668,14 @@ function Name($text) { Click ($r.Left + 300) ($r.Bottom - 53) 500; Keys "^a" 300
 Keys "^f" 800; Keys "kept no such" 200; Keys "^a" 200; Keys "b.pdf" 3000; Shot "kinds-search"; "LISTED $(Listed)"; Check ((Listed) -like "0 of *") "a search in the window leaves out the other kinds too: $(Listed)"; Keys "{ESC}" 1500
 Name "*.ai"; "LISTED $(Listed)"; Check ((Listed) -eq "3 of 8 [sub|a.ai|away.lnk]") "a pattern typed as the name shows only what fits it: $(Listed)"
 Name "sub"; "LISTED $(Listed)"; Shot "kinds-typed-folder"; Check ((Small) -and (Listed) -like "0 of 0*") "a folder typed as the name is gone to"
+Name "$kinds"; Keys "^a" 200; Keys "not there{ENTER}" 1500; Shot "kinds-missing"; Check ((Small) -and -not (Said)) "a name that is not there: Kept's window stays and says so"
+Keys "^a{DEL}" 300; Keys "{ENTER}" 1500; Check ((Small) -and -not (Said)) "Enter with no name does nothing"
 Name "$kinds\c.png"; Start-Sleep 2; "ASKED $(Said)"; Check ((Said) -eq "1 [$kinds\c.png]") "a whole path typed as the name goes to the program: $(Said)"
+Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+# From the keyboard alone, right after the window came: a path in quotation marks, and a name without its ending.
+Ask "several"; Set-Clipboard "`"$kinds\d.jpg`""; Keys "^v" 700; Shot "kinds-pasted"; Keys "{ENTER}" 4000; Check ((Said) -eq "1 [$kinds\d.jpg]") "a path pasted at once goes to the program: $(Said)"
+Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+Ask "several"; Keys "c" 300; Keys "{ENTER}" 4000; Check ((Said) -eq "1 [$kinds\c.png]") "the beginning of a name and Enter are enough: $(Said)"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 Remove-Item "$kinds\c.png", "$kinds\d.jpg"; Ask "several"; Remove-Item "$kinds\sub", "$kinds\away.lnk" -Recurse; Start-Sleep 2; Shot "kinds-none"; "LISTED $(Listed)"; Keys "{ESC}" 2500; New-Item -ItemType Directory "$kinds\sub" | Out-Null; Check ((Said) -like "closed:*") "Esc cancels"
 Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2

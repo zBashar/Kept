@@ -407,9 +407,14 @@ impl Window {
         match key {
             VK_ESCAPE => {
                 match which {
+                    // The name has the caret from the start: Esc leaves the window, as in the one of Windows.
+                    Which::Save => {
+                        self.answer_pick(None);
+                        return true;
+                    }
                     Which::Rename => return self.end_rename(false) == (),
                     Which::Search => self.clear_search(),
-                    Which::Address | Which::Save | Which::Extra | Which::Sample => {}
+                    Which::Address | Which::Extra | Which::Sample => {}
                     Which::Key if self.asking.is_some() => self.end_ask(),
                     Which::Key => self.pdf_key.set("", false),
                 }
@@ -423,7 +428,7 @@ impl Window {
                         self.redraw();
                     }
                     Which::Rename => self.end_rename(true),
-                    Which::Save => self.answer_save(),
+                    Which::Save => self.pick_button(),
                     Which::Extra | Which::Sample => self.focus(None),
                     Which::Key => self.unlock(),
                     Which::Search => {
@@ -457,6 +462,21 @@ impl Window {
                     }
                 }
                 return true;
+            }
+            // From the name of a file to open the arrows walk through the files, as if the list had been in front.
+            VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR if which == Which::Save && self.pick.as_ref().is_some_and(|p| !p.save) => {
+                self.focus(None);
+                // What was typed so far says where among them.
+                let typed = fold(self.save_name.text().trim());
+                if !typed.is_empty()
+                    && self.pick.as_ref().is_some_and(|p| fold(&p.named) != typed)
+                    && let Some(at) = self.tab().items.iter().position(|i| fold(&i.name).starts_with(&typed))
+                {
+                    self.select_only(at);
+                    self.reveal(at);
+                    return true;
+                }
+                return self.list_key(key, false, down(VK_SHIFT));
             }
             VK_DOWN if which == Which::Search => {
                 self.focus(None);
@@ -497,6 +517,13 @@ impl Window {
                 (VK_D, false) => self.duplicate(),
                 (VK_C, false) => self.copy_files(false),
                 (VK_X, false) => self.copy_files(true),
+                // A copied path is meant for the name.
+                (VK_V, false) if self.pick.is_some() && !shell::clipboard_has_files() => {
+                    self.focus(Some(Which::Save));
+                    self.save_name.select_all();
+                    self.save_name.paste();
+                    self.redraw();
+                }
                 (VK_V, false) => self.paste_files(),
                 (VK_INSERT, false) => self.copy_files(false),
                 // The folder opens in a tab of its own.
@@ -697,6 +724,11 @@ impl Window {
         if let Some(at) = (0..count).map(|i| (from + i) % count).find(|&i| fold(&t.items[i].name).starts_with(&want)) {
             self.select_only(at);
             self.reveal(at);
+        } else if self.pick.as_ref().is_some_and(|p| !p.save) {
+            // No file here begins like that: a program waits for a name, and it is being typed.
+            let begun = std::mem::take(&mut self.typed);
+            self.save_name.set(&begun, false);
+            self.focus(Some(Which::Save));
         }
     }
 

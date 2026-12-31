@@ -421,6 +421,9 @@ pub fn offer(dialog: HWND) {
             if let Some(p) = w.pick.as_mut() {
                 p.named = w.save_name.text();
             }
+            // A name can be typed or a path pasted at once. The arrows go to the files from there.
+            w.save_name.select_all();
+            w.focus(Some(Which::Save));
         }
         w.redraw();
         // The program's window is still being put together when it shows, and when it is done it takes the keyboard
@@ -975,8 +978,10 @@ impl Window {
             }
             [] => {
                 let folder = self.tab().path.clone();
-                if !folder.is_empty() {
+                if folders && !folder.is_empty() {
                     self.answer_pick(Some(&folder));
+                } else {
+                    self.focus(Some(Which::Save));
                 }
             }
         }
@@ -1030,11 +1035,34 @@ impl Window {
         if typed.is_empty() && !save {
             return self.pick_open();
         }
+        // Straight from the web, which the window of Windows can do by itself.
+        if !save && !folders && ["http://", "https://"].iter().any(|s| typed.get(..s.len()).is_some_and(|t| t.eq_ignore_ascii_case(s))) {
+            return self.hand_over(&typed);
+        }
+        if save && typed.rsplit(['\\', '/']).next().is_some_and(|n| n.contains(['?', '"', '<', '>', '|']) || n.char_indices().any(|(i, c)| c == ':' && (i != 1 || typed.len() > 2))) && !(typed.len() > 2 && typed.starts_with('"') && typed.ends_with('"')) {
+            return self.say(tr(crate::jobs::why_not("?")), false);
+        }
         if !typed.contains(['\\', '/']) && typed.contains(['*', '?']) && !folders {
             let only = crate::files::patterns(&typed).unwrap_or_default();
             return self.pick_show_only(only);
         }
         let whole = typed.contains(['\\', '/', ':', '%']) || typed == "..";
+        // "Poster" is enough for Poster.png, and so is the beginning of a name that only one has.
+        if !save && !whole && !typed.starts_with('"') && (folder.is_empty() || !exists(&join(&folder, &typed))) {
+            let low = typed.to_lowercase();
+            let t = self.tab();
+            let like = |fits: &dyn Fn(&str) -> bool| (0..t.items.len()).filter(|&i| fits(&t.items[i].name.to_lowercase())).collect::<Vec<_>>();
+            let found = [like(&|n| n == low), like(&|n| stem(n) == low), like(&|n| n.starts_with(&low))].into_iter().find(|l| !l.is_empty()).unwrap_or_default();
+            return match found[..] {
+                [one] => {
+                    self.focus(None);
+                    self.select_only(one);
+                    self.pick_open()
+                }
+                [] => self.say(&trf("{} is not there", &[&typed]), false),
+                _ => self.say(&trf("Several files begin with \"{}\". Type the whole name.", &[&typed]), false),
+            };
+        }
         if !whole && (folder.is_empty() || self.tab().packed || !self.tab().query.is_empty()) {
             return self.say(tr("Open the folder to save in first."), false);
         }
@@ -1051,6 +1079,9 @@ impl Window {
         // Several names in quotes: all of them, for a program that takes more than one.
         let quoted: Vec<&str> = typed.split('"').map(|p| p.trim()).filter(|p| !p.is_empty()).collect();
         if !save && typed.starts_with('"') && quoted.len() > 1 {
+            if let Some(gone) = quoted.iter().find(|n| !exists(&place(n))) {
+                return self.say(&trf("{} is not there", &[gone]), false);
+            }
             let all: Vec<String> = quoted.iter().map(|n| format!("\"{}\"", place(n))).collect();
             self.focus(None);
             return self.hand_over(&all.join(" "));
@@ -1064,7 +1095,8 @@ impl Window {
             let name = self.pick.as_ref().map(|p| p.named.clone()).filter(|_| save).unwrap_or_default();
             self.go(&path);
             self.save_name.set(&name, false);
-            return;
+            self.save_name.select(0, stem(&name).encode_utf16().count());
+            return self.focus(Some(Which::Save));
         }
         if !good_name(leaf(&path)) {
             self.focus(Some(Which::Save));
@@ -1076,6 +1108,9 @@ impl Window {
         if !is_folder(parent(&path)) {
             self.focus(Some(Which::Save));
             return self.say(&trf("{} is not there", &[parent(&path)]), false);
+        }
+        if !save && !exists(&path) {
+            return self.say(&trf("{} is not there", &[leaf(&path)]), false);
         }
         self.focus(None);
         self.hand_over(&path);

@@ -213,6 +213,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Esc closes this and ends the sharing", "مفتاح Esc يغلق هذه البطاقة وينهي المشاركة"),
     ("Your own shortcuts\u{2026}", "اختصاراتك الخاصة\u{2026}"),
     ("{} is not there", "{} غير موجود"),
+    ("Several files begin with \"{}\". Type the whole name.", "عدّة ملفات تبدأ بـ «{}». اكتب الاسم كاملًا."),
     ("Copy", "نسخ"),
     ("Hidden files", "الملفات المخفية"),
     ("Folder sizes", "أحجام المجلدات"),
