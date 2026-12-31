@@ -29,7 +29,14 @@ fn place(h: HWND) -> RECT {
 fn real(h: HWND) -> bool {
     unsafe {
         let style = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || style & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0) != 0 {
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || style & WS_EX_TRANSPARENT.0 != 0 {
+            return false;
+        }
+        let mut name = [0u16; 32];
+        let n = GetClassNameW(h, &mut name).max(0) as usize;
+        let name = String::from_utf16_lossy(&name[..n]);
+        // Small windows of tools do not count, but the cards Dockt lays on the desktop have words on them.
+        if style & WS_EX_TOOLWINDOW.0 != 0 && name != "DocktDesk" {
             return false;
         }
         let mut cloaked = 0u32;
@@ -40,9 +47,7 @@ fn real(h: HWND) -> bool {
         if style & WS_EX_LAYERED.0 != 0 && GetLayeredWindowAttributes(h, None, Some(&mut full), Some(&mut how)).is_ok() && how.contains(LWA_ALPHA) && full == 0 {
             return false;
         }
-        let mut name = [0u16; 32];
-        let n = GetClassNameW(h, &mut name).max(0) as usize;
-        !matches!(String::from_utf16_lossy(&name[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+        !matches!(name.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
     }
 }
 

@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "kept"
-version = "1.0.17"
+version = "1.0.18"
 dependencies = [
  "aes",
  "flate2",
