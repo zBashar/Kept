@@ -14,6 +14,9 @@ public static class M {
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
   [StructLayout(LayoutKind.Sequential)] public struct P { public int x, y; }
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint how, uint ms, out IntPtr r);
+  // A machine whose disk stands still for a while is waited for; stall.ps1 writes down how long that was.
+  public static void Wait(IntPtr h) { IntPtr r; if (h != IntPtr.Zero) SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0, 20000, out r); }
   [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out R r);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref P p);
   public static int[] Inside(IntPtr h) { R r; P p = new P(); GetClientRect(h, out r); ClientToScreen(h, ref p); return new int[] { p.x, p.y, r.r, r.b }; }
@@ -23,7 +26,7 @@ public static class M {
 [M]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3) | Out-Null
 $stalls = "$env:TEMP\kept-stalls.txt"; Start-Process pwsh "-NoProfile -File `"$PSScriptRoot\stall.ps1`" -With $PID -Out `"$stalls`"" -WindowStyle Hidden
 function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
-function Keys($k, $wait = 500) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
+function Keys($k, $wait = 500) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 100; [M]::Wait($h); Start-Sleep -Milliseconds $wait }
 $work = "C:\Studio"; $fonts = "$work\Fonts"; $apps = "$work\Installers"; New-Item -ItemType Directory -Force $fonts, $apps | Out-Null
 $from = "https://raw.githubusercontent.com/google/fonts/main/ofl"
 Invoke-WebRequest "$from/rubik/Rubik%5Bwght%5D.ttf" -OutFile "$fonts\Rubik-VariableFont_wght.ttf"
@@ -47,7 +50,7 @@ function Shot($name) {
   $s = [M]::Inside($h); $b = New-Object Drawing.Bitmap $s[2], $s[3]; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($s[0], $s[1], 0, 0, $b.Size)
   $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Png); "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
 }
-function Click($x, $y, $wait = 900) { $s = [M]::Inside($h); [M]::SetCursorPos($s[0] + $x, $s[1] + $y) | Out-Null; Start-Sleep -Milliseconds 200; [M]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60; [M]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds $wait }
+function Click($x, $y, $wait = 900) { $s = [M]::Inside($h); [M]::SetCursorPos($s[0] + $x, $s[1] + $y) | Out-Null; Start-Sleep -Milliseconds 200; [M]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60; [M]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 100; [M]::Wait($h); Start-Sleep -Milliseconds $wait }
 # Where the card of a font lies: as wide as 780, 94 % of the window high, 720 at most.
 function Card { $s = [M]::Inside($h); $w = [Math]::Min($s[2] * 0.92, 780); $t = [Math]::Min($s[3] * 0.94, 720); @((($s[2] - $w) / 2), (($s[3] - $t) / 2), (($s[2] + $w) / 2), (($s[3] + $t) / 2)) }
 function Listed($name) { $k = Get-Item "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts" -ErrorAction SilentlyContinue; if ($k) { foreach ($n in $k.GetValueNames()) { if ($n -like "$name*") { "$n = $($k.GetValue($n))" } } } }
