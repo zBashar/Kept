@@ -194,7 +194,7 @@ Keys "{HOME}{DOWN}{DOWN}" 500; Keys "{RIGHT}" 800; Shot "view-list-right"; Keys 
 DragTo 760 640 420 330; Shot "view-list-marquee"; LetGo 300
 Keys "{HOME}{DOWN}{DOWN}" 800; Keys "{F2}" 500; Keys "Take"; Keys "?" 500; Shot "name-bad"; Keys " one" 500; Shot "name-good"; Keys "{ENTER}" 1500; Check (Test-Path "c:\counts\Take one.txt") "a letter that no name can have is left out"
 Keys "^+6" 1000; Keys "sketches" 1200; Keys " " 2500; Shot "look-folder"; Keys "{ESC}" 1200; Keys "frame 1" 1200; Keys " " 2000; Shot "look-one-byte"; Keys "{ESC}" 1200
-RightClick 600 640 3000; Shot "menu-empty"; Keys "{ESC}" 500; Keys "{ESC}" 500; RightClick 400 235 3000; Shot "menu-folder"; Keys "{ESC}" 500; Keys "{ESC}" 500
+RightClick 400 197 3000; Shot "menu-folder"; Keys "{ESC}" 500; Keys "{ESC}" 500; Keys "sketches" 1200; Keys "{ENTER}" 2000; RightClick 500 520 3000; Shot "menu-empty"; Keys "{ESC}" 500; Keys "{ESC}" 500; Keys "%{LEFT}" 1500
 Click 410 122 800; Shot "menu-sort-or-view"; Keys "{ESC}" 500
 Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the numbered files: $($p.MainWindowTitle)"
 Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
