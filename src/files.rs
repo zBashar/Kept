@@ -426,68 +426,137 @@ pub fn sort_items(items: &mut Vec<Item>, by: Sort, down: bool) {
 
 // ---------------------------------------------------------------- in the background
 
+fn in_archive(path: &str) -> Option<(String, String)> {
+    let lower = path.to_ascii_lowercase();
+    if lower.contains(".zip") || lower.contains(".rar") || lower.contains(".7z") { crate::archive::inside(path) } else { None }
+}
+
+fn archive_error(e: &std::io::Error) -> u32 {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => ERROR_PATH_NOT_FOUND.0,
+        std::io::ErrorKind::PermissionDenied => ERROR_WRONG_PASSWORD.0,
+        _ => ERROR_FILE_CORRUPT.0,
+    }
+}
+
+/// What is in a place that is no folder of a disk: a phone, the network, the Recycle Bin or a server. None: it is a folder.
+fn elsewhere(path: &str) -> Option<std::result::Result<Vec<Item>, u32>> {
+    let mut types = Types::default();
+    let mark = |folder: bool| if folder { FOLDER } else { 0x80 };
+    if crate::device::is(path) {
+        // A phone or camera on a cable: Windows reads it, slowly at times.
+        return Some(crate::device::list(path).map(|all| all.into_iter().map(|e| Item { kind: types.of(&e.name, e.folder), attributes: if e.folder { FOLDER } else { 0 }, size: e.size, modified: e.modified, name: e.name, place: e.path, ..Default::default() }).collect()));
+    }
+    if crate::net::is(path) {
+        return Some(crate::net::list(path).map(|names| names.into_iter().map(|name| Item { kind: types.of(&name, true), name, attributes: FOLDER, ..Default::default() }).collect()));
+    }
+    if crate::bin::is(path) {
+        return Some(Ok(crate::bin::list().into_iter().map(|g| Item { kind: types.of(leaf(&g.from), g.folder), name: leaf(&g.from).into(), place: parent(&g.from).into(), attributes: mark(g.folder), size: g.size, modified: g.deleted, ..Default::default() }).collect()));
+    }
+    if crate::ftp::is(path) {
+        return Some(match crate::ftp::list(path) {
+            Ok(found) => Ok(found.into_iter().map(|f| Item { kind: types.of(&f.name, f.folder), name: f.name, attributes: mark(f.folder), size: f.size, modified: f.modified, ..Default::default() }).collect()),
+            Err(e) => Err(match e.kind() {
+                std::io::ErrorKind::NotFound => ERROR_PATH_NOT_FOUND.0,
+                std::io::ErrorKind::PermissionDenied => ERROR_LOGON_FAILURE.0,
+                _ => ERROR_BAD_NETPATH.0,
+            }),
+        });
+    }
+    None
+}
+
+/// Looks in a place that is no folder of a disk, and below it where it has folders. False: it is a folder of a disk.
+fn search_elsewhere(window: Win, message: u32, path: &str, words: &[String], cancel: &Cancel, blank: impl Fn() -> Listing) -> bool {
+    let fits = |name: &str| {
+        let mut folded = String::new();
+        fold_into(name, &mut folded);
+        matches(&folded, words)
+    };
+    let split = |name: &str| name.rsplit_once('\\').map_or((String::new(), name.to_string()), |(a, b)| (a.to_string(), b.to_string()));
+    if let Some((zip, within)) = in_archive(path) {
+        let mut types = Types::default();
+        let mut answer = Listing { done: true, ..blank() };
+        match crate::archive::all_below(&zip, &within) {
+            Ok(all) => {
+                let found = all.into_iter().filter(|f| fits(&split(&f.name).1)).take(MOST);
+                answer.items.extend(found.map(|f| Item { kind: types.of(&split(&f.name).1, f.folder), name: split(&f.name).1, place: split(&f.name).0, attributes: if f.folder { FOLDER } else { 0x80 }, size: f.size, modified: f.modified, ..Default::default() }));
+                sort_items(&mut answer.items, Sort::Name, false);
+                // What lies nearest comes first.
+                answer.items.sort_by_key(|i| if i.place.is_empty() { 0 } else { 1 + i.place.matches('\\').count() });
+            }
+            Err(e) => answer.error = archive_error(&e),
+        }
+        window.send(message, 0, answer);
+        return true;
+    }
+    if !(beyond(path) || crate::net::is(path) || crate::bin::is(path)) {
+        return false;
+    }
+    // Phones and servers have folders to go down into. In the Recycle Bin and among computers there is one list.
+    let (phone, server) = (crate::device::is(path), crate::ftp::is(path));
+    let (mut now, mut any, mut found) = (vec![(path.to_string(), String::new())], false, 0);
+    let mut answer = blank();
+    while !now.is_empty() {
+        let mut next = Vec::new();
+        for (folder, below) in now {
+            if cancel.load(Ordering::Relaxed) {
+                return true;
+            }
+            let mut items = match elsewhere(&folder) {
+                Some(Ok(items)) => items,
+                Some(Err(code)) if folder == path => {
+                    window.send(message, 0, Listing { done: true, error: code, ..blank() });
+                    return true;
+                }
+                _ => continue,
+            };
+            sort_items(&mut items, Sort::Name, false);
+            for item in items.iter().filter(|i| i.folder()) {
+                if phone {
+                    next.push((item.place.clone(), String::new()));
+                } else if server {
+                    next.push((join(&folder, &item.name), join(&below, &item.name)));
+                }
+            }
+            items.retain(|i| fits(&i.name));
+            if server {
+                items.iter_mut().for_each(|i| i.place = below.clone());
+            }
+            found += items.len();
+            if !items.is_empty() {
+                window.send(message, 0, Listing { items, more: any, ..blank() });
+                any = true;
+            }
+        }
+        now = if found < MOST { next } else { Vec::new() };
+    }
+    (answer.done, answer.more) = (true, any);
+    window.send(message, 0, answer);
+    true
+}
+
 pub fn list_in_background(window: Win, message: u32, tab: usize, serial: u32, path: String, hidden: bool, by: Sort, down: bool) {
     std::thread::spawn(move || {
         let _com = Com::start();
         let mut answer = Listing { tab, serial, done: true, ..Default::default() };
-        if crate::device::is(&path) {
-            // A phone or camera on a cable: Windows reads it, slowly at times.
+        if let Some(found) = elsewhere(&path) {
             answer.packed = true;
-            let mut types = Types::default();
-            match crate::device::list(&path) {
-                Ok(all) => answer.items.extend(all.into_iter().map(|e| Item { kind: types.of(&e.name, e.folder), attributes: if e.folder { FOLDER } else { 0 }, size: e.size, modified: e.modified, name: e.name, place: e.path, ..Default::default() })),
+            match found {
+                Ok(items) => answer.items = items,
                 Err(code) => answer.error = code,
             }
             sort_items(&mut answer.items, by, down);
             window.send(message, 0, answer);
             return;
         }
-        if crate::net::is(&path) {
-            answer.packed = true;
-            let mut types = Types::default();
-            match crate::net::list(&path) {
-                Ok(names) => answer.items.extend(names.into_iter().map(|name| Item { kind: types.of(&name, true), name, attributes: FOLDER, ..Default::default() })),
-                Err(code) => answer.error = code,
-            }
-            sort_items(&mut answer.items, by, down);
-            window.send(message, 0, answer);
-            return;
-        }
-        if crate::bin::is(&path) {
-            answer.packed = true;
-            let mut types = Types::default();
-            answer.items.extend(crate::bin::list().into_iter().map(|g| Item { kind: types.of(leaf(&g.from), g.folder), name: leaf(&g.from).into(), place: parent(&g.from).into(), attributes: if g.folder { FOLDER } else { 0x80 }, size: g.size, modified: g.deleted, ..Default::default() }));
-            sort_items(&mut answer.items, by, down);
-            window.send(message, 0, answer);
-            return;
-        }
-        if crate::ftp::is(&path) {
-            answer.packed = true;
-            let mut types = Types::default();
-            match crate::ftp::list(&path) {
-                Ok(found) => answer.items.extend(found.into_iter().map(|f| Item { kind: types.of(&f.name, f.folder), name: f.name, attributes: if f.folder { FOLDER } else { 0x80 }, size: f.size, modified: f.modified, ..Default::default() })),
-                Err(e) => {
-                    answer.error = match e.kind() {
-                        std::io::ErrorKind::NotFound => ERROR_PATH_NOT_FOUND.0,
-                        std::io::ErrorKind::PermissionDenied => ERROR_LOGON_FAILURE.0,
-                        _ => ERROR_BAD_NETPATH.0,
-                    }
-                }
-            }
-            sort_items(&mut answer.items, by, down);
-            window.send(message, 0, answer);
-            return;
-        }
-        let lower = path.to_ascii_lowercase();
-        match if lower.contains(".zip") || lower.contains(".rar") || lower.contains(".7z") { crate::archive::inside(&path) } else { None } {
+        match in_archive(&path) {
             Some((zip, within)) => {
                 answer.packed = true;
                 let mut types = Types::default();
                 match crate::archive::list(&zip, &within) {
                     Ok(found) => answer.items.extend(found.into_iter().map(|f| Item { kind: types.of(&f.name, f.folder), name: f.name, attributes: if f.folder { FOLDER } else { 0x80 }, size: f.size, modified: f.modified, ..Default::default() })),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => answer.error = ERROR_PATH_NOT_FOUND.0,
-                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => answer.error = ERROR_WRONG_PASSWORD.0,
-                    Err(_) => answer.error = ERROR_FILE_CORRUPT.0,
+                    Err(e) => answer.error = archive_error(&e),
                 }
             }
             None => answer.error = read_folder(&path, hidden, &mut answer.items),
@@ -589,6 +658,9 @@ pub fn search_in_background(window: Win, message: u32, tab: usize, serial: u32, 
         let stopped = || cancel.load(Ordering::Relaxed);
 
         let whole = path.is_empty();
+        if !whole && search_elsewhere(window, message, &path, &words, &cancel, || Listing { packed: true, ..answer(Vec::new(), false, false) }) {
+            return;
+        }
         for part in [60, MOST] {
             let before = !sent.is_empty();
             let mut items = Vec::new();

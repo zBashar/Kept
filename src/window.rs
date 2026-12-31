@@ -119,12 +119,12 @@ impl Tab {
     }
     /// The Recycle Bin, where every line says where it came from.
     pub fn bin(&self) -> bool {
-        crate::bin::is(&self.path)
+        crate::bin::is(&self.path) && !self.everywhere()
     }
     pub fn path_of(&self, i: &Item) -> String {
-        if self.drives() || (crate::device::is(&self.path) && self.query.is_empty()) {
+        if self.drives() || (crate::device::is(&self.path) && !self.everywhere()) {
             i.place.clone()
-        } else if crate::net::root(&self.path) && self.query.is_empty() {
+        } else if crate::net::root(&self.path) && !self.everywhere() {
             format!("\\\\{}", i.name)
         } else if self.everywhere() || self.bin() {
             join(&i.place, &i.name)
@@ -2467,7 +2467,7 @@ impl Window {
             self.later(move |h| _ = shell::drop_with_windows(h, &data, &folder));
             return;
         }
-        if cut && same_path(parent(&paths[0]), &folder) {
+        if cut && paths.iter().all(|p| same_path(parent(p), &folder)) {
             return; // cut and pasted in the same place
         }
         self.pasted = if cut { unsafe { GetClipboardSequenceNumber() } } else { 0 };

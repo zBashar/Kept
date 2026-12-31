@@ -124,7 +124,7 @@ Keys "{DELETE}" 2500; Check (-not (Test-Path "$work\Poster 1.png")) "Delete"
 Shot "deleted"
 # The Recycle Bin opens in Kept: the deleted file is listed there and comes back from there.
 Click 97 503 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Recycle Bin - Kept") "the Recycle Bin opens in Kept: $($p.MainWindowTitle)"
-Keys "poster 1" 800; Shot "bin"; Click 80 122 2500; Check (Test-Path "$work\Poster 1.png") "Restore brings a file back from the Recycle Bin"
+Keys "^f" 500; Keys "poster" 1500; Shot "bin-search"; Keys "{ESC}" 1500; Keys "poster 1" 800; Shot "bin"; Click 80 122 2500; Check (Test-Path "$work\Poster 1.png") "Restore brings a file back from the Recycle Bin"
 Check (@(Get-Process explorer | Where-Object { $_.MainWindowTitle -like "Recycle*" }).Count -eq 0) "and no window of File Explorer opened for it"
 Keys "%{LEFT}" 2000; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the Recycle Bin: $($p.MainWindowTitle)"
 Click 97 535 4000; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Network - Kept") "the network opens in Kept: $($p.MainWindowTitle)"; Shot "network"; Keys "%{LEFT}" 2000; Keys "%{LEFT}" 2000
@@ -241,6 +241,7 @@ Keys "^l"; Keys "c:\packed{ENTER}" 2000; Keys "logos.zip" 800; Keys "{ENTER}" 20
 Keys "logos" 800; Keys "{ENTER}" 2000; Shot "zip"; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Logos - Kept") "a folder in the ZIP opens: $($p.MainWindowTitle)"
 Keys "brief" 800; Keys "^c" 3000; Check (@(Get-ChildItem "$env:TEMP\Kept\*\brief.txt" -ErrorAction SilentlyContinue).Count -eq 1) "a file is copied out of the ZIP"; Shot "zip-copied"
 Keys "{DELETE}" 1000; Check ((Get-Process Kept).Count -ge 1 -and (Test-Path C:\Packed\Logos.zip)) "nothing in a ZIP can be deleted"
+Keys "^f" 500; Keys "mark" 2000; Shot "zip-search"; Keys "{DOWN}" 500; Keys "^c" 3000; Check (@(Get-ChildItem "$env:TEMP\Kept\*\mark.svg" -ErrorAction SilentlyContinue).Count -eq 1) "a search in a ZIP finds what lies deeper in it"; Keys "^f" 300; Keys "{ESC}" 1000
 # A RAR opens like a folder too. The tests write a small one with Arabic names.
 & (Join-Path (Split-Path $Exe) "tests.exe") rar C:\Packed\Arabic.rar | Out-Null
 Keys "^l"; Keys "c:\packed{ENTER}" 2000; Keys "arabic.rar" 800; Keys "{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Arabic.rar - Kept") "a RAR opens like a folder: $($p.MainWindowTitle)"

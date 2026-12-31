@@ -570,6 +570,9 @@ fn archives(root: &str) {
     check!(names("").ok() == Some(vec!["عميل Brand/0".to_string()]));
     check!(names("عميل brand").ok() == Some(vec!["deep/0".to_string(), "empty/0".into(), "شعار.txt20000".into()]));
     check!(names("عميل Brand/deep").ok() == Some(vec!["nothing.txt0".to_string(), "photo.jpg14".into()]) && names("nowhere").is_err());
+    let deep = |within: &str| archive::all_below(z, within).map(|l| { let mut n: Vec<String> = l.iter().map(|i| format!("{}{}", i.name, if i.folder { "/" } else { "" })).collect(); n.sort(); n });
+    println!("below: {:?}", deep(""));
+    check!(deep("عميل Brand").ok() == Some(vec!["deep/".to_string(), "deep\\nothing.txt".into(), "deep\\photo.jpg".into(), "empty/".into(), "شعار.txt".into()]) && deep("").is_ok_and(|l| l.len() == 6));
     check!(archive::list(z, "عميل Brand").is_ok_and(|l| l.iter().all(|i| i.folder || i.modified > 130_000_000_000_000_000)));
     let out = join(&f, "taken");
     let t = job(Kind::Take, &[&join(z, "عميل Brand\\شعار.txt"), &join(z, "عميل Brand\\deep")], &out, &["copy"]);

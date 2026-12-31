@@ -2048,7 +2048,7 @@ impl Window {
         let shown = shown(item, extensions);
         let mut line = rect(name.l, name.t, name.r - 8., name.b);
         line.r -= self.tag_dots(&path, line.r, middle);
-        if (!t.query.is_empty() || t.bin()) && !item.place.is_empty() {
+        if (!t.query.is_empty() || t.bin()) && !item.place.is_empty() && !crate::device::is(&item.place) {
             let w = (c.measure(shown, Font::Body) + 14.).min(line.w() * 0.7);
             c.text(&item.place, rect(line.l + w, line.t, line.r, line.b), Font::Small, if chosen { dim } else { look.faint });
             line.r = line.l + w - 6.;

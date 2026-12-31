@@ -927,6 +927,36 @@ pub fn list(zip: &str, within: &str) -> io::Result<Vec<Inside>> {
     Ok(found)
 }
 
+/// Everything below the folder `within` of a ZIP or RAR, each with its folders in front of its name (`\\` between them).
+/// Folders come too, also those the archive itself does not name.
+pub fn all_below(zip: &str, within: &str) -> io::Result<Vec<Inside>> {
+    let start = if within.is_empty() { String::new() } else { format!("{}/", within.replace('\\', "/").to_lowercase()) };
+    let mut found: Vec<Inside> = Vec::new();
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    for (name, is_folder, size, time) in lines(zip)? {
+        if name.len() <= start.len() || !name.is_char_boundary(start.len()) || name[..start.len()].to_lowercase() != start {
+            continue;
+        }
+        let parts: Vec<&str> = name[start.len()..].split('/').filter(|p| !p.is_empty()).collect();
+        if parts.iter().any(|p| safe(p).is_none()) {
+            continue;
+        }
+        for n in 1..=parts.len() {
+            let (path, whole) = (parts[..n].join("\\"), n == parts.len());
+            let folder = !whole || is_folder;
+            match seen.get(&path.to_lowercase()) {
+                Some(&at) if whole && folder => found[at].modified = time,
+                Some(_) => {}
+                None => {
+                    seen.insert(path.to_lowercase(), found.len());
+                    found.push(Inside { name: path, folder, size: if folder { 0 } else { size }, modified: if whole { time } else { 0 } });
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// How many files `take` would bring out.
 pub fn count_taken(zip: &str, wanted: &[String]) -> usize {
     let Ok(all) = lines(zip) else { return 0 };
