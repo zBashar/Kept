@@ -4,6 +4,8 @@ use crate::base::*;
 use crate::pictures::Picture;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -628,6 +630,57 @@ pub struct Canvas {
     speckled: RefCell<Option<ID2D1BitmapBrush>>,
     /// Everything is drawn a little larger or smaller, or beside its place, while a panel arrives.
     shift: Cell<Matrix3x2>,
+}
+
+/// 0: not yet asked for, 1: on their way, 2: there.
+static LETTERS: AtomicU8 = AtomicU8::new(0);
+static WAITING: Mutex<Vec<Win>> = Mutex::new(Vec::new());
+
+/// Letters that the font of a style does not have come from another font, and the first time in a program Windows reads
+/// that font from the disk while the program waits: two to four seconds on a slow or busy PC, during which the window
+/// answers nothing. So they are read ahead on a thread of their own as soon as the first window is drawn. True once they
+/// are there; until then the window is drawn again when they are.
+pub fn letters(window: Win) -> bool {
+    if LETTERS.load(Ordering::Acquire) == 2 {
+        return true;
+    }
+    let mut waiting = WAITING.lock().unwrap();
+    if LETTERS.load(Ordering::Acquire) == 2 {
+        return true;
+    }
+    if !waiting.contains(&window) {
+        waiting.push(window);
+    }
+    if LETTERS.swap(1, Ordering::AcqRel) == 0 {
+        std::thread::spawn(|| {
+            let write = unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) };
+            let read = |words: &str| {
+                let Ok(write) = &write else { return };
+                for family in ["Segoe UI Variable Text", "Segoe UI"] {
+                    for weight in [DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD] {
+                        unsafe {
+                            let Ok(f) = write.CreateTextFormat(&h(family), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14., w!("")) else { continue };
+                            if let Ok(l) = write.CreateTextLayout(&words.encode_utf16().collect::<Vec<_>>(), &f, 900., 100.) {
+                                _ = l.GetMetrics(&mut DWRITE_TEXT_METRICS::default());
+                            }
+                        }
+                    }
+                }
+            };
+            read("العربية قهوة 1");
+            let waiting = {
+                let mut all = WAITING.lock().unwrap();
+                LETTERS.store(2, Ordering::Release);
+                std::mem::take(&mut *all)
+            };
+            for w in waiting {
+                unsafe { _ = InvalidateRect(Some(w.hwnd()), None, false) }
+            }
+            // And those that names of files can have.
+            read("中あ한");
+        });
+    }
+    false
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {

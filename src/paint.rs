@@ -1050,7 +1050,9 @@ impl Window {
             (self.sheet, self.sheet_out) = (None, false);
             self.slides.borrow_mut().remove(&crate::sheet::SLIDE_SHEET);
         }
-        if self.sheet.is_some() && !self.looking && self.sharing.is_none() {
+        // The settings hold words in both languages. They come a moment later rather than stop the window, see `letters`.
+        let ready = crate::look::letters(self.win());
+        if self.sheet.is_some() && ready && !self.looking && self.sharing.is_none() {
             self.paint_sheet();
         }
         self.paint_ring();
