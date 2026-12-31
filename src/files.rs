@@ -695,9 +695,11 @@ pub fn duplicates(root: &str, hidden: bool, cancel: &Cancel) -> Vec<Vec<String>>
                 return true;
             }
             let path = join(&folder, &String::from_utf16_lossy(e.name));
+            // What lies only in the cloud stays there: comparing it would fetch all of it.
+            let away = Item { attributes: e.attributes, ..Default::default() }.in_cloud();
             if e.attributes & FOLDER != 0 {
                 below.push(path);
-            } else if e.size > 0 {
+            } else if e.size > 0 && !away {
                 by_size.entry(e.size).or_default().push(path);
             }
             true
@@ -813,33 +815,69 @@ pub fn paths_in_background(window: Win, message: u32, tab: usize, serial: u32, r
     });
 }
 
+/// One drive with its name and its room. The drive of a computer that is switched off lets this wait for half a minute.
+fn drive(root: &str) -> Item {
+    unsafe { _ = SetThreadErrorMode(SEM_FAILCRITICALERRORS, None) } // no "insert a disk" box for an empty card reader
+    let mut info = SHFILEINFOW::default();
+    let mut item = Item { attributes: FOLDER, ..Default::default() };
+    unsafe {
+        SHGetFileInfoW(&h(root), Default::default(), Some(&mut info), size_of::<SHFILEINFOW>() as u32, SHGFI_DISPLAYNAME);
+        _ = GetDiskFreeSpaceExW(&h(root), Some(&mut item.free), Some(&mut item.total), None);
+    }
+    item.name = text(&info.szDisplayName);
+    if item.name.is_empty() {
+        item.name = root.into();
+    }
+    item.place = root.into();
+    item
+}
+
 pub fn drives_in_background(window: Win, message: u32) {
+    static NEWEST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let turn = NEWEST.fetch_add(1, Ordering::Relaxed) + 1;
     std::thread::spawn(move || {
         let _com = Com::start();
-        unsafe { _ = SetThreadErrorMode(SEM_FAILCRITICALERRORS, None) } // no "insert a disk" box for an empty card reader
         let mask = unsafe { GetLogicalDrives() };
-        let mut drives = Vec::new();
-        for i in 0..26u8 {
-            if mask & (1 << i) == 0 {
-                continue;
+        let roots: Vec<String> = (0..26u8).filter(|i| mask & (1 << i) != 0).map(|i| format!("{}:\\", (b'A' + i) as char)).collect();
+        // Drives of other computers are asked beside this, so that one that does not answer holds up nothing.
+        let (tell, hear) = std::sync::mpsc::channel();
+        let mut waits = 0;
+        let mut drives: Vec<Item> = Vec::new();
+        for (at, root) in roots.iter().enumerate() {
+            if unsafe { GetDriveTypeW(&h(root)) } == 4 {
+                let (tell, asked) = (tell.clone(), root.clone());
+                std::thread::spawn(move || {
+                    let _com = Com::start();
+                    _ = tell.send((at, drive(&asked)));
+                });
+                waits += 1;
+                drives.push(Item { attributes: FOLDER, name: root.clone(), place: root.clone(), ..Default::default() });
+            } else {
+                drives.push(drive(root));
             }
-            let root = format!("{}:\\", (b'A' + i) as char);
-            let mut info = SHFILEINFOW::default();
-            let mut item = Item { attributes: FOLDER, ..Default::default() };
-            unsafe {
-                SHGetFileInfoW(&h(&root), Default::default(), Some(&mut info), size_of::<SHFILEINFOW>() as u32, SHGFI_DISPLAYNAME);
-                _ = GetDiskFreeSpaceExW(&h(&root), Some(&mut item.free), Some(&mut item.total), None);
-            }
-            item.name = text(&info.szDisplayName);
-            if item.name.is_empty() {
-                item.name = root.clone();
-            }
-            item.place = root;
-            drives.push(item);
         }
         // Phones and cameras on a cable come after the disks.
         drives.extend(crate::device::plugged().into_iter().map(|e| Item { attributes: FOLDER, name: e.name, place: e.path, ..Default::default() }));
-        window.send(message, 0, drives);
+        let mut wait = std::time::Duration::from_millis(1200);
+        while waits > 0 {
+            match hear.recv_timeout(wait) {
+                Ok((at, item)) => {
+                    drives[at] = item;
+                    waits -= 1;
+                }
+                Err(_) => {
+                    // Asked again meanwhile: that answer is newer.
+                    if NEWEST.load(Ordering::Relaxed) != turn {
+                        return;
+                    }
+                    window.send(message, 0, drives.clone());
+                    wait = std::time::Duration::from_secs(120);
+                }
+            }
+        }
+        if NEWEST.load(Ordering::Relaxed) == turn {
+            window.send(message, 0, drives);
+        }
     });
 }
 
