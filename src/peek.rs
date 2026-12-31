@@ -191,11 +191,13 @@ impl Window {
             self.paint_words(path, item, r);
             return Default::default();
         }
-        if !item.folder() && is_pdf(&item.name) {
+        // Beside the files a film or a PDF of the cloud is only shown by its picture. The space bar asks for the file itself.
+        let here = !item.in_cloud() || self.looking;
+        if !item.folder() && is_pdf(&item.name) && here {
             self.paint_pdf(path, item, r, size);
             return Default::default();
         }
-        if !item.folder() && is_played(&item.name) && r.h() > 120. {
+        if !item.folder() && is_played(&item.name) && r.h() > 120. && here {
             self.paint_played(path, item, r, size);
             return Default::default();
         }
