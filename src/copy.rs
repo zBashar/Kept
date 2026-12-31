@@ -155,9 +155,9 @@ fn volume(path: &str) -> String {
 /// The copy is whole: now the place it came from is cleared. Else both would stay, so the copy goes again.
 fn clear(from: &str, to: &str, size: u64) -> bool {
     let whole = std::fs::metadata(long(to).to_string_lossy()).is_ok_and(|m| m.len() == size);
-    let gone = whole && unsafe { DeleteFileW(&long(from)) }.is_ok();
+    let gone = whole && erase(from).is_ok();
     if !gone && exists(from) {
-        unsafe { _ = DeleteFileW(&long(to)) }
+        _ = erase(to);
     }
     gone
 }

@@ -39,6 +39,11 @@ pub enum Kind {
     Take,
 }
 
+/// Why a file cannot have this name (one that `good_name` turned down).
+pub fn why_not(name: &str) -> &'static str {
+    if device_name(name) { "Windows keeps this name for itself. Choose another one." } else { "A name can't contain  \\ / : * ? \" < > |" }
+}
+
 /// The place of a file in the Recycle Bin.
 #[derive(Debug)]
 pub struct Bin(usize);

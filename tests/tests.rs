@@ -940,6 +940,109 @@ fn work(root: &str) {
     check!(d.result.is_err() && d.stopped);
 }
 
+/// The way it is done with Kept's own window. Nobody is asked here: a question counts as closed.
+fn ours(kind: Kind, paths: &[&str], folder: &str, names: &[&str], undo: &[Step]) -> Done {
+    let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
+    let ticket = Arc::new(kept::panel::begin("test".into()));
+    kept::work::run_with(Job { kind, paths: own(paths), folder: folder.into(), names: own(names), undo: undo.to_vec(), ..Default::default() }, &ticket)
+}
+
+fn own_work(root: &str) {
+    let undone = |d: &Done| ours(Kind::Undo, &[], "", &[], &d.undo);
+    let f = join(root, "own work");
+    make(&f);
+    let at = |name: &str| join(&f, name);
+    // Names that go round: each file keeps its own words, nothing is asked, and Ctrl+Z turns them back.
+    for n in 1..=3 {
+        write(&at(&format!("Poster {n}.txt")), &n.to_string());
+    }
+    let all = [at("Poster 1.txt"), at("Poster 2.txt"), at("Poster 3.txt")];
+    let paths: Vec<&str> = all.iter().map(String::as_str).collect();
+    let told = || all.iter().map(|p| read(p)).collect::<Vec<_>>().join(",");
+    let d = ours(Kind::Rename, &paths, "", &["Poster 2.txt", "Poster 3.txt", "Poster 1.txt"], &[]);
+    println!("round: {} {:?} {:?}", told(), d.stopped, d.result);
+    check!(!d.stopped && told() == "3,1,2" && d.made == [all[1].clone(), all[2].clone(), all[0].clone()] && d.undo.len() == 3);
+    let u = undone(&d);
+    println!("and back: {} {:?} {:?}", told(), u.stopped, u.result);
+    check!(!u.stopped && told() == "1,2,3");
+    // One of them cannot be renamed: all keep their names.
+    let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 0).open(&all[2]).unwrap();
+    let d = ours(Kind::Rename, &paths, "", &["Poster 2.txt", "Poster 3.txt", "Poster 1.txt"], &[]);
+    drop(held);
+    println!("held: {} {:?} {:?}", told(), d.stopped, d.result);
+    check!(d.stopped && d.result.is_err() && told() == "1,2,3" && std::fs::read_dir(&f).unwrap().count() == 3);
+    // Somebody else's file in the way stays, and the new one gets a number.
+    write(&at("Poster 4.txt"), "other");
+    let d = ours(Kind::Rename, &paths, "", &["Poster 2.txt", "Poster 3.txt", "Poster 4.txt"], &[]);
+    println!("in the way: {:?}", d.made);
+    check!(read(&at("Poster 4.txt")) == "other" && read(&all[1]) == "1" && read(&all[2]) == "2" && d.made.len() == 3 && read(&d.made[2]) == "3" && !exists(&all[0]));
+    undone(&d);
+    check!(told() == "1,2,3" && read(&at("Poster 4.txt")) == "other");
+
+    // A folder that goes into one of the same name: Ctrl+Z takes out what came, and leaves what was there.
+    let (from, to) = (at("from"), at("to"));
+    let fill = || {
+        [&from, &to, &join(&from, "Menu"), &join(&to, "Menu"), &join(&from, "Menu\\Prints")].iter().for_each(|p| make(p));
+        write(&join(&from, "Menu\\new.txt"), "new");
+        write(&join(&from, "Menu\\Prints\\card.txt"), "card");
+        write(&join(&to, "Menu\\old.txt"), "old");
+    };
+    fill();
+    let menu = join(&from, "Menu");
+    let d = ours(Kind::Copy, &[&menu], &to, &[], &[]);
+    check!(read(&join(&to, "Menu\\new.txt")) == "new" && read(&join(&to, "Menu\\Prints\\card.txt")) == "card" && d.made == [join(&to, "Menu")]);
+    println!("copied into: {:?}", d.undo);
+    undone(&d);
+    check!(!exists(&join(&to, "Menu\\new.txt")) && !exists(&join(&to, "Menu\\Prints")) && read(&join(&to, "Menu\\old.txt")) == "old" && read(&join(&menu, "new.txt")) == "new");
+    let d = ours(Kind::Move, &[&menu], &to, &[], &[]);
+    check!(read(&join(&to, "Menu\\new.txt")) == "new" && read(&join(&to, "Menu\\Prints\\card.txt")) == "card" && !exists(&menu));
+    let u = undone(&d);
+    println!("moved back: {:?} {:?}", u.stopped, u.made);
+    check!(!u.stopped && read(&join(&menu, "new.txt")) == "new" && read(&join(&menu, "Prints\\card.txt")) == "card" && read(&join(&to, "Menu\\old.txt")) == "old" && !exists(&join(&to, "Menu\\new.txt")));
+
+    // A name from a Mac or Linux with a dot at its end: the file without the dot is another one and stays as it is.
+    let (dotted, plain) = (at("Plan."), at("Plan"));
+    std::fs::write(format!("\\\\?\\{dotted}"), "dotted").unwrap();
+    write(&plain, "plain");
+    check!(read(&dotted) == "dotted" && read(&plain) == "plain");
+    let d = ours(Kind::Recycle, &[&dotted], "", &[], &[]);
+    println!("dotted: {:?} {:?} {}", d.stopped, d.made, read(&plain));
+    check!(d.stopped && read(&plain) == "plain" && read(&dotted) == "dotted");
+    let d = ours(Kind::Rename, &[&dotted], "", &["Plan 2"], &[]);
+    check!(!d.stopped && read(&at("Plan 2")) == "dotted" && read(&plain) == "plain" && !exists(&dotted));
+
+    // A path too long for Windows' own parts can still get a shorter name.
+    let mut deep = f.clone();
+    while deep.len() < 250 {
+        deep = join(&deep, "a folder with a rather long name");
+        make(&deep);
+    }
+    let far = join(&deep, "a file that lies very deep.txt");
+    write(&far, "deep");
+    let d = ours(Kind::Rename, &[&far], "", &["short.txt"], &[]);
+    println!("deep: {} letters, {:?} {:?}", far.len(), d.stopped, d.result);
+    check!(!d.stopped && read(&join(&deep, "short.txt")) == "deep" && !exists(&far));
+
+    // Only for reading: goes for good too.
+    let locked = at("locked.txt");
+    write(&locked, "x");
+    let mut marks = std::fs::metadata(&locked).unwrap().permissions();
+    marks.set_readonly(true);
+    std::fs::set_permissions(&locked, marks).unwrap();
+    check!(kept::base::erase(&locked).is_ok() && !exists(&locked) && kept::base::erase(&locked).is_err());
+
+    // Colours, pins and spots when two swap their names.
+    let mut s = Settings::load();
+    s.colors = [(key(&from), 1), (key(&to), 2)].into();
+    s.pins = vec![from.clone(), join(&to, "Menu")];
+    check!(s.carry_all(&[(from.clone(), to.clone()), (to.clone(), from.clone())]) && s.colors[&key(&to)] == 1 && s.colors[&key(&from)] == 2 && s.pins == [to.clone(), join(&from, "Menu")]);
+    kept::spots::set(&f, &[("from".into(), (10., 20.)), ("to".into(), (30., 40.))]);
+    kept::spots::set(&from, &[("Menu".into(), (5., 6.))]);
+    kept::spots::carry(&[(from.clone(), to.clone()), (to.clone(), from.clone())]);
+    check!(kept::spots::get(&f, "to") == Some((10., 20.)) && kept::spots::get(&f, "from") == Some((30., 40.)) && kept::spots::get(&to, "Menu") == Some((5., 6.)) && kept::spots::get(&from, "Menu").is_none());
+    check!(kept::jobs::why_not("CON.txt") != kept::jobs::why_not("a?b"));
+}
+
 const LISTED: u32 = WM_APP + 1;
 const CHANGED: u32 = WM_APP + 2;
 
@@ -1040,6 +1143,10 @@ fn background(root: &str) {
     check!(counted(index::find(&words("dune cup"), &f, 60), 60) && counted(index::find(&words("dune cup"), "", 60), 60));
     let all = search(ear, 10, &f, "dune cup");
     check!(all.len() == 600 && all.iter().enumerate().all(|(i, a)| a.name.ends_with(&format!("cup {}.txt", i + 1))));
+    // Nothing found on the whole PC: what was found before does not stay.
+    HEARD.with_borrow_mut(|h| h.clear());
+    search_in_background(ear, LISTED, 1, 11, String::new(), "no such cup anywhere".into(), false, Arc::new(AtomicBool::new(false)));
+    check!(pump(20, || HEARD.with_borrow(|h| h.last().is_some_and(|l| l.done && !l.more && l.items.is_empty()))));
     index::finish();
     check!(exists(&join(&kept::settings::folder(), "names.bin")));
     index::switch(false);
@@ -1596,6 +1703,8 @@ fn main() {
     sizes(&root);
     println!("jobs");
     work(&root);
+    println!("own work");
+    own_work(&root);
     println!("background");
     background(&root);
     job(Kind::Destroy, &[&root], "", &[]);

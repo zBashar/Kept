@@ -146,12 +146,34 @@ pub fn stem(name: &str) -> &str {
 
 /// The form that has no length limit.
 pub fn long(path: &str) -> HSTRING {
-    if path.len() < 240 || path.starts_with("\\\\?\\") {
+    if path.len() < 240 && !odd(path) || path.starts_with("\\\\?\\") {
         return h(path);
     }
     match path.strip_prefix("\\\\") {
         Some(rest) => h(&format!("\\\\?\\UNC\\{rest}")),
         None => h(&format!("\\\\?\\{path}")),
+    }
+}
+
+/// A name in it ends in a dot or a space, as files from a Mac or Linux may. Windows leaves those off, and would then take
+/// another file: "Plan." turns into "Plan".
+pub fn odd(path: &str) -> bool {
+    path.contains([':', '\\']) && path.split('\\').any(|part| part.ends_with(['.', ' ']) && part != "." && part != "..")
+}
+
+/// Deletes one file for good, also one that is marked as only for reading.
+pub fn erase(path: &str) -> windows::core::Result<()> {
+    let (file, marks) = (long(path), attributes(path).unwrap_or(0));
+    let locked = marks & FILE_ATTRIBUTE_READONLY.0 != 0;
+    unsafe {
+        if locked {
+            _ = SetFileAttributesW(&file, FILE_FLAGS_AND_ATTRIBUTES(marks & !FILE_ATTRIBUTE_READONLY.0));
+        }
+        let done = DeleteFileW(&file);
+        if locked && done.is_err() {
+            _ = SetFileAttributesW(&file, FILE_FLAGS_AND_ATTRIBUTES(marks));
+        }
+        done
     }
 }
 

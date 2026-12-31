@@ -590,6 +590,7 @@ pub fn search_in_background(window: Win, message: u32, tab: usize, serial: u32, 
 
         let whole = path.is_empty();
         for part in [60, MOST] {
+            let before = !sent.is_empty();
             let mut items = Vec::new();
             for found in crate::index::find(&words, &path, if whole { part.min(3000) } else { part }) {
                 if stopped() {
@@ -604,13 +605,12 @@ pub fn search_in_background(window: Win, message: u32, tab: usize, serial: u32, 
                 items.push(item);
                 sent.insert(found);
             }
-            let more = part == MOST;
             if !items.is_empty() {
-                window.send(message, 0, answer(items, false, more && sent.len() > 60));
+                window.send(message, 0, answer(items, false, before));
             }
         }
         if whole {
-            window.send(message, 0, answer(Vec::new(), true, true));
+            window.send(message, 0, answer(Vec::new(), true, !sent.is_empty()));
             return;
         }
 

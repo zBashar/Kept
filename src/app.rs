@@ -158,12 +158,7 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
             }
             WM_JOBDONE => {
                 let done = take::<crate::jobs::Done>(l);
-                if !done.undo.is_empty() {
-                    let mut a = app();
-                    a.undo.push(done.undo);
-                    a.did.push(done.job);
-                    a.redo.clear();
-                }
+                window::keep_track(&done);
                 LRESULT(0)
             }
             WM_PANEL => {

@@ -132,7 +132,7 @@ pub fn destroy(what: &[Gone]) -> io::Result<()> {
     let mut failed = None;
     for gone in what {
         let path = crate::archive::open_path(&gone.kept);
-        let done = if gone.folder { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        let done = if gone.folder { std::fs::remove_dir_all(&path) } else { erase(&gone.kept).map_err(io::Error::from) };
         match done {
             Ok(()) => _ = std::fs::remove_file(gone.note()),
             Err(e) => failed = Some(e),

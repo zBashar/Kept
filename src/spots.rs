@@ -83,3 +83,42 @@ pub fn clear(folder: &str) {
         }
     });
 }
+
+/// These have new names or places. What keeps its folder keeps its spot, and a folder takes the spots inside of it along.
+pub fn carry(moved: &[(String, String)]) {
+    with(|map| {
+        if map.is_empty() || moved.is_empty() {
+            return;
+        }
+        let (mut spots, mut changed) = (Vec::new(), false);
+        for (from, to) in moved {
+            if let Some(spot) = map.get_mut(&key(parent(from))).and_then(|f| f.remove(leaf(from))) {
+                changed = true;
+                if same_path(parent(from), parent(to)) {
+                    spots.push((key(parent(to)), leaf(to).to_string(), spot));
+                }
+            }
+        }
+        for (folder, name, spot) in spots {
+            map.entry(folder).or_default().insert(name, spot);
+        }
+        let new: HashMap<String, &String> = moved.iter().map(|(from, to)| (key(from), to)).collect();
+        let place = |folder: &String| {
+            let mut up = folder.as_str();
+            while !up.is_empty() {
+                if let Some(to) = new.get(up) {
+                    return Some(format!("{}{}", key(to), &folder[up.len()..]));
+                }
+                up = parent(up);
+            }
+            None
+        };
+        let folders: Vec<(String, String)> = map.keys().filter_map(|k| place(k).map(|n| (k.clone(), n))).collect();
+        let folders: Vec<(String, Folder)> = folders.into_iter().filter_map(|(k, n)| map.remove(&k).map(|f| (n, f))).collect();
+        changed |= !folders.is_empty();
+        map.extend(folders);
+        if changed {
+            save(map);
+        }
+    });
+}

@@ -433,6 +433,9 @@ pub struct Window {
     pub weighed: std::cell::RefCell<Option<Weighed>>,
     /// A letter was typed that no name can have: said right at the name, until the next one.
     pub bad_name: bool,
+    /// Something changed in an open folder, and it will be read again shortly. And when that was last done.
+    changes: bool,
+    refreshed: u64,
     pub marquee: Rect,
     /// Selected when the marquee started.
     pub before: HashSet<usize>,
@@ -890,6 +893,8 @@ impl Window {
                 field: None,
                 renaming: String::new(),
                 bad_name: false,
+                changes: false,
+                refreshed: 0,
                 ring: None,
                 spans: Default::default(),
                 weighed: Default::default(),
@@ -1398,7 +1403,10 @@ impl Window {
                 WM_CHANGED => {
                     if let Some(t) = self.tabs.iter_mut().find(|t| t.id == w.0) {
                         t.dirty = true;
-                        self.timer(T_CHANGED, 150);
+                        // Not put off again and again: in a folder that never rests nothing new would show.
+                        if !std::mem::replace(&mut self.changes, true) {
+                            self.timer(T_CHANGED, if ticks() - self.refreshed < 1500 { 700 } else { 150 });
+                        }
                     }
                     Some(0)
                 }
@@ -1544,7 +1552,15 @@ impl Window {
             }
             T_CHANGED => {
                 self.stop_timer(T_CHANGED);
+                (self.changes, self.refreshed) = (false, ticks());
                 for i in 0..self.tabs.len() {
+                    // A long folder that is still being read is read to its end first.
+                    if self.tabs[i].dirty && self.tabs[i].loading && self.tabs[i].query.is_empty() && ticks() - self.tabs[i].asked < 30_000 {
+                        if !std::mem::replace(&mut self.changes, true) {
+                            self.timer(T_CHANGED, 700);
+                        }
+                        continue;
+                    }
                     if std::mem::take(&mut self.tabs[i].dirty) && self.tabs[i].query.is_empty() {
                         self.load(i, true);
                     }
@@ -2389,12 +2405,10 @@ impl Window {
                 if button != 0 {
                     return;
                 }
-                let done = crate::bin::destroy(&crate::bin::find(&chosen));
-                with(window.hwnd(), |w| {
-                    if let Err(e) = done {
-                        w.say(&format!("{}: {e}", tr("Could not delete")), false);
-                    }
-                    w.reload();
+                // Large folders take their time, and the window goes on meanwhile.
+                std::thread::spawn(move || {
+                    let note = crate::bin::destroy(&crate::bin::find(&chosen)).map_or_else(|e| format!("{}: {e}", tr("Could not delete")), |()| String::new());
+                    window.send(WM_JOBDONE, 0, jobs::Done { stopped: !note.is_empty(), note, job: Job { kind: Kind::Destroy, ..Default::default() }, ..Default::default() });
                 });
             });
         });
@@ -2407,8 +2421,11 @@ impl Window {
             let question = Question { title: tr("Empty the Recycle Bin?").into(), text: tr("Everything in it is deleted for good. This cannot be undone.").into(), buttons: vec![tr("Delete for good").into(), tr("Cancel").into()], first: 1, quit: 1, careful: true, ..Default::default() };
             crate::panel::ask_then(question, move |button, _| {
                 if button == 0 {
-                    unsafe { _ = SHEmptyRecycleBinW(Some(window.hwnd()), None, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) }
-                    with(window.hwnd(), |w| w.reload());
+                    std::thread::spawn(move || {
+                        let _com = Com::start();
+                        unsafe { _ = SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) }
+                        window.send(WM_JOBDONE, 0, jobs::Done { job: Job { kind: Kind::Destroy, ..Default::default() }, ..Default::default() });
+                    });
                 }
             });
         });
@@ -2420,6 +2437,7 @@ impl Window {
             a.undo.pop().map(|undo| (undo, a.did.pop()))
         };
         match last {
+            Some((undo, _)) if undo.is_empty() => self.say(tr("The last step replaced files and cannot be undone. Ctrl+Z again takes back the one before."), false),
             Some((undo, was)) => self.start(Job { kind: Kind::Undo, undo, was: was.map(Box::new), ..Default::default() }),
             None => self.say(tr("Nothing to undo"), true),
         }
@@ -2436,6 +2454,7 @@ impl Window {
 
     fn job_done(&mut self, a: jobs::Done) {
         if self.closing {
+            keep_track(&a); // a new name typed last keeps the folder's colour, and Ctrl+Z in another window knows of it
             if jobs::running() == 0 {
                 self.later(|h| _ = unsafe { DestroyWindow(h) });
             }
@@ -2461,57 +2480,7 @@ impl Window {
             }
             return;
         }
-        // Colours and tags follow what was renamed or moved, and come back with an undo.
-        {
-            let mut app = app();
-            let mut changed = false;
-            for step in &a.undo {
-                match step {
-                    jobs::Step::Rename { path, name } => changed |= app.settings.carry(&join(parent(path), name), path),
-                    jobs::Step::MoveBack { path, folder, name } => changed |= app.settings.carry(&join(folder, name), path),
-                    _ => {}
-                }
-            }
-            if a.job.kind == Kind::Undo {
-                for step in &a.job.undo {
-                    match step {
-                        // Only what is really back: an undo can fail half way.
-                        jobs::Step::Rename { path, name } => {
-                            let back = join(parent(path), name);
-                            if exists(&back) && !exists(path) {
-                                changed |= app.settings.carry(path, &back);
-                            }
-                        }
-                        jobs::Step::MoveBack { path, folder, name } => {
-                            let back = join(folder, name);
-                            if exists(&back) && !exists(path) {
-                                changed |= app.settings.carry(path, &back);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            if changed {
-                app.settings.save();
-            }
-        }
-        let count = a.undo.len();
-        {
-            let mut app = app();
-            if count > 0 {
-                app.undo.push(a.undo);
-                app.did.push(Job { undo: Vec::new(), was: None, ..a.job.clone() });
-            }
-            if a.job.kind == Kind::Undo {
-                // Taken back without a hitch: it can be done again.
-                if let Some(was) = a.job.was.clone().filter(|_| !a.stopped && a.result.is_ok()) {
-                    app.redo.push(*was);
-                }
-            } else if !a.job.again && count > 0 {
-                app.redo.clear(); // something new was done: the old way forward is gone
-            }
-        }
+        let (moved, count) = keep_track(&a);
         let failed = a.result.is_err();
         let cancelled = matches!(a.result.0 as u32, 0x800704C7 | 0x80270000);
         if a.job.kind == Kind::Undo {
@@ -2539,6 +2508,21 @@ impl Window {
             self.pasted = 0;
         }
         for i in 0..self.tabs.len() {
+            // A tab that shows a folder with a new name goes along.
+            let new = moved.iter().find(|(from, _)| !self.tabs[i].path.is_empty() && !self.tabs[i].packed && inside(&self.tabs[i].path, from)).map(|(from, to)| {
+                let rest: String = self.tabs[i].path.chars().skip(trimmed(from).chars().count()).collect();
+                format!("{}{rest}", trimmed(to))
+            });
+            if let Some(new) = new.filter(|n| is_folder(n) && !exists(&self.tabs[i].path)) {
+                let window = self.win();
+                let t = &mut self.tabs[i];
+                t.watcher.stop();
+                t.watcher.start(window, WM_CHANGED, t.id, &new);
+                t.path = new;
+                if i == self.current {
+                    self.set_title();
+                }
+            }
             let t = &mut self.tabs[i];
             if t.path.is_empty() {
                 continue;
@@ -2634,7 +2618,7 @@ impl Window {
         // On a phone the address of a file is not made of names.
         let old = self.tab().items.iter().find(|i| self.tab().path_of(i) == path).map_or_else(|| leaf(&path).to_string(), |i| leaf(&i.name).to_string());
         let mut name = self.rename.text().trim_end_matches([' ', '.']).trim_start_matches(' ').to_string();
-        if !keep || name.is_empty() {
+        if !keep || name.is_empty() || self.rename.text() == old {
             return;
         }
         let t = self.tab();
@@ -2649,7 +2633,7 @@ impl Window {
                 let (was, end) = if is_folder(&p) { (leaf(&p), "") } else { (stem(leaf(&p)), extension_of(leaf(&p))) };
                 let new = format!("{}{end}", patterned(&typed, was, i + 1).unwrap_or_default());
                 if !good_name(&new) {
-                    self.say(tr("A name can't contain  \\ / : * ? \" < > |"), false);
+                    self.say(tr(jobs::why_not(&new)), false);
                     return;
                 }
                 if new != leaf(&p) {
@@ -2669,7 +2653,7 @@ impl Window {
             return;
         }
         if !good_name(&name) {
-            self.say(tr("A name can't contain  \\ / : * ? \" < > |"), false);
+            self.say(tr(jobs::why_not(&name)), false);
             return;
         }
         let (mut paths, mut names) = (vec![path.clone()], vec![name.clone()]);
@@ -2946,3 +2930,49 @@ fn tagged(query: &str, root: &str) -> Option<Vec<String>> {
 pub const DUPLICATES: &str = "duplicates:";
 /// In the search field, followed by another folder: what is different between this folder and that one.
 pub const COMPARE: &str = "compare:";
+
+/// Colours, tags, pins and spots follow what a job renamed or moved, and come back with an undo. And the job goes to what
+/// Ctrl+Z can take back. Answers what has a new place now, and how many steps there are to take back.
+pub fn keep_track(a: &jobs::Done) -> (Vec<(String, String)>, usize) {
+    let mut moved: Vec<(String, String)> = Vec::new();
+    for step in &a.undo {
+        match step {
+            jobs::Step::Rename { path, name } => moved.push((join(parent(path), name), path.clone())),
+            jobs::Step::MoveBack { path, folder, name } => moved.push((join(folder, name), path.clone())),
+            _ => {}
+        }
+    }
+    if a.job.kind == Kind::Undo {
+        let back: Vec<(String, String)> = a.job.undo.iter().filter_map(|step| match step {
+            jobs::Step::Rename { path, name } => Some((path.clone(), join(parent(path), name))),
+            jobs::Step::MoveBack { path, folder, name } => Some((path.clone(), join(folder, name))),
+            _ => None,
+        }).collect();
+        // Only what is really back: an undo can fail half way. Where two swap their names, both names are there.
+        let taken: HashSet<String> = back.iter().map(|b| key(&b.1)).collect();
+        moved.extend(back.into_iter().filter(|(from, to)| exists(to) && (!exists(from) || taken.contains(&key(from)) && !a.stopped)));
+    }
+    let mut app = app();
+    if !moved.is_empty() {
+        if app.settings.carry_all(&moved) {
+            app.settings.save();
+        }
+        crate::spots::carry(&moved);
+    }
+    let count = a.undo.len();
+    // Older files were replaced, and those do not come back. Ctrl+Z says so, instead of taking back what was done before.
+    let final_one = count == 0 && !a.made.is_empty() && matches!(a.job.kind, Kind::Copy | Kind::Move | Kind::Rename);
+    if count > 0 || final_one {
+        app.undo.push(a.undo.clone());
+        app.did.push(Job { undo: Vec::new(), was: None, ..a.job.clone() });
+    }
+    if a.job.kind == Kind::Undo {
+        // Taken back without a hitch: it can be done again.
+        if let Some(was) = a.job.was.clone().filter(|_| !a.stopped && a.result.is_ok()) {
+            app.redo.push(*was);
+        }
+    } else if !a.job.again && (count > 0 || final_one) {
+        app.redo.clear(); // something new was done: the old way forward is gone
+    }
+    (moved, count)
+}

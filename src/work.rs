@@ -120,9 +120,7 @@ impl Sink_Impl {
             }
             return;
         }
-        if op.top {
-            note(&mut n, &op, path, made);
-        }
+        note(&mut n, &op, path, made);
     }
 }
 
@@ -144,7 +142,9 @@ fn note(n: &mut Notes, op: &Op, path: String, made: Option<&IShellItem>) {
     if path.is_empty() {
         return;
     }
-    n.made.push(path.clone());
+    if op.top {
+        n.made.push(path.clone());
+    }
     // It took the place of something. Taking that back would not bring the older one back.
     if op.over {
         return;
@@ -172,7 +172,7 @@ fn take_place(op: &Op) -> Result<()> {
             SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(h(&target).as_ptr() as *const _), None);
             // A move to another drive is a copy, and the older place is cleared last.
             if op.what == What::Move {
-                DeleteFileW(&long(&op.from))?;
+                erase(&op.from)?;
             }
         }
         swapped
@@ -382,7 +382,11 @@ fn reason(op: &Op, hr: HRESULT) -> String {
             None => tr("Another program is using it. Close it there, then try again.").into(),
         };
     }
-    let words = if denied(hr) {
+    let words = if op.bin.is_none() && odd(&op.from) {
+        "Windows cannot work with a name that ends in a dot or a space. Rename it first, then it works."
+    } else if op.bin.is_none() && !denied(hr) && h(&op.from).len() >= 260 && exists(&op.from) {
+        "The name with all its folders is too long. A shorter name or fewer folders help."
+    } else if denied(hr) {
         if op.admin { "Windows does not allow it, not even for an administrator." } else { "Windows allows this only to an administrator." }
     } else if is(&[COPYENGINE_E_DISK_FULL, COPYENGINE_E_DISK_FULL_CLEAN, COPYENGINE_E_REMOVABLE_FULL, win(ERROR_DISK_FULL), win(ERROR_HANDLE_DISK_FULL)]) {
         "The drive is full. Make room, then try again."
@@ -447,6 +451,13 @@ fn plan(job: &Job) -> Vec<Op> {
         ops.push(Op::new(What::New(job.names.len() == 1), "", &job.folder, job.names.first().map_or("", |n| n)));
     }
     for step in job.undo.iter().rev() {
+        // The folder it came from may be gone by now: it went when it was empty.
+        if let Step::MoveBack { folder, .. } | Step::Restore { folder, .. } = step
+            && !exists(folder)
+            && exists(&root(folder))
+        {
+            _ = std::fs::create_dir_all(long(folder).to_string_lossy());
+        }
         ops.push(match step {
             Step::Rename { path, name } => Op::new(What::Rename, path, parent(path), name),
             Step::Remove { path } => Op::new(What::Delete, path, "", ""),
@@ -704,6 +715,10 @@ fn perform(batch: &[Op], ticket: &Arc<Ticket>, notes: &Arc<Mutex<Notes>>) -> Res
             let name = h(if o.alias.is_empty() { &o.name } else { &o.alias });
             let name = if name.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) };
             let add = || -> Result<()> {
+                // Windows would leave off the dot at the end, and take the file of that other name.
+                if o.bin.is_none() && odd(&o.from) {
+                    return Err(gone(ERROR_INVALID_NAME)());
+                }
                 match o.what {
                     What::Copy => op.CopyItem(&item()?, &into()?, name, &sink),
                     // To another drive over an older file: the copy first, then the place, then the source goes.
@@ -724,6 +739,79 @@ fn perform(batch: &[Op], ticket: &Arc<Ticket>, notes: &Arc<Mutex<Notes>>) -> Res
         }
         op.PerformOperations()
     }
+}
+
+/// New names that are the names of others that get new ones too ("1, 2, 3" turned round), and names Windows' engine cannot take
+/// because they are too long or end in a dot. All of them get their name, or none. None: nothing of this kind.
+fn rename_here(ops: &[Op], back: bool) -> Option<Done> {
+    use std::collections::HashSet;
+    if ops.is_empty() || ops.iter().any(|o| o.what != What::Rename) {
+        return None;
+    }
+    let from: HashSet<String> = ops.iter().map(|o| key(&o.from)).collect();
+    let taken: HashSet<String> = ops.iter().filter(|o| !same_path(&o.from, &o.target())).map(|o| key(&o.target())).collect();
+    let knot = from.iter().any(|f| taken.contains(f));
+    if !knot && !ops.iter().any(|o| odd(&o.from) || h(&o.from).len() >= 260) {
+        return None;
+    }
+    // A folder together with something inside of it, found by a search: the inner one would no longer be where it was.
+    let below = |path: &str| {
+        let mut up = parent(path);
+        while !up.is_empty() && !from.contains(&key(up)) {
+            up = parent(up);
+        }
+        !up.is_empty()
+    };
+    if ops.iter().any(|o| below(&o.from)) {
+        return None;
+    }
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let shift = |a: &str, b: &str| unsafe { MoveFileExW(&long(a), &long(b), MOVE_FILE_FLAGS(0)) };
+    let aside = |o: &Op| join(&o.folder, &format!("~{:x}n{:x}.kept", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    // Where each one is now.
+    let mut now: Vec<String> = ops.iter().map(|o| o.from.clone()).collect();
+    let mut failed = None;
+    for (i, o) in ops.iter().enumerate().filter(|(_, o)| taken.contains(&key(&o.from))) {
+        let to = aside(o);
+        match shift(&now[i], &to) {
+            Ok(()) => now[i] = to,
+            Err(e) => {
+                failed = Some(e.code());
+                break;
+            }
+        }
+    }
+    for (i, o) in ops.iter().enumerate() {
+        if failed.is_some() {
+            break;
+        }
+        let mut to = o.target();
+        if exists(&to) && !same_path(&to, &now[i]) {
+            let (name, folder) = (leaf(&to).to_string(), is_folder(&now[i]));
+            to = free_name(&o.folder, if folder { &name } else { stem(&name) }, if folder { "" } else { extension_of(&name) });
+        }
+        match shift(&now[i], &to) {
+            Ok(()) => now[i] = to,
+            Err(e) => failed = Some(e.code()),
+        }
+    }
+    if let Some(code) = failed {
+        // Everything gets its old name again, by way of names nothing has.
+        for (at, o) in now.iter_mut().zip(ops).filter(|(at, o)| **at != o.from) {
+            let to = aside(o);
+            if shift(at, &to).is_ok() {
+                *at = to;
+            }
+        }
+        ops.iter().enumerate().filter(|(i, o)| now[*i] != o.from).for_each(|(i, o)| _ = shift(&now[i], &o.from));
+        return Some(Done { stopped: true, result: code, ..Default::default() });
+    }
+    for (o, to) in ops.iter().zip(&now) {
+        let what = if is_folder(to) { SHCNE_RENAMEFOLDER } else { SHCNE_RENAMEITEM };
+        unsafe { SHChangeNotify(what, SHCNF_PATHW, Some(h(&o.from).as_ptr() as *const _), Some(h(to).as_ptr() as *const _)) }
+    }
+    let undo = ops.iter().zip(&now).map(|(o, to)| Step::Rename { path: to.clone(), name: leaf(&o.from).into() }).collect();
+    Some(Done { made: now, undo: if back { Vec::new() } else { undo }, ..Default::default() })
 }
 
 /// Removes emptied folders, the inner ones first. One that still holds anything stays: Windows refuses.
@@ -750,7 +838,11 @@ pub fn run_with(job: Job, ticket: &Arc<Ticket>) -> Done {
         return off(job, done);
     }
     let (mut merged, mut skipped) = (Vec::new(), false);
-    let ops = spread(plan(&job), ticket, &mut merged, &mut skipped);
+    let ops = plan(&job);
+    if let Some(done) = rename_here(&ops, job.kind == Kind::Undo) {
+        return Done { job, ..done };
+    }
+    let ops = spread(ops, ticket, &mut merged, &mut skipped);
     let Some(mut ops) = settle(ops, ticket, &mut skipped) else { return off(job, done) };
     if ticket.stopped() || !room(&ops, ticket) {
         return off(job, done);

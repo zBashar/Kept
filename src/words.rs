@@ -320,6 +320,9 @@ const ARABIC: &[(&str, &str)] = &[
     ("Working\u{2026}", "جارٍ العمل\u{2026}"),
     ("The list of this PC is off, see More", "قائمة هذا الحاسوب متوقفة، انظر «المزيد»"),
     ("Snipt, Typt, Dockt, Kashkool and others", "Snipt وTypt وDockt وKashkool وغيرها"),
+    ("Windows keeps this name for itself. Choose another one.", "يحتفظ Windows بهذا الاسم لنفسه. اختر اسمًا آخر."),
+    ("Windows cannot work with a name that ends in a dot or a space. Rename it first, then it works.", "لا يستطيع Windows التعامل مع اسم ينتهي بنقطة أو مسافة. أعد تسميته أولًا، ثم ينجح الأمر."),
+    ("The last step replaced files and cannot be undone. Ctrl+Z again takes back the one before.", "استبدلت الخطوة الأخيرة ملفات ولا يمكن التراجع عنها. Ctrl+Z مرة أخرى يتراجع عمّا قبلها."),
     ("A name can't contain  \\ / : * ? \" < > |", "لا يمكن أن يحتوي الاسم على  \\ / : * ? \" < > |"),
     // Jobs
     ("Copying", "جارٍ النسخ"),

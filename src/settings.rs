@@ -265,24 +265,44 @@ impl Settings {
 
     /// A file or folder has a new name or place: its colour and tags go with it, and those of what is inside it.
     pub fn carry(&mut self, from: &str, to: &str) -> bool {
-        let (old, new) = (crate::base::key(from), crate::base::key(to));
-        if old == new || old.is_empty() {
+        self.carry_all(&[(from.to_string(), to.to_string())])
+    }
+
+    /// As `carry`, for all of a job at once: when two swap their names, each keeps its own colour. The pins at the side and
+    /// the view a folder was given go along too.
+    pub fn carry_all(&mut self, moved: &[(String, String)]) -> bool {
+        use crate::base::{key, parent, trimmed};
+        let map: std::collections::HashMap<String, &(String, String)> = moved.iter().filter(|(a, b)| !a.is_empty() && trimmed(a) != trimmed(b)).map(|m| (key(&m.0), m)).collect();
+        if map.is_empty() {
             return false;
         }
-        let inside = format!("{old}\\");
-        let moved = |k: &str| if k == old { Some(new.clone()) } else { k.strip_prefix(&inside).map(|rest| format!("{new}\\{rest}")) };
-        let mut changed = false;
-        for (k, now) in self.colors.keys().filter_map(|k| moved(k).map(|n| (k.clone(), n))).collect::<Vec<_>>() {
-            if let Some(c) = self.colors.remove(&k) {
-                self.colors.insert(now, c);
-                changed = true;
+        // The spelling keeps its capitals: the new beginning, then what came after the old one.
+        let place = |path: &str| {
+            let low = key(path);
+            let mut up = low.as_str();
+            while !up.is_empty() {
+                if let Some((from, to)) = map.get(up) {
+                    let rest: String = path.chars().skip(trimmed(from).chars().count()).collect();
+                    return Some(format!("{}{rest}", trimmed(to)));
+                }
+                up = parent(up);
             }
-        }
-        for (k, now) in self.tags.keys().filter_map(|k| moved(k).map(|n| (k.clone(), n))).collect::<Vec<_>>() {
-            if let Some((bits, spelled)) = self.tags.remove(&k) {
-                // The spelling keeps its capitals: the new beginning, then what came after the old one.
-                let rest: String = spelled.chars().skip(crate::base::trimmed(from).chars().count()).collect();
-                self.tags.insert(now, (bits, format!("{}{rest}", crate::base::trimmed(to))));
+            None
+        };
+        let mut changed = false;
+        let colors: Vec<_> = self.colors.keys().filter_map(|k| place(k).map(|n| (k.clone(), key(&n)))).collect();
+        let colors: Vec<_> = colors.into_iter().filter_map(|(k, n)| self.colors.remove(&k).map(|c| (n, c))).collect();
+        let tags: Vec<_> = self.tags.iter().filter_map(|(k, (_, spelled))| place(spelled).map(|n| (k.clone(), n))).collect();
+        let tags: Vec<_> = tags.into_iter().filter_map(|(k, n)| self.tags.remove(&k).map(|(bits, _)| (key(&n), (bits, n)))).collect();
+        let folders: Vec<_> = self.folders.keys().filter_map(|k| place(k).map(|n| (k.clone(), key(&n)))).collect();
+        let folders: Vec<_> = folders.into_iter().filter_map(|(k, n)| self.folders.remove(&k).map(|v| (n, v))).collect();
+        changed |= !colors.is_empty() || !tags.is_empty() || !folders.is_empty();
+        self.colors.extend(colors);
+        self.tags.extend(tags);
+        self.folders.extend(folders);
+        for pin in &mut self.pins {
+            if let Some(new) = place(pin) {
+                *pin = new;
                 changed = true;
             }
         }
@@ -367,7 +387,7 @@ impl Settings {
     }
 
     pub fn remember(&mut self, path: &str, view: View) {
-        if self.folders.len() > 1000 {
+        if self.folders.len() >= 5000 {
             self.folders.pop_first();
         }
         self.folders.insert(key(path), view);
