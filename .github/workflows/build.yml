@@ -48,6 +48,8 @@ jobs:
           key: rust-${{ hashFiles('Cargo.lock', 'src/**') }}
           restore-keys: rust-
       - run: ./build.sh test
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: ${{ contains(github.event.head_commit.message, '[again]') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test' && 'none' || 'symbols' }}
       - run: printf '{"version":"%s","sha256":"%s"}\n' "${{ steps.version.outputs.version }}" "$(sha256sum build/Kept.exe | cut -d' ' -f1)" | tee build/kept.json
       - uses: actions/upload-artifact@v7
         with:
@@ -102,8 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [1, 2]
-        load: [0, 6]
+        on: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -113,7 +114,7 @@ jobs:
       - shell: pwsh
         env:
           KEPT_QUIET: 1
-        run: ./tools/again.ps1 build\Kept.exe -Rounds 16 -Load ${{ matrix.load }}
+        run: ./tools/fonts.ps1 (Resolve-Path build\Kept.exe) -Often 14
   # A window that opens: no frame without it. With [open] the newest public version is measured the same way, to compare.
   open:
     needs: build

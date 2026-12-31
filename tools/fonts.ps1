@@ -1,6 +1,6 @@
 # The look at fonts and installers with the space bar: are they shown, does Install put a font in place for real, does
 # Remove take it off again, and does nothing of an installer run by itself? The pictures are there to be looked at.
-param([string]$Exe = ".\Kept.exe")
+param([string]$Exe = ".\Kept.exe", [int]$Often = 0) # Often: opens the settings of a fresh Kept so many times more
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -21,6 +21,7 @@ public static class M {
 "@
 [M]::SetProcessDPIAware() | Out-Null; $env:KEPT_QUIET = "1"; $env:KASHKOOL_STYLE = "$PWD\fonts-style"; $fails = 0
 [M]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3) | Out-Null
+$stalls = "$env:TEMP\kept-stalls.txt"; Start-Process pwsh "-NoProfile -File `"$PSScriptRoot\stall.ps1`" -With $PID -Out `"$stalls`"" -WindowStyle Hidden
 function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
 function Keys($k, $wait = 500) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
 $work = "C:\Studio"; $fonts = "$work\Fonts"; $apps = "$work\Installers"; New-Item -ItemType Directory -Force $fonts, $apps | Out-Null
@@ -52,6 +53,8 @@ function Card { $s = [M]::Inside($h); $w = [Math]::Min($s[2] * 0.92, 780); $t = 
 function Listed($name) { $k = Get-Item "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts" -ErrorAction SilentlyContinue; if ($k) { foreach ($n in $k.GetValueNames()) { if ($n -like "$name*") { "$n = $($k.GetValue($n))" } } } }
 function Look($name) { Keys "{ESC}" 300; Keys $name 1500; Keys " " 2500 }
 
+function Settings-Often($n) { foreach ($i in 1..$n) { Open $work @("kit_style=$(("Windows", "Frosted", "Linux", "Mac")[$i % 4])", "language=$(("en", "ar")[$i % 2])"); "settings $i at $(Get-Date -Format HH:mm:ss)"; Keys "^," 2500; Click 862 118 1500 } }
+if ($Often) { Settings-Often 4 }
 Open $fonts; Look "Rub"; Shot "font-variable"
 $c = Card; Click ($c[2] - 60) ($c[1] + 57) 4000; $now = Listed "Rubik"; Check $now "Install puts the font among those of Windows: $now"
 $file = ($now -split " = ")[1]; Check ($file -and (Test-Path $file)) "and its file is there: $file"
@@ -85,4 +88,6 @@ if ($zip.Count) { Check ((tar -tf $zip[0].FullName) -contains "settings.txt") "a
 Click 650 509 1000; Shot "reset-asked"; Check ((Worn) -eq "Frosted") "one press resets nothing: $(Worn)"
 Click 650 509 500; $there = Again; Check ($there -and (Worn) -ne "Frosted") "the second press resets the settings and Kept is back: [$(Worn)]"; Shot "reset-done"
 Keys "{ESC}" 500; Keys "^," 1500; Click 862 118 1500; Shot "restore-offered"; Click 660 406 1000; Shot "restore-asked"; Click 660 406 500; $there = Again; Check ($there -and (Worn) -eq "Frosted") "a backup brings the settings back: [$(Worn)]"; Shot "restore-done"
+if ($Often) { Settings-Often $Often }
+Get-Content $stalls
 "$fails failed"; exit $fails
