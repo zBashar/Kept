@@ -63,9 +63,11 @@ Part "create vdisk file=$vhd maximum=900 type=expandable", "select vdisk file=$v
 $free = Eject; if ($free) { "this PC does not let the drive go even without Kept: $free" }; Pull; Start-Sleep 1; Plug
 
 Open C:\Studio; Start-Sleep 6; $why = Eject; Check (-not $why) "a drive that is not open in Kept is ejected $why"; Pull; Start-Sleep 7; Plug
-Open "V:\Shoots"; Shot "open"; $why = Eject; Check (-not $why) "a drive that is open in Kept is ejected $why"; Start-Sleep 2; Alive "after that"; Shot "ejected"; Pull; Start-Sleep 7
+Open "V:\Shoots"; Shot "open"; $why = Eject; Check (-not $why) "a drive that is open in Kept is ejected $why"; Start-Sleep 3; Alive "after that"; Shot "ejected"; Check (-not (Listed "zebrafilm.txt")) "its files are no longer shown as if they were there"
+Pull; Start-Sleep 2; Plug; Check (Until { Listed "zebrafilm.txt" } 15) "and they show again when it is back"; Set-Content V:\Shoots\otter.txt "x"; Check (Until { Listed "otter.txt" } 6) "and what is new in it shows by itself"; Shot "back"; Pull; Start-Sleep 7
 
-Open "::pc"; Check (Until { [bool](Found "Brief") } 90) "the names of this PC are there"; Check (-not (Found "zebrafilm")) "a drive that is not there has nothing to find"
+Remove-Item "$env:LOCALAPPDATA\Kept\names.bin" -ErrorAction SilentlyContinue; Open "::pc"; $read = [Diagnostics.Stopwatch]::StartNew(); [void](Until { Test-Path "$env:LOCALAPPDATA\Kept\names.bin" } 420); "all disks are read after $([int]$read.Elapsed.TotalSeconds) s"
+Check (Until { [bool](Found "Brief") } 90) "the names of this PC are there"; Check (-not (Found "zebrafilm")) "a drive that is not there has nothing to find"
 Plug; $there = Until { [bool](Found "zebrafilm") } 60; Check $there "a drive that was plugged in later is searched"; Shot "found"
 Set-Content V:\Shoots\heronfilm.txt "x"; Check (Until { [bool](Found "heronfilm") } 20) "and what is new on it"
 Pull; Start-Sleep 7; Check (-not (Found "zebrafilm")) "pulled out, its files are gone from the search"; Alive "after the drive was pulled out"; Shot "gone"
@@ -74,8 +76,8 @@ Plug; Check (Until { [bool](Found "zebrafilm") } 60) "and back when it is back"
 # Pulled out in the middle of a copy: no half file taken for a whole one, a plain word about it, and Kept goes on.
 $film = New-Object byte[] (64MB); (New-Object Random 1).NextBytes($film); $f = [IO.File]::Create("C:\Studio\Film.mov"); foreach ($i in 1..11) { $f.Write($film, 0, $film.Length) }; $f.Close()
 Open "V:\Shoots"; $l = New-Object Collections.Specialized.StringCollection; [void]$l.Add("C:\Studio\Film.mov"); [Windows.Forms.Clipboard]::SetFileDropList($l); [M]::SetForegroundWindow($h) | Out-Null; Keys "^v" 100
-[void](Until { (Get-ChildItem V:\Shoots -Filter "Film*" -ErrorAction SilentlyContinue).Count -gt 0 } 5); Pull; Start-Sleep 3; Shot "pulled"; Alive "a drive pulled out in the middle of a copy"
+[void](Until { (Get-ChildItem V:\Shoots -Filter "Film*" -ErrorAction SilentlyContinue).Count -gt 0 } 5); Dismount-DiskImage -ImagePath $vhd | Out-Null; Start-Sleep 3; Shot "pulled"; Alive "a drive pulled out in the middle of a copy"
 Keys "{ESC}" 800; Keys "{ESC}" 800; Shot "pulled-after"; Alive "and after the message"; Check ((Get-Item C:\Studio\Film.mov).Length -eq 11 * 64MB) "the film itself is untouched"
-Plug; Start-Sleep 1; Check (-not (Test-Path V:\Shoots\Film.mov) -or (Get-Item V:\Shoots\Film.mov).Length -lt 1) "no half film under the name of the whole one"
+Plug; Start-Sleep 1; $there = Test-Path V:\Shoots\Film.mov; "the film is there: $there"; Check (-not $there -or (Get-FileHash V:\Shoots\Film.mov).Hash -eq (Get-FileHash C:\Studio\Film.mov).Hash) "no half film under the name of the whole one"
 Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force; Pull
 if ($fails) { "$fails failed"; exit 1 }; "all right"

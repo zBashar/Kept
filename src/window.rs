@@ -2140,6 +2140,25 @@ impl Window {
             t.focus = t.focus.filter(|_| !t.items.is_empty()).map(|f| f.min(t.items.len() - 1));
             t.loading = false;
         }
+        // A folder on a drive that left does not go on showing its files, and one whose drive is back is read again.
+        let window = self.win();
+        for i in 0..self.tabs.len() {
+            let t = &mut self.tabs[i];
+            if !t.query.is_empty() || t.path.as_bytes().get(1..3) != Some(b":\\") {
+                continue;
+            }
+            let there = drives.iter().any(|d| d.place.get(..1).is_some_and(|l| l.eq_ignore_ascii_case(&t.path[..1])));
+            // 2, 3, 15, 21, 55, 1167: not found, no such drive, nothing in it, not there any more.
+            if if there { !matches!(t.error, 2 | 3 | 15 | 21 | 55 | 1167) } else { t.error != 0 } {
+                continue;
+            }
+            if there {
+                t.watcher.stop();
+                let path = t.path.clone();
+                t.watcher.start(window, WM_CHANGED, t.id, &path);
+            }
+            self.load(i, true);
+        }
         self.redraw();
     }
 
