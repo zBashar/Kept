@@ -6,7 +6,7 @@ use crate::base::*;
 use crate::files::{FOLDER, HIDDEN, LINK, SYSTEM, each_entry};
 use memchr::memmem::Finder;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Duration;
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
@@ -395,6 +395,9 @@ fn catch_up(changed: &HashSet<String>, round: u32) {
     }
 }
 
+/// When Windows last had more to tell than it could. 0: nothing was missed.
+static MISSED: AtomicU64 = AtomicU64::new(0);
+
 /// Someone who tells what changes on one drive.
 struct Eye {
     drive: String,
@@ -445,6 +448,10 @@ fn watch(drive: String, round: u32) -> Option<Eye> {
                 || GetOverlappedResult(folder, &wait, &mut got, true).is_err()
             {
                 break;
+            }
+            if got == 0 {
+                // So much at once that Windows could not say what: the drives are read anew once it is quiet.
+                MISSED.store(ticks().max(1), Ordering::Relaxed);
             }
             let mut folders = Vec::new();
             let mut at = buffer.as_ptr() as *const u8;
@@ -666,13 +673,21 @@ pub fn switch(on: bool) {
         READY.store(true, Ordering::Relaxed);
         TRUE.store(true, Ordering::Relaxed);
         save();
-        let (mut unsaved, mut last, mut looked) = (0, ticks(), 0);
+        let (mut unsaved, mut last, mut looked, mut read) = (0, ticks(), 0, 0);
         while still() {
             std::thread::sleep(Duration::from_millis(700));
             let changed: HashSet<String> = std::mem::take(&mut *CHANGED.lock().unwrap()).into_iter().collect();
             if !changed.is_empty() {
                 unsaved += changed.len();
                 catch_up(&changed, round);
+            }
+            let missed = MISSED.load(Ordering::Relaxed);
+            if missed != 0 && ticks() - missed > 20_000 && (read == 0 || ticks() - read > 10 * 60 * 1000) {
+                MISSED.store(0, Ordering::Relaxed);
+                read_drives(true, false, round);
+                COUNT.store(ALL.read().unwrap().as_ref().map_or(0, |a| a.len()), Ordering::Relaxed);
+                read = ticks();
+                unsaved += 1;
             }
             if ticks() - looked > 5000 {
                 unsaved += usize::from(drives.look(round));
