@@ -322,6 +322,8 @@ pub const T_UPDATING: usize = 9;
 pub const T_FRONT: usize = 10;
 /// Looks now and then whether another Kashkool program gave all of them a new style.
 pub const T_STYLE: usize = 11;
+/// In Clear: looks whether another window lies under this one (`under.rs`).
+pub const T_UNDER: usize = 12;
 
 type Later = Box<dyn FnOnce(HWND)>;
 
@@ -372,6 +374,8 @@ pub struct Window {
     pub moving: Cell<bool>,
     /// Liquid glass is to be drawn once unseen, while nothing else goes on.
     pub warming: bool,
+    /// Does another window lie under this one? Only known where one sees through the window.
+    pub under: Option<bool>,
     /// How far each thing under the mouse has lit up, from 0 to 1, for the small animations.
     pub glow: RefCell<HashMap<(Hot, usize), f32>>,
     /// Things on their way from one place or state to another, by a number of their own: how far each is.
@@ -930,6 +934,7 @@ impl Window {
                 pdf: Default::default(),
                 pick: None,
                 warming: false,
+                under: None,
                 glow: Default::default(),
                 slides: Default::default(),
                 lively: true,
@@ -1335,6 +1340,9 @@ impl Window {
                     Some(0)
                 }
                 WM_MOVE => {
+                    if self.under.is_some() {
+                        self.look_under();
+                    }
                     // The picture of a video lies on the window and has to follow it.
                     if self.player.borrow().is_some() || self.layout.borrow().is_some() {
                         self.redraw();
@@ -1459,6 +1467,7 @@ impl Window {
         match id {
             T_BLINK => self.redraw(),
             T_FRONT => self.pick_front(),
+            T_UNDER => self.look_under(),
             T_WORK => {
                 if jobs::running() == 0 {
                     self.stop_timer(T_WORK);

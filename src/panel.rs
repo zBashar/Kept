@@ -627,7 +627,7 @@ impl Panel {
         match (self.look.glass, self.look.lens) {
             (false, _) => self.look.card,
             (true, true) => self.look.clear,
-            (true, false) => alpha(self.look.card, if self.look.bare { 0.94 } else { 0.86 }),
+            (true, false) => alpha(self.look.card, if self.look.sharp { 0.94 } else { 0.86 }),
         }
     }
 

@@ -379,6 +379,7 @@ pub(crate) const SLIDE_PLACE: usize = 10_000_000;
 pub(crate) const SLIDE_PANE: usize = 9001;
 const SLIDE_LOOK: usize = 9002;
 const SLIDE_FOLD: usize = 9010;
+pub(crate) const SLIDE_UNDER: usize = 9011;
 const SLIDE_STAGE: usize = 9003;
 
 thread_local! {
@@ -936,7 +937,8 @@ impl Window {
         self.frame += 1;
         self.tidy_pick();
         self.canvas.mirror(arabic(), self.width);
-        if !self.canvas.begin(self.look.clear) {
+        let ground = self.ground();
+        if !self.canvas.begin(ground) {
             return;
         }
         if self.warming {

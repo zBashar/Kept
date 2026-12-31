@@ -397,6 +397,7 @@ function Ground($kind) {
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 `$b = New-Object Drawing.Bitmap 1024, 768; `$g = [Drawing.Graphics]::FromImage(`$b); `$g.Clear([Drawing.Color]::$(if ($kind -eq 'black') { 'Black' } else { 'White' }))
 if ('$kind' -eq 'busy') { `$i = 0; foreach (`$c in 'OrangeRed','Gold','MediumSeaGreen','DodgerBlue','DarkViolet','Black','HotPink','Teal') { foreach (`$k in 0..5) { `$x = (`$i * 197) % 1000; `$y = (`$i * 131) % 740; `$g.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.Color]::FromName(`$c))), `$x - 60, `$y - 60, 90 + (`$i * 13) % 120, 90 + (`$i * 29) % 120); `$i++ } }; `$f = New-Object Drawing.Font 'Segoe UI', 20; foreach (`$y in 0..17) { `$g.DrawString('Words that lie behind the glass, over and over again, black on white', `$f, [Drawing.Brushes]::Black, 0, `$y * 42) } }
+if ('$kind' -eq 'words') { `$f = New-Object Drawing.Font 'Segoe UI', 16; foreach (`$k in 0..18) { `$g.DrawString("Dune coffee house, line `$k. The new menus come before the week ends, and the cups are ready.", `$f, [Drawing.Brushes]::Black, 8, 40 * `$k) } }
 `$w = New-Object Windows.Forms.Form; `$w.FormBorderStyle = 'None'; `$w.StartPosition = 'Manual'; `$w.Bounds = New-Object Drawing.Rectangle 0, 0, 1024, 768; `$w.BackgroundImage = `$b; `$w.ShowInTaskbar = `$false
 [Windows.Forms.Application]::Run(`$w)
 "@
@@ -407,6 +408,19 @@ foreach ($kind in "white", "black", "busy") {
   Look "liquid-$kind" "kit_style=Liquid Glass", "preview=1", "seen=1"
   if ($kind -eq "busy") { Look "liquid-light" "kit_style=Liquid Glass", "kit_style_dark=0", "preview=1", "seen=1" }
   Stop-Process $ground.Id -Force
+}
+# Clear over a page of words: a ground of its own as soon as a window lies under Kept, and none over the desktop.
+foreach ($dark in 1, 0) {
+  Look "clear-desktop-$dark" "kit_style=Clear", "kit_style_dark=$dark", "seen=1"
+  $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh(); $h = $q.MainWindowHandle; $at = [W]::Place($h)
+  # A strip at the foot of the window, where nothing is written: how far its colours are from the ground of the style.
+  function Strip { $b = New-Object Drawing.Bitmap 200, 12; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($at[0] + 420, $at[1] + $at[3] - 16, 0, 0, $b.Size); $g.Dispose(); $most = 0; foreach ($x in 0..199) { foreach ($y in 0..11) { $c = $b.GetPixel($x, $y); $v = ($c.R + $c.G + $c.B) / 3; if (-not $dark) { $v = 255 - $v }; $most = [Math]::Max($most, $v) } }; [int]$most }
+  $free = Strip; $ground = Ground $(if ($dark) { "white" } else { "black" }); Start-Sleep 5; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2; $over = Strip; Shot "clear-over-$dark"
+  Stop-Process $ground.Id -Force; Start-Sleep 2; $again = Strip; Shot "clear-again-$dark"
+  Check ($over -le 45) "Clear, dark ${dark}: nothing behind can be read over another window ($over of 255 show through)"
+  Check ($again -eq $free -and $free -gt $over) "Clear, dark ${dark}: over the desktop it is as clear as before ($free, then $again)"
+  $ground = Ground "words"; Start-Sleep 5; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2; Shot "clear-words-$dark"; Stop-Process $ground.Id -Force
+  $q.CloseMainWindow() | Out-Null; Start-Sleep 2
 }
 # Another Kashkool program makes its style universal while Kept is open: Kept takes it by itself.
 $shared = "$env:LOCALAPPDATA\Kashkool Kit"; New-Item -ItemType Directory -Force $shared | Out-Null
