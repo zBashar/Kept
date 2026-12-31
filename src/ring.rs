@@ -48,8 +48,11 @@ impl Window {
                 parts.entry(p).or_default().push(*z);
             }
         }
-        if let Some(mut strip) = parts.remove(&STRIP) {
-            strip.sort_by(|a, b| (a.area.t / 30.).round().total_cmp(&(b.area.t / 30.).round()).then(a.area.l.total_cmp(&b.area.l)));
+        // As they are read: line by line, not in the order they were drawn.
+        for zones in parts.values_mut() {
+            zones.sort_by(|a, b| (a.area.t / 30.).round().total_cmp(&(b.area.t / 30.).round()).then(a.area.l.total_cmp(&b.area.l)));
+        }
+        if let Some(strip) = parts.remove(&STRIP) {
             parts.extend(strip.into_iter().enumerate().map(|(i, z)| (STRIP + i, vec![z])));
         }
         parts.into_iter().collect()
@@ -266,10 +269,11 @@ impl Window {
         if self.looking || self.sharing.is_some() || self.asking.is_some() || (hot == Hot::Set) != (self.sheet.is_some() && !self.sheet_out) {
             return;
         }
-        let mut pill = false;
+        let (mut pill, mut out) = (false, 0.);
         let area: Option<Rect> = if hot == Hot::Set {
             self.parts.borrow().iter().find(|p| p.id == index && p.seen).map(|p| {
                 pill = matches!(p.kind, Kind::Page | Kind::Option) && p.area.h() < 30.;
+                out = if p.kind == Kind::Switch { 7. } else { 3. };
                 p.area
             })
         } else {
@@ -277,7 +281,6 @@ impl Window {
         };
         let Some(r) = area else { return };
         let look = &self.look;
-        let out = if hot == Hot::Set { 3. } else { 0. };
         let r = rect((r.l - out).max(2.), (r.t - out).max(2.), (r.r + out).min(self.width - 2.), (r.b + out).min(self.height - 2.));
         // Where it stands around something round, such as the names of the pages, it is round as well.
         let round = if look.radius < 1. { 0. } else if pill { look.round(16.) } else { look.radius + out };

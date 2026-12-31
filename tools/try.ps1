@@ -199,7 +199,7 @@ Click 410 122 800; Shot "menu-sort-or-view"; Keys "{ESC}" 500
 Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the numbered files: $($p.MainWindowTitle)"
 # The Tab key goes through the parts of the window with a ring, and in the settings it reaches every switch.
 Keys "poster 1" 1000; foreach ($i in 1..8) { Keys "{TAB}" 500; Shot "tab-$i" }; Keys "{TAB}" 500
-foreach ($i in 1..3) { Keys "+{TAB}" 300 }; Keys "{DOWN}{DOWN}" 500; Shot "tab-place"; Keys "{ENTER}" 2500; $p.Refresh(); $where = $p.MainWindowTitle; Keys "%{LEFT}" 2000; Check ($where -notlike "Work*") "Tab and the arrows reach a folder at the side, and Enter opens it ($where)"
+foreach ($i in 1..2) { Keys "+{TAB}" 300 }; Keys "{DOWN}{DOWN}" 500; Shot "tab-place"; Keys "{ENTER}" 2500; $p.Refresh(); $where = $p.MainWindowTitle; Keys "%{LEFT}" 2000; Check ($where -notlike "Work*") "Tab and the arrows reach a folder at the side, and Enter opens it ($where)"
 Keys "{ESC}" 500; Keys "poster 1" 1000; Keys "^," 1500; Keys "{TAB}" 500; Shot "tab-pages"; Keys "{RIGHT}" 300; Keys " " 1200; Keys "{TAB}" 500; Shot "tab-switch"
 $was = @(Get-Content $set | Where-Object { $_ -like "hidden=*" }); Keys " " 1200; $now = @(Get-Content $set | Where-Object { $_ -like "hidden=*" }); Keys " " 1200; $then = @(Get-Content $set | Where-Object { $_ -like "hidden=*" })
 Check ("$was" -ne "$now" -and "$then" -eq "$was") "Tab, the arrows and the space reach a switch in the settings ($was, $now, $then)"
