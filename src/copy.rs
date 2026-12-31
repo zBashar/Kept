@@ -175,9 +175,25 @@ pub fn fast(job: &Job, ticket: Option<&Ticket>) -> Option<(Done, Vec<(String, St
     if free < plan.bytes + (64 << 20) {
         return None; // Windows says best that there is no room
     }
-    let _one = ONE.lock().unwrap();
-    STOP.store(0, Ordering::Relaxed);
     let mut done = Done { job: job.clone(), ..Default::default() };
+    // While other long work is going, small files go with Windows beside it. Only large ones wait, and can be stopped meanwhile.
+    let _one = loop {
+        if let Ok(one) = ONE.try_lock() {
+            break one;
+        }
+        let Some(t) = ticket else { break ONE.lock().unwrap() };
+        if plan.files.iter().all(|f| f.2 < LARGE) {
+            return None;
+        }
+        if t.stopped() {
+            done.stopped = true;
+            return Some((done, Vec::new()));
+        }
+        t.now(tr("Waiting for the work before it"));
+        t.pump();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    };
+    STOP.store(0, Ordering::Relaxed);
     for (i, (from, to)) in plan.folders.iter().enumerate() {
         let made = unsafe { CreateDirectoryExW(&long(from), &long(to), None) };
         if let Err(e) = made {

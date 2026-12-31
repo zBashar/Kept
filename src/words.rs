@@ -361,6 +361,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("A name can't contain  \\ / : * ? \" < > |", "لا يمكن أن يحتوي الاسم على  \\ / : * ? \" < > |"),
     // Jobs
     ("Copying", "جارٍ النسخ"),
+    ("Waiting for the work before it", "بانتظار انتهاء العمل السابق"),
     ("Packing", "جارٍ الضغط"),
     ("Saving the sound", "جارٍ حفظ الصوت"),
     ("Save the sound as M4A", "حفظ الصوت بصيغة M4A"),
