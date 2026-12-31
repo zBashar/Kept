@@ -683,13 +683,15 @@ impl Window {
         a.settings.colors.get(&key(path)).map(|&c| rgb(c, 1.))
     }
 
-    fn draw_item(&self, path: &str, item: &Item, r: Rect, size: f32, large: bool, opacity: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_item(&self, path: &str, item: &Item, r: Rect, size: f32, large: bool, opacity: f32, chosen: bool) {
         if item.folder()
             && let Some(c) = self.own_folder(path, path.len() > 3 && item.attributes & (1 | SYSTEM) == 0)
         {
             // In the large views a folder holds what is in it, as far as that has a picture.
             let names = if large && size >= 40. && !self.tab().packed { self.inside_of(path, item.modified) } else { Vec::new() };
             let pictures: Vec<&ID2D1Bitmap> = names.iter().filter_map(|n| self.picture(n, Some(&Item { name: n.clone(), attributes: 0x80, ..Default::default() }), size, true, false).and_then(|p| p.bitmap.as_ref())).collect();
+            let c = if chosen { self.seen_on_selection(c) } else { c };
             self.draw_folder_as(app().settings.theme.folder, r, c, opacity, &pictures);
             return;
         }
@@ -725,13 +727,21 @@ impl Window {
         } else if tool.program.is_empty() {
             self.canvas.icon(glyph::TOOLS, r, 16., self.look.accent_text);
         } else {
-            self.draw_place(&tool.program, rect(x - 8., y - 8., x + 8., y + 8.));
+            self.draw_place(&tool.program, rect(x - 8., y - 8., x + 8., y + 8.), false);
         }
     }
 
-    pub(crate) fn draw_place(&self, path: &str, r: Rect) {
+    /// A folder of the colour of the selection would vanish in it: while it is chosen it takes the colour of the words there,
+    /// white on most, as on a Mac. A folder that stands out keeps its own.
+    fn seen_on_selection(&self, c: Color) -> Color {
+        let (on, ink) = (self.look.selected, self.look.on_selected);
+        let apart = ((c.r - on.r).powi(2) + (c.g - on.g).powi(2) + (c.b - on.b).powi(2)).sqrt();
+        if on.a > 0.9 && apart < 0.45 { Color { a: c.a, ..ink } } else { c }
+    }
+
+    pub(crate) fn draw_place(&self, path: &str, r: Rect, chosen: bool) {
         if let Some(c) = self.own_folder(path, plain_folder(path)) {
-            return self.draw_folder(r, c, 1.);
+            return self.draw_folder(r, if chosen { self.seen_on_selection(c) } else { c }, 1.);
         }
         self.draw_picture(self.picture(if path.is_empty() { COMPUTER } else { path }, None, r.w(), false, false).and_then(|p| p.bitmap.as_ref()), r, 1.);
     }
@@ -1156,7 +1166,7 @@ impl Window {
             if !settling && !on && i + 1 != self.current && !over && i + 1 < self.tabs.len() && !turned {
                 c.line(dot(r.r, 18.), dot(r.r, 32.), look.split, 1.);
             }
-            self.draw_place(&t.path, rect(x + 10., 17., x + 26., 33.));
+            self.draw_place(&t.path, rect(x + 10., 17., x + 26., 33.), false);
             let title = if t.query.is_empty() { self.title_of(&t.path) } else { trf("Search: {}", &[&t.query]) };
             c.text(&look.titled(&title), rect(x + 34., 8., r.r - 34., TITLE), Font::Small, ink);
             self.add(Hot::Tab, r, i, "");
@@ -1605,7 +1615,7 @@ impl Window {
                 Some(tag) => c.fill(rect(at_sign + 3., middle - 5., at_sign + 13., middle + 5.), rgb(crate::look::TAGS[tag].1, 1.), 5.),
                 // Windows hands out a blank sheet for OneDrive's folder: it gets a cloud, in OneDrive's blue.
                 None if p.quick && !p.pinned && p.name == "OneDrive" => c.icon(0xE753, rect(at_sign - 1., middle - 9., at_sign + 17., middle + 9.), 15., rgb(0x2B88D8, 1.)),
-                None => self.draw_place(&p.path, rect(at_sign, middle - 8., at_sign + 16., middle + 8.)),
+                None => self.draw_place(&p.path, rect(at_sign, middle - 8., at_sign + 16., middle + 8.), pill || self.is_drop(&p.path)),
             }
             let words = 1. - (folded * 1.6).min(1.);
             if words > 0. {
@@ -1883,7 +1893,7 @@ impl Window {
                 }
                 let middle = (r.t + r.b) / 2.;
                 let path = join(&a.path, &item.name);
-                self.draw_item(&path, item, rect(r.l + 8., middle - 8., r.l + 24., middle + 8.), 16., false, 1.);
+                self.draw_item(&path, item, rect(r.l + 8., middle - 8., r.l + 24., middle + 8.), 16., false, 1., Some(n) == child);
                 c.text(shown(item, extensions), rect(r.l + 32., r.t + 2., r.r - if item.folder() { 18. } else { 6. }, r.b - 2.), Font::Body, if item.folder() { look.ink(Some(n) == child) } else { look.soft_ink(Some(n) == child) });
                 if item.folder() {
                     c.icon(glyph::CHEVRON_RIGHT, rect(r.r - 18., r.t, r.r - 4., r.b), 8., look.faint);
@@ -1979,7 +1989,7 @@ impl Window {
             // As a terminal lists them: d for a folder, - for a file.
             c.text_in(if item.folder() { "d" } else { "-" }, sign, Font::Body, if chosen { text } else if item.folder() { fade(look.accent_text, faded) } else { fade(look.faint, faded) }, Align::Center, false);
         } else {
-            self.draw_item(&path, item, sign, 16., false, faded);
+            self.draw_item(&path, item, sign, 16., false, faded, chosen);
         }
         if look.kashkool {
             c.stroke(sign.inset(-3., -3.), text, 0., 1.);
@@ -2030,7 +2040,7 @@ impl Window {
         let r = if strip { rect(r.l, r.t - 6., r.r, r.b) } else { r };
         let x = (r.l + r.r - size) / 2.;
         // The same room above the picture as beside it (12 inside the highlight), and 8 between picture and name.
-        self.draw_item(&path, item, rect(x, r.t + 14., x + size, r.t + 14. + size), size, true, faded);
+        self.draw_item(&path, item, rect(x, r.t + 14., x + size, r.t + 14. + size), size, true, faded, item.selected || (item.folder() && self.is_drop(&path)));
         let name = rect(r.l + 8., r.t + size + 22., r.r - 8., r.b - 6.);
         if self.renaming == path && self.field == Some(Which::Rename) {
             return self.paint_rename(rect(r.l + 4., name.t, r.r - 4., name.t + 26.));
@@ -2064,7 +2074,7 @@ impl Window {
             c.stroke(r, alpha(look.text, 0.3 * warm), look.panel_radius, 1.);
         }
         let tight = r.w() < 220.;
-        self.draw_place(&item.place, if tight { rect(r.l + 10., r.t + 24., r.l + 34., r.t + 48.) } else { rect(r.l + 14., r.t + 18., r.l + 46., r.t + 50.) });
+        self.draw_place(&item.place, if tight { rect(r.l + 10., r.t + 24., r.l + 34., r.t + 48.) } else { rect(r.l + 14., r.t + 18., r.l + 46., r.t + 50.) }, item.selected);
         let (x, right) = if tight { (r.l + 44., r.r - 10.) } else { (r.l + 60., r.r - 14.) };
         c.text(&item.name, rect(x, r.t + 8., right, r.t + 28.), Font::Body, look.ink(item.selected));
         if item.total == 0 {

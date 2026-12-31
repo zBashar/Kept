@@ -74,6 +74,8 @@ Open $fonts @("preview=1", "pane=300"); Keys "Ami" 2500; Shot "font-pane"
 Open $fonts; Keys "^a" 800; Shot "fonts-selected"; [M]::SetForegroundWindow($h) | Out-Null; Keys "+{F10}" 3500; Shot "fonts-menu"; Keys "{ESC}" 300
 Open $fonts @("kit_style=Mac", "kit_style_dark=0", "language=ar"); Look "Rub"; Shot "font-mac-arabic"
 Open $fonts @("kit_style=Kashkool", "kit_style_dark=1"); Look "Rub"; Shot "font-kashkool"
+# A chosen folder is seen on the selection, also where both are blue.
+foreach ($dark in 0, 1) { Open $work @("kit_style=Mac", "kit_style_dark=$dark"); Keys "^a" 800; Shot "mac-chosen-$dark"; Keys "^+2" 1500; Shot "mac-chosen-large-$dark" }
 Open $fonts; Look "Rub"; [M]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 340, 340, 0x14) | Out-Null; Start-Sleep 1; Shot "font-small"
 $before = @(Get-Process).Count
 foreach ($f in @("Bro", "setup-signed"), @("Cha", "setup-changed"), @("Pac", "setup-msi"), @("Reg", "setup-windows")) { Open $apps; Look $f[0]; Start-Sleep 2; Shot $f[1] }

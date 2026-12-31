@@ -30,7 +30,7 @@ public static class S {
     // The thread of the window is held at once: a moment later it may go on.
     IntPtr first = OpenThread(0x4A, false, main); SuspendThread(first);
     SymInitialize(at, null, true);
-    var mods = new List<ProcessModule>(); foreach (ProcessModule m in p.Modules) mods.Add(m);
+    var mods = new List<ProcessModule>(); for (int i = 0; i < 20; i++) try { foreach (ProcessModule m in Process.GetProcessById(id).Modules) mods.Add(m); break; } catch (Exception) { mods.Clear(); }
     foreach (ProcessThread t in p.Threads) {
       IntPtr th = OpenThread(0x4A, false, t.Id); if (th == IntPtr.Zero) continue;
       IntPtr raw = Marshal.AllocHGlobal(1300 + 16), c = (IntPtr)(((long)raw + 15) & ~15L), f = Marshal.AllocHGlobal(300), sy = Marshal.AllocHGlobal(400);
@@ -60,7 +60,7 @@ while (Get-Process -Id $With -ErrorAction SilentlyContinue) {
     if ([S]::Answers($h, 700)) { continue }
     $since = Get-Date; $n = 0
     do {
-      if ($n -lt 3) { try { $all = [S]::Threads($h) } catch { $all = "could not look: $_" }; Add-Content $Out (("STALL $(Get-Date -Format HH:mm:ss.fff) window $h does not answer`n$all") -replace "(?m)^", "STALL ") }
+      if ($n -lt 3) { try { $all = [S]::Threads($h) + "$((Get-Counter "\PhysicalDisk(_Total)\Avg. Disk Queue Length" -ErrorAction SilentlyContinue).CounterSamples.CookedValue) waiting for the disk" } catch { $all = "could not look: $_" }; Add-Content $Out (("STALL $(Get-Date -Format HH:mm:ss.fff) window $h does not answer`n$all") -replace "(?m)^", "STALL ") }
       $n++; $done = [S]::Answers($h, 2500)
     } while (-not $done -and [S]::Windows().Contains($h))
     Add-Content $Out "STALL over after $(((Get-Date) - $since).TotalSeconds + 0.7) seconds"

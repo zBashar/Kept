@@ -657,7 +657,7 @@ pub fn letters(window: Win) -> bool {
             let read = |words: &str| {
                 let Ok(write) = &write else { return };
                 for family in ["Segoe UI Variable Text", "Segoe UI"] {
-                    for weight in [DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD] {
+                    for weight in [400, 500, 600, 700, 800].map(DWRITE_FONT_WEIGHT) {
                         unsafe {
                             let Ok(f) = write.CreateTextFormat(&h(family), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14., w!("")) else { continue };
                             if let Ok(l) = write.CreateTextLayout(&words.encode_utf16().collect::<Vec<_>>(), &f, 900., 100.) {
