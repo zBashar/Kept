@@ -1,6 +1,6 @@
 //! What a window looks like. Everything drawn that can be clicked is also noted as a Zone.
 use crate::app::*;
-use crate::words::{arabic, tr, trf};
+use crate::words::{arabic, comma, tr, trf};
 use crate::base::*;
 use crate::field::down;
 use crate::files::*;
@@ -2108,7 +2108,7 @@ impl Window {
         c.push(panel);
         let Some(item) = one else {
             let size: u64 = t.items.iter().filter(|i| i.selected).map(|i| i.size).sum();
-            let text = if count > 1 { format!("{}{}", trf("{} selected", &[&count_text(count)]), if size > 0 { format!(", {}", size_text(size)) } else { String::new() }) } else if self.pane_wide() < 200. { tr("Preview").into() } else { tr("Select a file to see it here").into() };
+            let text = if count > 1 { format!("{}{}", trf("{} selected", &[&count_text(count)]), if size > 0 { format!("{}{}", comma(), size_text(size)) } else { String::new() }) } else if self.pane_wide() < 200. { tr("Preview").into() } else { tr("Select a file to see it here").into() };
             c.text_in(&text, rect(r.l, r.t + 20., r.r, r.t + 50.), Font::Body, look.dim, Align::Center, false);
             c.pop();
             return;
@@ -2185,7 +2185,7 @@ impl Window {
         if count > 0 {
             text += &format!("     {}", trf("{} selected", &[&count_text(count)]));
             if !t.drives() && !t.items.iter().any(|i| i.selected && i.folder()) {
-                text += &format!(", {}", size_text(t.items.iter().filter(|i| i.selected).map(|i| i.size).sum()));
+                text += &format!("{}{}", comma(), size_text(t.items.iter().filter(|i| i.selected).map(|i| i.size).sum()));
             }
         }
         if t.loading && !t.query.is_empty() {

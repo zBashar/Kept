@@ -30,6 +30,11 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
     TABLE.get_or_init(|| ARABIC.iter().copied().collect())
 }
 
+/// What stands between two parts of a line.
+pub fn comma() -> &'static str {
+    if arabic() { "، " } else { ", " }
+}
+
 /// The same in the chosen language. What has no Arabic yet stays English.
 pub fn tr(english: &'static str) -> &'static str {
     if arabic() { table().get(english).copied().unwrap_or(english) } else { english }
@@ -73,6 +78,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Tools", "الأدوات"),
     ("Tabs", "علامات التبويب"),
     ("Navigation", "التنقل"),
+    ("Address", "العنوان"),
     ("Places", "الأماكن"),
     ("Status", "الحالة"),
     ("More", "المزيد"),

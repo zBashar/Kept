@@ -888,7 +888,7 @@ impl Window {
         let endings: Vec<&str> = pick.only.iter().filter_map(|p| p.strip_prefix('*')).filter(|p| p.starts_with('.') && !p.contains(['*', '?'])).collect();
         match endings.len() {
             _ if pick.folders => tr("No folders here").into(),
-            n if (1..=3).contains(&n) && n == pick.only.len() => trf("No {} files here", &[&endings.join(", ")]),
+            n if (1..=3).contains(&n) && n == pick.only.len() => trf("No {} files here", &[&endings.join(crate::words::comma())]),
             _ => tr("No files of this kind here").into(),
         }
     }

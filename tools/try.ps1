@@ -34,6 +34,10 @@ public static class W {
       }
       return took; });
   }
+  // Puts away what other programs have on this screen (Windows' own notes to a new machine too), so that only the desktop is left.
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int how);
+  public static void Bare() { IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, null, null)) != IntPtr.Zero) { var s = new StringBuilder(99); GetClassName(h, s, 99); var c = s.ToString(); if (IsWindowVisible(h) && Title(h) != "" && !c.StartsWith("Kept") && c != "Progman" && c != "WorkerW" && c != "Shell_TrayWnd") ShowWindowAsync(h, 0); } }
   // How many levels of Kept's own menu can be seen. It keeps a few of its windows ready, unseen.
   public static int Menus() { int n = 0; IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "KeptMenu", null)) != IntPtr.Zero) if (IsWindowVisible(h)) n++; return n; }
 }
@@ -412,7 +416,7 @@ foreach ($kind in "white", "black", "busy") {
 # Clear over a page of words: a ground of its own as soon as a window lies under Kept, and none over the desktop.
 foreach ($dark in 1, 0) {
   Look "clear-desktop-$dark" "kit_style=Clear", "kit_style_dark=$dark", "seen=1"
-  (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
+  [W]::Bare(); Start-Sleep 2
   $q = Start-Process $Exe -PassThru; Start-Sleep 4; $q.Refresh(); $h = $q.MainWindowHandle; $at = [W]::Place($h)
   # A strip at the foot of the window, where nothing is written: how far its colours are from the ground of the style.
   function Strip { $b = New-Object Drawing.Bitmap 200, 12; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($at[0] + 420, $at[3] - 34, 0, 0, $b.Size); $g.Dispose(); $most = 0; foreach ($x in 0..199) { foreach ($y in 0..11) { $c = $b.GetPixel($x, $y); $v = ($c.R + $c.G + $c.B) / 3; if (-not $dark) { $v = 255 - $v }; $most = [Math]::Max($most, $v) } }; [int]$most }
