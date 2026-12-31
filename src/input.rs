@@ -377,11 +377,11 @@ impl Window {
                 return true;
             }
             VK_F5 => {
-                self.load(self.current, true);
+                self.reload();
                 return true;
             }
             VK_R if control && !alt && !shift => {
-                self.load(self.current, true);
+                self.reload();
                 return true;
             }
             _ => {}
@@ -1082,7 +1082,7 @@ impl Window {
             Hot::Back => self.step(true),
             Hot::Forward => self.step(false),
             Hot::Up => self.go_up(),
-            Hot::Refresh => self.load(self.current, true),
+            Hot::Refresh => self.reload(),
             Hot::Crumb => {
                 let path = self.crumbs.borrow().get(z.index).cloned();
                 if let Some(path) = path {

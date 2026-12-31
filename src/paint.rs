@@ -1712,7 +1712,7 @@ impl Window {
                 }
                 let (inner, align) = if i == 3 { (r.r - 10., Align::Right) } else { (r.r - 22., Align::Left) };
                 c.text_in(name, rect(r.l + if i > 0 { 8. } else { 36. }, r.t, inner, r.b), Font::Small, look.dim, align, false);
-                if t.view.sort as usize == i && t.query.is_empty() {
+                if t.view.sort as usize == i && (t.query.is_empty() || (t.view.sort, t.view.down) != (Sort::Name, false)) {
                     let m = (r.l + r.r) / 2.;
                     c.icon(if t.view.down { glyph::CHEVRON_DOWN } else { glyph::CHEVRON_UP }, rect(m - 8., y + 1., m + 8., y + 9.), 7., look.dim);
                 }

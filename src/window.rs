@@ -2497,8 +2497,21 @@ impl Window {
         }
     }
 
+    /// Column view: what is in the folders above is read again too, and stays where it was scrolled to.
+    fn above_again(&self) {
+        let hidden = app().settings.hidden;
+        for a in self.above.borrow_mut().iter_mut().filter(|a| !far(&a.path) && !beyond(&a.path)) {
+            let mut items = Vec::new();
+            if read_folder(&a.path, hidden, &mut items) == 0 {
+                sort_items(&mut items, Sort::Name, false);
+                a.items = items;
+            }
+        }
+    }
+
     /// Reads the open folder again.
     pub fn reload(&mut self) {
+        self.above_again();
         self.load(self.current, true);
     }
 
@@ -2677,6 +2690,7 @@ impl Window {
             }
             self.load(i, true);
         }
+        self.above_again();
         self.ask_drives();
         // Pressed while this was running. What left nothing to take back must not cost an older step.
         if count > 0 || !a.made.is_empty() || a.job.kind == Kind::Undo {
