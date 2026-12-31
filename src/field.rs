@@ -203,6 +203,19 @@ impl Field {
                 let end = self.len();
                 go(self, end)
             }
+            // The older keys for cut, copy and paste, which many hands still know.
+            VK_DELETE if shift && from != to => {
+                self.copy(true);
+                true
+            }
+            VK_INSERT if shift => {
+                self.paste();
+                true
+            }
+            VK_INSERT if control => {
+                self.copy(false);
+                true
+            }
             VK_BACK | VK_DELETE => {
                 self.note(false);
                 if from == to {

@@ -380,6 +380,10 @@ impl Window {
                 self.load(self.current, true);
                 return true;
             }
+            VK_R if control && !alt && !shift => {
+                self.load(self.current, true);
+                return true;
+            }
             _ => {}
         }
         if key == VK_TAB && !control && !alt && self.tab_key(shift) {
@@ -494,6 +498,12 @@ impl Window {
                 (VK_C, false) => self.copy_files(false),
                 (VK_X, false) => self.copy_files(true),
                 (VK_V, false) => self.paste_files(),
+                (VK_INSERT, false) => self.copy_files(false),
+                // The folder opens in a tab of its own.
+                (VK_RETURN, false) if self.pick.is_none() && t.focus.is_some_and(|f| t.items.get(f).is_some_and(|i| i.selected)) && t.chosen() == 1 => {
+                    let focus = t.focus.unwrap_or(0);
+                    self.open(focus, true)
+                }
                 (VK_Z, false) => self.undo(),
                 (VK_Y, false) | (VK_Z, true) => self.redo(),
                 (VK_SPACE, false) => {
@@ -579,6 +589,7 @@ impl Window {
             VK_BACK => self.step(true),
             VK_F2 => self.rename_selected(),
             VK_DELETE => self.delete_files(shift),
+            VK_INSERT if shift => self.paste_files(),
             VK_ESCAPE => {
                 if !self.cut.is_empty() && shell::clipboard_is_ours() {
                     // What was cut stays where it is, as in File Explorer.
