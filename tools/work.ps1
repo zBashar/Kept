@@ -61,7 +61,7 @@ function Same($a, $b) { # the length, and pieces from all over: this machine rea
 $rest = { @(Get-ChildItem $work, $other -Recurse -Force | Where-Object { $_.Name -like "~*.kept" -or $_.Name -like "*.part*" }).Count }
 
 # A film from the other drive: shown, paused, and at last whole.
-$film = "$other\DUNE spring film.mov"; $junk = New-Object byte[] (64MB); (New-Object Random 4).NextBytes($junk); $f = [IO.File]::Create($film); foreach ($i in 1..24) { $f.Write($junk, 0, $junk.Length) }; $f.Close()
+$film = "$other\DUNE spring film.mov"; $junk = New-Object byte[] (64MB); (New-Object Random 4).NextBytes($junk); $f = [IO.File]::Create($film); foreach ($i in 1..44) { $f.Write($junk, 0, $junk.Length) }; $f.Close()
 $to = "$work\DUNE spring film.mov"; Open; Paste $film
 Check (Wait-For { (Ours) -ne 0 }) "Kept's window shows the copy"; Click 372 32; Shot "paused"; Start-Sleep 1; $a = [M]::Text((Ours)); Start-Sleep 3; $b = [M]::Text((Ours)); Check ($a -eq $b -and $a -match "%") "paused, it stands still: $a, $b"
 Click 372 32; Check (Wait-For { (Ours) -ne 0 -and [M]::Text((Ours)) -ne $b } 20) "and goes on: $([M]::Text((Ours)))"; Check (Gone 200) "the copy comes to its end"; Check (Same $film $to) "the film is whole"

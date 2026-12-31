@@ -266,9 +266,9 @@ Keys "{ESC}"; Keys "poster 3" 800
 # then say what is in them to a screen reader.
 $dune = "$env:LOCALAPPDATA\Kept\tools\dune.txt"; New-Item -ItemType Directory -Force (Split-Path $dune) | Out-Null
 Set-Content $dune "name=DUNE", "program=C:\Windows\notepad.exe", "button=Open DUNE|"
-$other = Start-Process notepad -PassThru; Start-Sleep 3; Stop-Process -Id $other.Id -ErrorAction SilentlyContinue; Start-Sleep 1; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2; Shot "tool-came"
+$other = Start-Process notepad -PassThru; Start-Sleep 3; Stop-Process -Id $other.Id -ErrorAction SilentlyContinue; Start-Sleep 1; [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null; Start-Sleep 2; Shot "tool-came"
 Keys "^," 1500
-& pwsh -NoProfile -File "$PSScriptRoot\describe.ps1" ([long]$h) -Sheet | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
+& pwsh -NoProfile -File "$PSScriptRoot\describe.ps1" ([long]$p.MainWindowHandle) -Sheet | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
 Remove-Item $dune; Keys "{ESC}" 1500
 # The settings behind the gear: the sheet opens beside the files, its pages turn, Esc closes it.
 Click 934 122 0; Burst "sheet-in" 14; Start-Sleep 1; Shot "settings"; Click 690 121 1200; Shot "settings-files"; Click 750 121 1200; Shot "settings-windows"; Click 815 121 1200; Shot "settings-tools"; Click 870 121 1200; Shot "settings-about"
