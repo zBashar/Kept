@@ -56,6 +56,34 @@ pub struct Described {
     pub lines: Vec<MenuLine>,
     /// What the open settings are made of, in the order it is read.
     pub parts: Vec<(Part, RECT)>,
+    /// What the Tab key reaches in the window itself, and which of it the keys go to.
+    pub stops: Vec<(Area, Part, RECT)>,
+    pub at: Option<usize>,
+}
+
+impl Described {
+    /// What the keys go to.
+    fn focused(&self) -> Option<What> {
+        if let Some(id) = self.ring {
+            return Some(What::Part(id));
+        }
+        if let Some(id) = self.at.filter(|id| self.stops.iter().any(|s| s.1.id == *id)) {
+            return Some(What::Stop(id));
+        }
+        self.focus.map(|i| if self.lines.is_empty() { What::Row(i) } else { What::Line(i) })
+    }
+
+    /// What an area holds, in the order it is read.
+    fn within(&self, area: Area) -> Vec<What> {
+        if area == Area::Settings {
+            return self.parts.iter().map(|p| What::Part(p.0.id)).collect();
+        }
+        let mut all: Vec<What> = self.stops.iter().filter(|s| s.0 == area).map(|s| What::Stop(s.1.id)).collect();
+        if area == Area::Files {
+            all.extend(self.rows.iter().map(|r| What::Row(r.0)));
+        }
+        all
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,11 +94,13 @@ pub enum Kind {
     /// One of several.
     Option,
     Button,
+    /// Something to write in.
+    Edit,
     /// Words only.
     Words,
 }
 
-/// One part of the settings.
+/// One part of the settings, or something in the window that the Tab key reaches.
 #[derive(Clone, Debug)]
 pub struct Part {
     pub id: usize,
@@ -137,10 +167,10 @@ pub fn menu_moved(h: HWND, line: Option<usize>) {
     }
 }
 
-/// The ring went to another part of the settings.
-pub fn part_moved(h: HWND, id: usize) {
+/// The keys go to something else now.
+fn moved(h: HWND, what: What) {
     if let Some(doors) = doors() {
-        let piece: IRawElementProviderSimple = Piece::new(h, What::Part(id)).into();
+        let piece: IRawElementProviderSimple = Piece::new(h, what).into();
         unsafe { _ = (doors.raise)(piece.as_raw(), UIA_AutomationFocusChangedEventId) };
     }
 }
@@ -196,6 +226,9 @@ impl Window {
             d.areas.push((Area::Settings, whole(s)));
             d.ring = self.ring.filter(|r| r.0 == crate::window::Hot::Set).map(|r| r.1);
             d.parts = self.parts.borrow().iter().map(|p| (p.clone(), whole(p.area))).collect();
+        } else {
+            d.at = self.told_at();
+            d.stops = self.told().into_iter().map(|(a, p)| (a, p.clone(), whole(p.area))).collect();
         }
 
         let first = g.range(t).0;
@@ -227,8 +260,19 @@ impl Window {
     /// Notes where things are, for whoever asks next.
     pub fn note(&self) {
         let d = Arc::new(self.describe());
-        if let Ok(mut known) = KNOWN.lock() {
-            known.get_or_insert_default().insert(self.hwnd.0 as isize, d);
+        let Ok(mut known) = KNOWN.lock() else { return };
+        let was = known.get_or_insert_default().insert(self.hwnd.0 as isize, d.clone());
+        drop(known);
+        // Screen readers say what the keys go to as soon as that is something else.
+        let name = |d: &Described| d.focused().map(|w| (w, match w {
+            What::Row(i) => d.rows.iter().find(|r| r.0 == i).map(|r| r.2.clone()),
+            _ => None,
+        }));
+        if self.active
+            && let (Some(now), Some(was)) = (name(&d), was)
+            && Some(&now) != name(&was).as_ref()
+        {
+            moved(self.hwnd, now.0);
         }
     }
 }
@@ -273,6 +317,8 @@ enum What {
     Line(usize),
     /// A part of the settings, by its number.
     Part(usize),
+    /// Something in the window itself, by its number.
+    Stop(usize),
 }
 
 /// Asked on any thread, so it knows the window only by its number and never touches it.
@@ -316,6 +362,7 @@ impl Piece {
             What::Row(i) => d.rows.iter().find(|x| x.0 == i).map(|x| x.1),
             What::Line(i) => d.lines.iter().find(|x| x.index == i).map(|x| x.place),
             What::Part(i) => d.parts.iter().find(|x| x.0.id == i).map(|x| x.1),
+            What::Stop(i) => d.stops.iter().find(|x| x.1.id == i).map(|x| x.2),
         }
     }
 
@@ -334,7 +381,7 @@ impl Piece {
             })
             .to_string(),
             What::Line(_) => self.line().map(|l| l.name).unwrap_or_default(),
-            What::Part(_) => self.part().map(|p| p.name).unwrap_or_default(),
+            What::Part(_) | What::Stop(_) => self.part().map(|p| p.name).unwrap_or_default(),
             What::Row(i) => self.known().ok().and_then(|d| d.rows.iter().find(|r| r.0 == i).map(|r| r.2.clone())).unwrap_or_default(),
         }
     }
@@ -345,14 +392,17 @@ impl Piece {
     }
 
     fn part(&self) -> Option<Part> {
-        let What::Part(i) = self.what else { return None };
-        self.known().ok()?.parts.iter().find(|p| p.0.id == i).map(|p| p.0.clone())
+        match self.what {
+            What::Part(i) => self.known().ok()?.parts.iter().find(|p| p.0.id == i).map(|p| p.0.clone()),
+            What::Stop(i) => self.known().ok()?.stops.iter().find(|p| p.1.id == i).map(|p| p.1.clone()),
+            _ => None,
+        }
     }
 
     /// Presses a part of the settings, when the window gets to it.
     fn press(&self) -> Result<()> {
         let Some(p) = self.part().filter(|p| p.kind != Kind::Words) else { return Err(Error::from_hresult(HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32))) };
-        unsafe { PostMessageW(Some(self.hwnd()), WM_PRESS, WPARAM(p.id), LPARAM(0)) }
+        unsafe { PostMessageW(Some(self.hwnd()), WM_PRESS, WPARAM(p.id), LPARAM(matches!(self.what, What::Stop(_)) as isize)) }
     }
 
     /// Asks the window to do it, when it gets to it.
@@ -387,7 +437,7 @@ impl IRawElementProviderSimple_Impl for Piece_Impl {
         if let Some(part) = self.part() {
             let piece = Piece::new(self.hwnd(), self.what);
             match (part.kind, pattern) {
-                (Kind::Button, UIA_InvokePatternId) => return IInvokeProvider::from(piece).cast(),
+                (Kind::Button | Kind::Edit, UIA_InvokePatternId) => return IInvokeProvider::from(piece).cast(),
                 (Kind::Switch, UIA_TogglePatternId) => return IToggleProvider::from(piece).cast(),
                 (Kind::Page | Kind::Option, UIA_SelectionItemPatternId) => return ISelectionItemProvider::from(piece).cast(),
                 _ => {}
@@ -407,11 +457,12 @@ impl IRawElementProviderSimple_Impl for Piece_Impl {
             What::Area(Area::Status) => UIA_StatusBarControlTypeId,
             What::Area(_) => UIA_PaneControlTypeId,
             What::Row(_) => UIA_ListItemControlTypeId,
-            What::Part(_) => match self.part().map(|p| p.kind) {
+            What::Part(_) | What::Stop(_) => match self.part().map(|p| p.kind) {
                 Some(Kind::Page) => UIA_TabItemControlTypeId,
                 Some(Kind::Switch) => UIA_CheckBoxControlTypeId,
                 Some(Kind::Option) => UIA_RadioButtonControlTypeId,
                 Some(Kind::Button) => UIA_ButtonControlTypeId,
+                Some(Kind::Edit) => UIA_EditControlTypeId,
                 _ => UIA_TextControlTypeId,
             },
         };
@@ -421,17 +472,16 @@ impl IRawElementProviderSimple_Impl for Piece_Impl {
             UIA_IsEnabledPropertyId if matches!(self.what, What::Line(_)) => VARIANT::from(self.line().is_some_and(|l| l.on)),
             UIA_AcceleratorKeyPropertyId => VARIANT::from(BSTR::from(self.line().map(|l| l.keys).unwrap_or_default())),
             UIA_ItemStatusPropertyId => VARIANT::from(BSTR::from(self.line().map_or("", |l| if l.checked { tr("Chosen") } else if l.more { tr("Has more") } else { "" }))),
-            UIA_HelpTextPropertyId if matches!(self.what, What::Part(_)) => VARIANT::from(BSTR::from(self.part().map(|p| p.about).unwrap_or_default())),
+            UIA_HelpTextPropertyId if matches!(self.what, What::Part(_) | What::Stop(_)) => VARIANT::from(BSTR::from(self.part().map(|p| p.about).unwrap_or_default())),
             UIA_IsOffscreenPropertyId if matches!(self.what, What::Part(_)) => VARIANT::from(!self.part().is_some_and(|p| p.seen)),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId | UIA_IsEnabledPropertyId => VARIANT::from(true),
             UIA_IsOffscreenPropertyId => VARIANT::from(self.known().is_ok_and(|d| self.place(&d).is_none())),
             UIA_IsKeyboardFocusablePropertyId => VARIANT::from(match self.what {
                 What::Row(_) | What::Line(_) => true,
-                What::Part(_) => self.part().is_some_and(|p| p.kind != Kind::Words),
+                What::Part(_) | What::Stop(_) => self.part().is_some_and(|p| p.kind != Kind::Words),
                 _ => false,
             }),
-            UIA_HasKeyboardFocusPropertyId if matches!(self.what, What::Part(_)) => VARIANT::from(matches!(self.what, What::Part(id) if self.known().is_ok_and(|d| d.ring == Some(id)))),
-            UIA_HasKeyboardFocusPropertyId => VARIANT::from(matches!(self.what, What::Row(i) | What::Line(i) if self.known().is_ok_and(|d| d.focus == Some(i)))),
+            UIA_HasKeyboardFocusPropertyId => VARIANT::from(self.known().is_ok_and(|d| d.focused() == Some(self.what))),
             UIA_FrameworkIdPropertyId => VARIANT::from(BSTR::from("Kept")),
             _ => VARIANT::default(),
         })
@@ -459,15 +509,19 @@ impl IRawElementProviderFragment_Impl for Piece_Impl {
             if forward { all.get(at + 1).copied() } else { at.checked_sub(1).map(|i| all[i]) }
         };
         let areas = || d.areas.iter().map(|a| What::Area(a.0)).collect::<Vec<_>>();
-        let rows = || d.rows.iter().map(|r| What::Row(r.0)).collect::<Vec<_>>();
         let lines = || d.lines.iter().map(|l| What::Line(l.index)).collect::<Vec<_>>();
-        let parts = || d.parts.iter().map(|p| What::Part(p.0.id)).collect::<Vec<_>>();
+        // In which area this one stands.
+        let home = || match self.what {
+            What::Part(_) => Some(Area::Settings),
+            What::Row(_) => Some(Area::Files),
+            What::Stop(i) => d.stops.iter().find(|s| s.1.id == i).map(|s| s.0),
+            _ => None,
+        };
+        let around = || home().map(|a| d.within(a)).unwrap_or_default();
         let to = match (self.what, direction) {
-            (What::Area(Area::Settings), NavigateDirection_FirstChild) => parts().first().copied(),
-            (What::Area(Area::Settings), NavigateDirection_LastChild) => parts().last().copied(),
-            (What::Part(_), NavigateDirection_Parent) => Some(What::Area(Area::Settings)),
-            (What::Part(_), NavigateDirection_NextSibling) => beside(parts(), true),
-            (What::Part(_), NavigateDirection_PreviousSibling) => beside(parts(), false),
+            (What::Part(_) | What::Row(_) | What::Stop(_), NavigateDirection_Parent) => home().map(What::Area),
+            (What::Part(_) | What::Row(_) | What::Stop(_), NavigateDirection_NextSibling) => beside(around(), true),
+            (What::Part(_) | What::Row(_) | What::Stop(_), NavigateDirection_PreviousSibling) => beside(around(), false),
             (What::Window, NavigateDirection_FirstChild) if !d.lines.is_empty() => lines().first().copied(),
             (What::Window, NavigateDirection_LastChild) if !d.lines.is_empty() => lines().last().copied(),
             (What::Line(_), NavigateDirection_Parent) => Some(What::Window),
@@ -478,11 +532,8 @@ impl IRawElementProviderFragment_Impl for Piece_Impl {
             (What::Area(_), NavigateDirection_Parent) => Some(What::Window),
             (What::Area(_), NavigateDirection_NextSibling) => beside(areas(), true),
             (What::Area(_), NavigateDirection_PreviousSibling) => beside(areas(), false),
-            (What::Area(Area::Files), NavigateDirection_FirstChild) => rows().first().copied(),
-            (What::Area(Area::Files), NavigateDirection_LastChild) => rows().last().copied(),
-            (What::Row(_), NavigateDirection_Parent) => Some(What::Area(Area::Files)),
-            (What::Row(_), NavigateDirection_NextSibling) => beside(rows(), true),
-            (What::Row(_), NavigateDirection_PreviousSibling) => beside(rows(), false),
+            (What::Area(a), NavigateDirection_FirstChild) => d.within(a).first().copied(),
+            (What::Area(a), NavigateDirection_LastChild) => d.within(a).last().copied(),
             _ => None,
         };
         match to {
@@ -498,6 +549,7 @@ impl IRawElementProviderFragment_Impl for Piece_Impl {
             What::Row(i) => (2, i as i32),
             What::Line(i) => (3, i as i32),
             What::Part(i) => (4, i as i32),
+            What::Stop(i) => (5, i as i32),
         };
         unsafe {
             let list = SafeArrayCreateVector(VT_I4, 0, 3);
@@ -559,12 +611,8 @@ impl IRawElementProviderFragmentRoot_Impl for Piece_Impl {
 
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
         let d = self.known()?;
-        if let Some(id) = d.ring {
-            return self.fragment(What::Part(id));
-        }
-        match d.focus {
-            Some(i) if !d.lines.is_empty() => self.fragment(What::Line(i)),
-            Some(i) => self.fragment(What::Row(i)),
+        match d.focused() {
+            Some(what) => self.fragment(what),
             None => nothing(),
         }
     }
@@ -604,7 +652,11 @@ impl ISelectionItemProvider_Impl for Piece_Impl {
     }
 
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
-        Ok(Piece::new(self.hwnd(), What::Area(Area::Settings)).into())
+        let area = match self.what {
+            What::Stop(i) => self.known()?.stops.iter().find(|s| s.1.id == i).map_or(Area::Tabs, |s| s.0),
+            _ => Area::Settings,
+        };
+        Ok(Piece::new(self.hwnd(), What::Area(area)).into())
     }
 }
 

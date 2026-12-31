@@ -203,7 +203,9 @@ impl Pen<'_> {
             }
             // Where none is ever the chosen one they are buttons.
             let kind = if matches!(first, RESET | BRING) { Kind::Button } else { Kind::Option };
-            self.part(first + i, kind, name, title, now == Some(i), rect(x, self.y, x + wide, self.y + 26.));
+            // "Match Windows" stands under three settings: which one is said with it.
+            let told = if title.is_empty() || first == RESET { name.to_string() } else { format!("{title}: {name}") };
+            self.part(first + i, kind, &told, title, now == Some(i), rect(x, self.y, x + wide, self.y + 26.));
             x = self.w.pill(Hot::Set, first + i, name, x, self.y, now == Some(i), "") + 6.;
         }
         self.y += 26. + 16.;

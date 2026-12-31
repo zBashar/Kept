@@ -148,7 +148,7 @@ Keys "poster 1"; Keys "+{DOWN}+{DOWN}+{DOWN}"; Keys "{F2}"; Keys "Shot ##"; Shot
 Check ((Test-Path "$work\Shot 01.png") -and (Test-Path "$work\Shot 04.png") -and -not (Test-Path "$work\Poster 2.png")) "a pattern renames many files at once"
 Keys "^z" 2500; Check ((Test-Path "$work\Poster 1.png") -and (Test-Path "$work\Poster 4.png")) "Ctrl+Z takes all the names back"
 Keys "^+n" 2000; Keys "Fresh{ENTER}" 1500; Check (Test-Path "$work\Fresh") "a new folder gets the name typed"
-Keys "notes"; Keys "^c"; Keys "Fresh" 1200; Keys "{ENTER}" 1200
+Keys "notes"; Keys "^c" 1500; Keys "Fresh" 1200; Keys "{ENTER}" 1200
 $p.Refresh(); Check ($p.MainWindowTitle -eq "Fresh - Kept") "Enter opens the folder: $($p.MainWindowTitle)"
 Keys "^v" 2000; Check (Test-Path "$work\Fresh\notes.txt") "copy and paste"
 Keys "%{UP}" 1200; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "Alt+Up"
@@ -203,12 +203,14 @@ RightClick 400 197 3000; Shot "menu-folder"; Keys "{ESC}" 500; Keys "{ESC}" 500;
 Click 410 122 800; Shot "menu-sort-or-view"; Keys "{ESC}" 500
 Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the numbered files: $($p.MainWindowTitle)"
 # The Tab key goes through the parts of the window with a ring, and in the settings it reaches every switch.
-Keys "poster 1" 1000; foreach ($i in 1..8) { Keys "{TAB}" 500; Shot "tab-$i" }; Keys "{TAB}" 500
+Keys "poster 1" 1000; function Focused { $f = [Windows.Automation.AutomationElement]::FocusedElement.Current; "$($f.Name) ($($f.ControlType.ProgrammaticName -replace 'ControlType.'))" }
+$told = foreach ($i in 1..8) { Keys "{TAB}" 500; Focused; Shot "tab-$i" }; $said = @($told | Where-Object { $_ -notlike "SHOT*" }); $told | Where-Object { $_ -like "SHOT*" }; Keys "{TAB}" 500
+Check (@($said | Select-Object -Unique).Count -ge 6 -and @($said | Where-Object { $_ -match "^ ?\(|Kept \(" }).Count -eq 0) "a screen reader hears where the ring stands: $($said -join ' | ')"
 foreach ($i in 1..2) { Keys "+{TAB}" 300 }; Keys "{DOWN}{DOWN}" 500; Shot "tab-place"; Keys "{ENTER}" 2500; $p.Refresh(); $where = $p.MainWindowTitle; Keys "%{LEFT}" 2000; Check ($where -notlike "Work*") "Tab and the arrows reach a folder at the side, and Enter opens it ($where)"
 Keys "{ESC}" 500; Keys "poster 1" 1000; Keys "^," 1500; Keys "{TAB}" 500; Shot "tab-pages"; Keys "{RIGHT}" 300; Keys " " 1200; Keys "{TAB}" 500; Shot "tab-switch"
 $was = @(Get-Content $set | Where-Object { $_ -like "hidden=*" }); Keys " " 1200; $now = @(Get-Content $set | Where-Object { $_ -like "hidden=*" }); Keys " " 1200; $then = @(Get-Content $set | Where-Object { $_ -like "hidden=*" })
 Check ("$was" -ne "$now" -and "$then" -eq "$was") "Tab, the arrows and the space reach a switch in the settings ($was, $now, $then)"
-Keys "+{TAB}" 300; Keys "{HOME}" 300; Keys " " 1000; Keys "{TAB}" 400; Shot "tab-styles"; Keys "{DOWN}" 400; Shot "tab-styles-down"; foreach ($i in 1..4) { Keys "{TAB}" 500 }; Shot "tab-wheel"; foreach ($i in 1..4) { Keys "{TAB}" 500 }; Shot "tab-far"; Keys "{ESC}" 1500
+Keys "+{TAB}" 300; Keys "{HOME}" 300; Keys " " 1000; Keys "{TAB}" 400; "        on the page of styles: $(Focused)"; Shot "tab-styles"; Keys "{DOWN}" 400; Shot "tab-styles-down"; foreach ($i in 1..4) { Keys "{TAB}" 500 }; Shot "tab-wheel"; foreach ($i in 1..4) { Keys "{TAB}" 500 }; Shot "tab-far"; Keys "{ESC}" 1500
 Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
 Keys "^t" 2000; Shot "pc"
 Keys "^l"; Keys "c:\windows{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Windows - Kept") "an address can be typed: $($p.MainWindowTitle)"

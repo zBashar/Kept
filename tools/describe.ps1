@@ -15,6 +15,7 @@ try {
     Check (@("Style", "Files", "Windows", "Tools", "About", "Frosted", "Make it universal", "Check for updates", "Close the settings" | Where-Object { $names -notcontains $_ }).Count -eq 0) "the open settings say what is in them: $($names.Count)"
     $r = (Part "Files").Current.BoundingRectangle; $under = $A::FromPoint((New-Object Windows.Point ($r.X + $r.Width / 2), ($r.Y + $r.Height / 2))).Current
     Check ($under.Name -eq "Files" -and $under.ControlType.ProgrammaticName -eq "ControlType.TabItem") "what is under a point of the settings is found: $($under.ControlType.ProgrammaticName) '$($under.Name)'"
+    $twice = @(Parts | Where-Object { $_.Current.ControlType.ProgrammaticName -eq "ControlType.RadioButton" } | ForEach-Object { $_.Current.Name } | Group-Object | Where-Object { $_.Count -gt 1 }); Check ($twice.Count -eq 0) "no two choices have the same name: $($twice.Name -join ', ')"
     Turn "Files"; $p = [Windows.Automation.TogglePattern]::Pattern; $states = foreach ($i in 1..3) { "$((Part 'Show hidden files').GetCurrentPattern($p).Current.ToggleState)"; if ($i -lt 3) { (Part "Show hidden files").GetCurrentPattern($p).Toggle(); Start-Sleep 1 } }
     Check ($states[0] -ne $states[1] -and $states[0] -eq $states[2]) "a switch can be read and turned: $($states -join ', ')"
     Turn "Tools"; $names = @(Parts | ForEach-Object { $_.Current.Name }); Check ($names -contains "DUNE") "a tool that came while the window was open is there: $($names -join ' | ')"

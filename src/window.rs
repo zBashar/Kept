@@ -1368,7 +1368,7 @@ impl Window {
                     Some(0)
                 }
                 WM_PRESS => {
-                    self.press_part(w.0);
+                    if l.0 == 1 { self.press_told(w.0) } else { self.press_part(w.0) }
                     Some(0)
                 }
                 WM_SCROLLTO => {

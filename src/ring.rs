@@ -1,6 +1,7 @@
 //! The Tab key: it walks through the parts of the window, and the arrow keys go along inside a part. A ring shows
 //! where one is. In the settings it reaches everything that can be set.
-use crate::describe::{Kind, Part};
+use crate::describe::{Area, Kind, Part};
+use crate::words::{tr, trf};
 use crate::field::down;
 use crate::look::{Rect, dot, rect};
 use crate::sheet::{SHADE, WHEEL};
@@ -27,6 +28,11 @@ fn part_of(z: &Zone) -> Option<usize> {
         Hot::Pick => STRIP,
         _ => return None,
     })
+}
+
+/// One number for something in the window, for the outside.
+fn number(hot: Hot, index: usize) -> usize {
+    (hot as usize) << 16 | index & 0xFFFF
 }
 
 /// The parts of the settings that keys can reach.
@@ -56,6 +62,105 @@ impl Window {
             parts.extend(strip.into_iter().enumerate().map(|(i, z)| (STRIP + i, vec![z])));
         }
         parts.into_iter().collect()
+    }
+
+    fn press_stop(&mut self, zone: Zone) {
+        self.mouse = dot((zone.area.l + zone.area.r) / 2., (zone.area.t + zone.area.b) / 2.);
+        match zone.hot {
+            Hot::Address => self.edit_address(),
+            Hot::Search => self.edit_search(),
+            Hot::Tab => self.show(zone.index),
+            _ => self.click(zone),
+        }
+        self.redraw();
+    }
+
+    /// A screen reader pressed something in the window itself.
+    pub fn press_told(&mut self, id: usize) {
+        if self.looking || self.sharing.is_some() || self.asking.is_some() || self.sheet.is_some() {
+            return;
+        }
+        let zone = self.stops().into_iter().flat_map(|s| s.1).find(|z| number(z.hot, z.index) == id);
+        if let Some(z) = zone {
+            self.press_stop(z);
+        }
+    }
+
+    /// Where the keys go to at this moment, if that is not the files.
+    pub fn told_at(&self) -> Option<usize> {
+        match (self.field, self.ring) {
+            (Some(Which::Address), _) => Some(number(Hot::Address, 0)),
+            (Some(Which::Search), _) => Some(number(Hot::Search, 0)),
+            (Some(Which::Save), _) => Some(number(Hot::Pick, 2)),
+            (Some(Which::Extra), _) => Some(number(Hot::Pick, 10 + self.extra_at)),
+            (None, Some((hot, index))) if hot != Hot::Set => Some(number(hot, index)),
+            _ => None,
+        }
+    }
+
+    /// Everything the Tab key reaches, with its name, for screen readers.
+    pub fn told(&self) -> Vec<(Area, Part)> {
+        let mut all = Vec::new();
+        for (part, zones) in self.stops() {
+            let area = match part {
+                0 => Area::Tabs,
+                1..=3 => Area::Navigation,
+                4 => Area::Tools,
+                5 => Area::Places,
+                6 => Area::Files,
+                _ => Area::Status,
+            };
+            for z in zones {
+                let (kind, name, about, on) = self.told_as(&z);
+                all.push((area, Part { id: number(z.hot, z.index), kind, name, about, on, area: z.area, seen: true }));
+            }
+        }
+        all
+    }
+
+    fn told_as(&self, z: &Zone) -> (Kind, String, String, bool) {
+        let plain = |name: &str| (Kind::Button, name.to_string(), z.tip.to_string(), false);
+        let i = z.index;
+        match z.hot {
+            Hot::Tab => {
+                let Some(t) = self.tabs.get(i) else { return plain("") };
+                let name = if t.query.is_empty() { self.title_of(&t.path) } else { trf("Search: {}", &[&t.query]) };
+                (Kind::Page, name, t.path.clone(), i == self.current)
+            }
+            Hot::Address => (Kind::Edit, tr("Address").into(), self.tab().path.clone(), false),
+            Hot::Search => (Kind::Edit, tr("Search").into(), self.tab().query.clone(), false),
+            Hot::Crumb => plain(&self.crumbs.borrow().get(i).map_or(String::new(), |p| self.title_of(p))),
+            Hot::Place => self.places.get(i).map_or_else(|| plain(""), |p| (Kind::Button, p.name.clone(), p.path.clone(), false)),
+            Hot::Tool => plain(self.tools.get(i).map_or("", |t| &t.name)),
+            Hot::Sort => plain(tr("Sort")),
+            Hot::View => plain(tr("View")),
+            Hot::Tools => plain(tr("Tools")),
+            Hot::Install => plain(tr("Install")),
+            Hot::BinRestore => plain(tr("Restore")),
+            Hot::BinEmpty => plain(tr("Empty the Recycle Bin\u{2026}")),
+            Hot::Scope => (Kind::Option, tr(if i == 0 { "This folder" } else { "Whole PC" }).into(), z.tip.into(), self.tab().whole == (i == 1)),
+            Hot::Column => plain(&format!("{}: {}", tr("Sort"), [tr("Name"), if self.tab().bin() { tr("Date deleted") } else { tr("Date modified") }, tr("Type"), tr("Size")].get(i).unwrap_or(&""))),
+            Hot::Pick => {
+                let Some(pick) = &self.pick else { return plain("") };
+                match i {
+                    0 if pick.button.is_empty() => plain(if pick.save { tr("Save") } else { tr("Open") }),
+                    0 => plain(&pick.button),
+                    1 => plain(tr("Cancel")),
+                    2 => (Kind::Edit, tr(if pick.folders { "Folder:" } else { "File name:" }).into(), String::new(), false),
+                    _ => pick.extras.get(i.wrapping_sub(10)).map_or_else(|| plain(""), |e| {
+                        // A list and a field have their name in front of them.
+                        let before = pick.extras[..i - 10].last().filter(|b| b.kind == crate::extras::Kind::Label).map_or("", |b| &b.text);
+                        match e.kind {
+                            crate::extras::Kind::Combo => plain(&format!("{before} {}", e.items.get(e.chosen).map_or("", |s| s))),
+                            crate::extras::Kind::Field => (Kind::Edit, before.into(), e.text.clone(), false),
+                            _ => (Kind::Option, e.text.clone(), String::new(), e.on),
+                        }
+                    }),
+                }
+            }
+            // "New folder (Ctrl+Shift+N)": the keys are not part of the name.
+            _ => plain(z.tip.split(" (").next().unwrap_or("")),
+        }
     }
 
     /// Tab, and Shift+Tab for the other way.
@@ -141,13 +246,7 @@ impl Window {
             VK_HOME => 0,
             VK_END => last,
             VK_RETURN | VK_SPACE => {
-                self.mouse = dot((zone.area.l + zone.area.r) / 2., (zone.area.t + zone.area.b) / 2.);
-                match zone.hot {
-                    Hot::Address => self.edit_address(),
-                    Hot::Tab => self.show(zone.index),
-                    _ => self.click(zone),
-                }
-                self.redraw();
+                self.press_stop(zone);
                 return true;
             }
             VK_DELETE if zone.hot == Hot::Tab => {
@@ -258,9 +357,6 @@ impl Window {
             }
         }
         self.redraw();
-        if crate::describe::asked() {
-            crate::describe::part_moved(self.hwnd, id);
-        }
     }
 
     /// The ring itself, over everything else.
