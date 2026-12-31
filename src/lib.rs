@@ -41,6 +41,7 @@ pub mod paint;
 pub mod panel;
 pub mod peek;
 pub mod pictures;
+pub mod ring;
 pub mod rules;
 pub mod settings;
 pub mod setups;

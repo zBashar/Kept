@@ -1053,6 +1053,7 @@ impl Window {
         if self.sheet.is_some() && !self.looking && self.sharing.is_none() {
             self.paint_sheet();
         }
+        self.paint_ring();
         if self.look.lens && self.look.glass && !self.zoomed() {
             self.canvas.rim(rect(0., 0., self.width, self.height), 8., self.look.dark);
         }

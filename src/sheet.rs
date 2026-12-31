@@ -75,7 +75,7 @@ const RESET: usize = 511; // the settings, everything
 const BRING: usize = 520; // one of the backups there are
 
 /// Words of the settings, for screen readers, are numbered from here on.
-const WORDS: usize = 20000;
+pub(crate) const WORDS: usize = 20000;
 
 const READY_KEYS: [&str; 2] = ["Ctrl+Alt+E", "Ctrl+Alt+K"];
 const TEXT_SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.25, "Larger"), (1.5, "Largest")];
@@ -230,7 +230,7 @@ impl Pen<'_> {
         c.circle(at, big, rgb(0xFFFFFF, 1.));
         c.circle(at, big - 2.5, rgb(now, 1.));
         self.w.add(Hot::Set, round, WHEEL, "");
-        self.reads(&trf("Colour wheel: {}", &[&format!("#{now:06X}")]), "", round);
+        self.part(WHEEL, Kind::Words, &trf("Colour wheel: {}", &[&format!("#{now:06X}")]), "", false, round);
 
         // Beside it: what the colour is now, how it reads, and the way back.
         let x = round.r + 20.;
@@ -252,7 +252,7 @@ impl Pen<'_> {
         c.circle(knob, 8., rgb(0xFFFFFF, 1.));
         c.circle(knob, 5.5, rgb(now, 1.));
         self.w.add(Hot::Set, rect(bar.l - 8., bar.t - 8., bar.r + 8., bar.b + 8.), SHADE, "");
-        self.reads(tr("Lighter or darker"), &format!("{}%", (light.clamp(0., 1.) * 100.).round()), bar);
+        self.part(SHADE, Kind::Words, tr("Lighter or darker"), &format!("{}%", (light.clamp(0., 1.) * 100.).round()), false, bar.inset(-8., -8.));
         self.w.wheel_places.set((rect(middle.x, middle.y, middle.x + size / 2. - 8., 0.), bar));
         if own.is_some() {
             self.part(OWN_COLOUR, Kind::Button, tr("Reset colour"), "", false, rect(x, round.t + 112., self.r, round.t + 138.));
@@ -611,6 +611,7 @@ impl Window {
         }
         c.pop();
         sheet.tall.set(p.y + sheet.scroll - top + 20.);
+        *self.spans.borrow_mut() = self.parts.borrow().iter().map(|p| (p.id, p.area.t, p.area.b)).collect();
         for part in self.parts.borrow_mut().iter_mut() {
             let cut = rect(part.area.l, part.area.t.max(top), part.area.r, part.area.b.min(all.b));
             part.seen = cut.b > cut.t;
@@ -736,6 +737,24 @@ impl Window {
 
     /// Where the colour is on the wheel, and the slider. A black says no more which colour it came from, so the last
     /// place is remembered for as long as it is the colour's. Without a colour of one's own the slider is at its clear end.
+    /// The keys on the wheel: around it and outwards, or along the slider. Kept at once.
+    pub(crate) fn nudge_wheel(&mut self, what: usize, sideways: bool, by: f32) {
+        let (mut turn, mut out, mut light) = self.on_wheel(app().settings.theme.kit.colour);
+        match (what, sideways) {
+            (WHEEL, true) => turn = (turn + by * 0.02).rem_euclid(1.),
+            (WHEEL, false) => out = (out + by * 0.05).clamp(0., 1.),
+            _ => light = (light + by * 0.05).clamp(0., 1.),
+        }
+        self.colour_to(turn, out, light);
+        self.keep_wheel();
+    }
+
+    /// Between which heights a page of the settings is seen.
+    pub(crate) fn sheet_sight(&self) -> (f32, f32) {
+        let (all, (head, foot)) = (self.sheet_place(), self.sheet_ends());
+        (all.t + head, all.b - foot)
+    }
+
     fn on_wheel(&self, own: Option<u32>) -> (f32, f32, f32) {
         if let Some(held) = self.wheel_at {
             return held;
@@ -791,8 +810,12 @@ impl Window {
         } else {
             light = ((at.x - bar.l) / bar.w()).clamp(0., 1.);
         }
+        self.colour_to(turn, out, light);
+    }
+
+    fn colour_to(&mut self, turn: f32, out: f32, light: f32) {
         self.wheel_at = Some((turn, out, light));
-        let mut theme = now;
+        let mut theme = app().settings.theme.clone();
         theme.kit.colour = Some(crate::colour::wheel(turn, out, light));
         let shown = self.look.glass;
         self.look = Look::read(&theme);
@@ -982,7 +1005,13 @@ impl Window {
     pub fn sheet_key(&mut self, key: VIRTUAL_KEY) -> bool {
         let Some(sheet) = &mut self.sheet else { return false };
         if !sheet.listening {
-            if sheet.page == 0 && !self.sheet_out && self.style_key(key) {
+            if !self.sheet_out && !crate::field::down(VK_CONTROL) && !crate::field::down(VK_MENU) && self.sheet_ring_key(key) {
+                return true;
+            }
+            if key == VK_ESCAPE && self.ring.is_some_and(|r| r.0 == Hot::Set) {
+                self.ring = None;
+            }
+            if self.sheet.as_ref().is_some_and(|s| s.page == 0) && !self.sheet_out && self.style_key(key) {
                 return true;
             }
             if key == VK_ESCAPE {

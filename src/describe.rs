@@ -47,6 +47,8 @@ pub struct Described {
     /// The files that can be seen: which one, where, and its name.
     pub rows: Vec<(usize, RECT, String)>,
     pub focus: Option<usize>,
+    /// The part of the settings with the ring.
+    pub ring: Option<usize>,
     /// How far down the files are, from 0 to 100, and how much of them fits, also out of 100.
     pub scrolled: f64,
     pub fits: f64,
@@ -135,6 +137,14 @@ pub fn menu_moved(h: HWND, line: Option<usize>) {
     }
 }
 
+/// The ring went to another part of the settings.
+pub fn part_moved(h: HWND, id: usize) {
+    if let Some(doors) = doors() {
+        let piece: IRawElementProviderSimple = Piece::new(h, What::Part(id)).into();
+        unsafe { _ = (doors.raise)(piece.as_raw(), UIA_AutomationFocusChangedEventId) };
+    }
+}
+
 impl Window {
     pub fn describe(&self) -> Described {
         let mut d = Described::default();
@@ -184,6 +194,7 @@ impl Window {
         d.areas.retain(|a| a.1.right > a.1.left);
         if let Some(s) = sheet {
             d.areas.push((Area::Settings, whole(s)));
+            d.ring = self.ring.filter(|r| r.0 == crate::window::Hot::Set).map(|r| r.1);
             d.parts = self.parts.borrow().iter().map(|p| (p.clone(), whole(p.area))).collect();
         }
 
@@ -414,7 +425,12 @@ impl IRawElementProviderSimple_Impl for Piece_Impl {
             UIA_IsOffscreenPropertyId if matches!(self.what, What::Part(_)) => VARIANT::from(!self.part().is_some_and(|p| p.seen)),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId | UIA_IsEnabledPropertyId => VARIANT::from(true),
             UIA_IsOffscreenPropertyId => VARIANT::from(self.known().is_ok_and(|d| self.place(&d).is_none())),
-            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(matches!(self.what, What::Row(_) | What::Line(_))),
+            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(match self.what {
+                What::Row(_) | What::Line(_) => true,
+                What::Part(_) => self.part().is_some_and(|p| p.kind != Kind::Words),
+                _ => false,
+            }),
+            UIA_HasKeyboardFocusPropertyId if matches!(self.what, What::Part(_)) => VARIANT::from(matches!(self.what, What::Part(id) if self.known().is_ok_and(|d| d.ring == Some(id)))),
             UIA_HasKeyboardFocusPropertyId => VARIANT::from(matches!(self.what, What::Row(i) | What::Line(i) if self.known().is_ok_and(|d| d.focus == Some(i)))),
             UIA_FrameworkIdPropertyId => VARIANT::from(BSTR::from("Kept")),
             _ => VARIANT::default(),
@@ -543,6 +559,9 @@ impl IRawElementProviderFragmentRoot_Impl for Piece_Impl {
 
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
         let d = self.known()?;
+        if let Some(id) = d.ring {
+            return self.fragment(What::Part(id));
+        }
         match d.focus {
             Some(i) if !d.lines.is_empty() => self.fragment(What::Line(i)),
             Some(i) => self.fragment(What::Row(i)),

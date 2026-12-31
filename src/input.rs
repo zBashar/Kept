@@ -382,6 +382,12 @@ impl Window {
             }
             _ => {}
         }
+        if key == VK_TAB && !control && !alt && self.tab_key(shift) {
+            return true;
+        }
+        if self.field.is_none() && !control && !alt && self.sheet.is_none() && self.ring_key(key, shift) {
+            return true;
+        }
         if self.field.is_some() { self.field_key(key) } else { self.list_key(key, control, shift) }
     }
 
@@ -606,6 +612,12 @@ impl Window {
             self.redraw();
             return;
         }
+        if self.ring.is_some() {
+            if unit <= 32 || self.sheet.is_some() {
+                return; // the space presses what has the ring
+            }
+            self.ring = None; // letters look for a file
+        }
         // A locked PDF stands large in front: what is typed can only be its password.
         if unit > 32 && self.locked() {
             self.focus(Some(Which::Key));
@@ -689,6 +701,7 @@ impl Window {
 
     pub fn press(&mut self, at: Dot, twice: bool) {
         unsafe { _ = SetFocus(Some(self.hwnd)) }
+        self.ring = None;
         self.hover(at);
         let hot = self.hot;
         self.pressed = at;
@@ -992,7 +1005,7 @@ impl Window {
         self.redraw();
     }
 
-    fn click(&mut self, z: Zone) {
+    pub(crate) fn click(&mut self, z: Zone) {
         match z.hot {
             Hot::TabClose => self.close_tab(z.index),
             Hot::TabAdd => self.add_tab("", true),

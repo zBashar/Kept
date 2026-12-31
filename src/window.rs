@@ -422,6 +422,10 @@ pub struct Window {
 
     pub hold: Hold,
     /// In the list's own coordinates.
+    /// Where the Tab key has gone, see ring.rs. None: to the files, or to a field.
+    pub ring: Option<(Hot, usize)>,
+    /// How high and low the parts of the settings really stand, also those out of sight.
+    pub spans: std::cell::RefCell<Vec<(usize, f32, f32)>>,
     pub weighed: std::cell::RefCell<Option<Weighed>>,
     /// A letter was typed that no name can have: said right at the name, until the next one.
     pub bad_name: bool,
@@ -882,6 +886,8 @@ impl Window {
                 field: None,
                 renaming: String::new(),
                 bad_name: false,
+                ring: None,
+                spans: Default::default(),
                 weighed: Default::default(),
                 hold: Hold::None,
                 marquee: Rect::default(),
@@ -2548,6 +2554,9 @@ impl Window {
         }
         if self.field == Some(Which::Extra) && which != self.field {
             self.extra_flush();
+        }
+        if which.is_some() {
+            self.ring = None;
         }
         self.field = which;
         let blink = unsafe { GetCaretBlinkTime() };
