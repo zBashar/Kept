@@ -72,6 +72,14 @@ Remove-Item $to -ErrorAction SilentlyContinue; Set-Content $to "the older film";
 Check ((Get-Item $to).Length -lt 100 -and (Get-Content $to) -eq "the older film") "stopped while replacing, the older one is still whole"; Check ((& $rest) -eq 0) "and nothing half lies about"
 Paste $film; $null = Asked; Keys "{TAB}" 100; Keys "{ENTER}" 100; Start-Sleep 1; $null = Gone 200; Check (@(Get-ChildItem $work -Filter "DUNE spring film*").Count -eq 2) "Keep both keeps both: $((Get-ChildItem $work -Filter 'DUNE*').Name -join ', ')"
 Get-ChildItem $work -Filter "DUNE*" | Remove-Item
+# A folder into itself: said before anything starts, cut or copied. Beside something that can go, only the folder is left out.
+Set-Content "$other\Loose.txt" "words"
+foreach ($cut in $true, $false) { Paste $work $cut; Check (Asked) "a folder pasted into itself is refused: $([M]::Text((Ours)))"; Shot "into-itself-$cut"; Keys "{ENTER}" 100; Check (Gone 15) "and one press closes it" }
+Paste @($work, "$other\Loose.txt"); $null = Asked; Shot "into-itself-two"; Keys "{ENTER}" 100; $null = Gone 15; Start-Sleep 1; Check ((Test-Path "$work\Loose.txt") -and -not (Test-Path "$work\Studio")) "the file beside it is copied all the same"
+# With Kept in Arabic a copy beside the original has an Arabic name, and the ending stays.
+Open @("language=ar"); foreach ($n in 1, 2) { Paste "$work\Loose.txt"; $null = Gone 15; Start-Sleep 1 }; $word = -join ([char[]](0x646, 0x633, 0x62E, 0x629))
+Check ((Test-Path "$work\Loose - $word.txt") -and (Test-Path "$work\Loose - $word (2).txt")) "copies have Arabic names: $((Get-ChildItem $work).Name -join ', ')"
+Paste $work; $null = Asked; Shot "into-itself-arabic"; Keys "{ENTER}" 100; $null = Gone 15; Remove-Item "$work\Loose*", "$other\Loose*"; Open
 # Folders of one name become one, and the files in them are asked about once for all.
 foreach ($i in 1..6) { New-Item -ItemType Directory -Force "$other\Menu\Prints", "$work\Menu\Prints" | Out-Null; Set-Content "$other\Menu\Prints\card $i.txt" "new $i"; if ($i -le 4) { Set-Content "$work\Menu\Prints\card $i.txt" "old $i" } }
 Paste "$other\Menu"; $null = Asked; Shot "replace-many"; Keys "{TAB}{TAB}{TAB}" 200; Keys " " 200; Shot "replace-all-ticked"; Keys "+{TAB}+{TAB}+{TAB}" 200; Keys "{ENTER}" 1500; $null = Gone

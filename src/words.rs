@@ -391,6 +391,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Windows allows this only to an administrator.", "لا يسمح Windows بذلك إلا للمسؤول."),
     ("The drive is full. Make room, then try again.", "القرص ممتلئ. أفرغ مساحة ثم أعد المحاولة."),
     ("The file is too large for the way this drive is set up. A FAT32 drive takes files up to 4 GB.", "الملف أكبر مما يسمح به تنسيق هذا القرص. قرص FAT32 يقبل ملفات حتى 4 غيغابايت."),
+    ("Copy of a file", "نسخة"), // the word behind the name of a copy
     ("A folder cannot go into itself.", "لا يمكن وضع مجلد داخل نفسه."),
     ("The network connection is gone.", "انقطع الاتصال بالشبكة."),
     ("The name with all its folders is too long. A shorter name or fewer folders help.", "الاسم مع مجلداته طويل جدًا. يفيد اسم أقصر أو مجلدات أقل."),

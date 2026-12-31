@@ -460,9 +460,19 @@ fn plan(job: &Job) -> Vec<Op> {
     ops
 }
 
+/// "name - نسخة", then "name - نسخة (2)", as Windows counts them. The ending stays at the end.
+fn copy_name(folder: &str, name: &str, whole: bool) -> String {
+    let (stem, end) = match name.rfind('.') {
+        Some(at) if at > 0 && !whole => name.split_at(at),
+        _ => (name, ""),
+    };
+    let word = tr("Copy of a file");
+    (1..).map(|n| if n == 1 { format!("{stem} - {word}{end}") } else { format!("{stem} - {word} ({n}){end}") }).find(|n| !exists(&join(folder, n))).unwrap_or_default()
+}
+
 /// Two folders of the same name become one: what is inside is looked at one by one.
 /// `merged`: folders that will be empty after a move, with those that took their files.
-fn spread(ops: Vec<Op>, ticket: &Ticket, merged: &mut Vec<(String, String)>) -> Vec<Op> {
+fn spread(ops: Vec<Op>, ticket: &Ticket, merged: &mut Vec<(String, String)>, skipped: &mut bool) -> Vec<Op> {
     let mut out = Vec::new();
     let mut left: Vec<Op> = ops.into_iter().rev().collect();
     let mut buffer = Vec::new();
@@ -472,6 +482,17 @@ fn spread(ops: Vec<Op>, ticket: &Ticket, merged: &mut Vec<(String, String)>) -> 
         }
         if !matches!(op.what, What::Copy | What::Move | What::Rename) {
             out.push(op);
+            continue;
+        }
+        // Windows starts on this and then ends with a reason that is none. Trying again cannot help.
+        if op.what != What::Rename && op.bin.is_none() && inside(&op.folder, &op.from) && attributes(&op.from).unwrap_or(LINK) & (FOLDER | LINK) == FOLDER {
+            *skipped = true;
+            let said = if op.what == What::Copy { "\"{}\" could not be copied" } else { "\"{}\" could not be moved" };
+            let alone = left.is_empty() && out.is_empty();
+            let question = Question { title: trf(said, &[leaf(&op.from)]), text: tr("A folder cannot go into itself.").into(), buttons: buttons(&[if alone { "Close" } else { "Skip" }]), quit: 1, ..Default::default() };
+            if ticket.ask(question).0 != 0 && !alone {
+                ticket.stop();
+            }
             continue;
         }
         let target = op.target();
@@ -484,7 +505,13 @@ fn spread(ops: Vec<Op>, ticket: &Ticket, merged: &mut Vec<(String, String)>) -> 
             // Beside itself a copy gets a new name. A move to where it is: nothing. A rename may change capitals.
             match op.what {
                 What::Move => continue,
-                What::Copy => op.new = true,
+                What::Copy => {
+                    op.new = true;
+                    // Windows names it in its own language. With Kept in Arabic the name is Arabic too.
+                    if crate::words::arabic() {
+                        op.name = copy_name(&op.folder, leaf(&op.from), there & FOLDER != 0);
+                    }
+                }
                 _ => {}
             }
             out.push(op);
@@ -723,7 +750,7 @@ pub fn run_with(job: Job, ticket: &Arc<Ticket>) -> Done {
         return off(job, done);
     }
     let (mut merged, mut skipped) = (Vec::new(), false);
-    let ops = spread(plan(&job), ticket, &mut merged);
+    let ops = spread(plan(&job), ticket, &mut merged, &mut skipped);
     let Some(mut ops) = settle(ops, ticket, &mut skipped) else { return off(job, done) };
     if ticket.stopped() || !room(&ops, ticket) {
         return off(job, done);
