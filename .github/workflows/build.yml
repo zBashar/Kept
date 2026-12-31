@@ -194,6 +194,24 @@ jobs:
           name: kept
       - shell: pwsh
         run: ./tools/fonts.ps1 (Resolve-Path build\Kept.exe)
+  # A drive that is plugged in, ejected and pulled out while Kept runs. Only when a commit asks for it, beside the public version.
+  disk:
+    if: contains(github.event.head_commit.message, '[disk]')
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        of: [this, public]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: powershell
+        run: |
+          if ("${{ matrix.of }}" -eq "this") { ./tools/disk.ps1 (Resolve-Path build\Kept.exe); exit $LASTEXITCODE }
+          Invoke-WebRequest https://github.com/zBashar/Kept/releases/latest/download/Kept.exe -OutFile public.exe -UseBasicParsing; ./tools/disk.ps1 (Resolve-Path public.exe) -Report
   # Kept's own window for copying, replacing, deleting and errors.
   work:
     needs: build

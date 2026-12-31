@@ -195,6 +195,9 @@ pub fn act(window: HWND, action: &Action, paths: &[String]) -> Option<(&'static 
             } else {
                 shell::open_with(None, None, &action.program, words, parent(&action.program))
             };
+            if started && words.contains("%1") && paths.len() > 30 {
+                return Some((tr("The tool was started for the first 30 files."), true));
+            }
             (!started).then_some((tr("The tool could not be started."), false))
         }
         Does::Page(address) => {

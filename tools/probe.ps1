@@ -68,6 +68,10 @@ if ($Part -eq "files") {
   Keys "^+{TAB}" 900; Check ((Title) -like "Studio*") "back to the first: $(Title)"; Keys "clients" 900; Keys "{F2}" 500; Keys "^a" 200; Keys "Customers" 200; Shot "renaming"; Keys "{ENTER}" 1500
   Check (Test-Path "$work\Customers\List.txt") "the folder has its new name"; Keys "^{TAB}" 1200; Check ((Title) -like "Customers*") "and the other tab went along: $(Title)"; Shot "renamed-tab"
   Keys "^w" 900; Keys "^+t" 1200; Check ((Title) -like "Customers*") "a closed tab comes back: $(Title)"; Keys "^w" 900
+  # Ctrl+Z while the job before it still runs: it waits for that one and takes nothing older back.
+  New-Item -ItemType Directory -Force C:\Many | Out-Null; foreach ($i in 1..3000) { [IO.File]::WriteAllText("C:\Many\Shot $i.txt", "x") }
+  Keys "^+n" 1200; Keys "Older{ENTER}" 1200; Check (Test-Path "$work\Older") "a folder is made before"; Keys "^t" 900; Keys "^l" 400; Keys "C:\Many{ENTER}" 2500; Keys "^a" 300; Keys "{DEL}" 700; Keys "^z" 600; Shot "undo-waits"
+  Check (Until { (Get-ChildItem C:\Many -File).Count -lt 3000 } 60) "3,000 files are on their way"; Check (Until { (Get-ChildItem C:\Many -File).Count -eq 3000 } 120) "Ctrl+Z while they were being deleted brings all of them back"; Check (Test-Path "$work\Older") "and leaves the older step alone"; Start-Sleep 2; Shot "undo-waited"; Keys "^w" 900
   # Looked at at the side, and then deleted, renamed or moved while it shows.
   Keys "%p" 900; foreach ($f in @("letter", "Letter.rtf"), @("report", "Report.pdf"), @("poster", "Poster A2.png"), @("brief", "Brief.txt")) {
     Keys "{ESC}" 200; Keys $f[0] 2500; Shot "side-$($f[0])"; Keys "{F2}" 400; Keys "^{HOME}" 100; Keys "My " 100; Keys "{ENTER}" 1500; Check (Test-Path "$work\My $($f[1])") "renamed while it is shown: $($f[1])"
@@ -110,7 +114,7 @@ if ($Part -eq "looks" -or $Part -eq "arabic") {
   Keys "poster" 900; Keys " " 1800; Shot "look"; Keys "{ESC}" 700; Keys "report" 900; Keys " " 2500; Shot "look-pdf"; Keys "{ESC}" 700; Keys "brief" 900; Keys " " 1800; Shot "look-text"; Keys "{ESC}" 700; Keys "clients" 900; Keys " " 1800; Shot "look-folder"; Keys "{ESC}" 700
   Keys "%{ENTER}" 1800; Shot "properties"; Keys "{ESC}" 700
   Keys "^l" 300; Keys "{ESC}" 300; Keys "^f" 400; Keys "p" 1800; Shot "search"; Keys "{ESC}" 400; Keys "{ESC}" 400
-  Open (@("kit_style=$style", "kit_style_dark=0", $details) + $also) "::pc"; Shot "this-pc"; Right (X 420) 230; Shot "menu-disk"; Keys "{ESC}" 500
+  Open (@("kit_style=$style", "kit_style_dark=0", $details) + $also) "::pc"; Shot "this-pc"; Right (X 420) 180; Shot "menu-disk"; Keys "{ESC}" 500
   foreach ($s in "Liquid Glass", "Frosted", "Kashkool", "Linux", "Aero", "Clear") { Open (@("kit_style=$s", "kit_style_dark=$(if ($s -in 'Aero', 'Kashkool') { 0 } else { 1 })", "view=96`t0`t0`t0") + $also); Keys "cups" 700; Keys "%p" 1500; Shot "style-$($s.ToLower().Replace(' ', '-'))"; Keys "%p" 500; Right (X 420) 600; Shot "style-$($s.ToLower().Replace(' ', '-'))-menu"; Keys "{ESC}" 400 }
   Alive "at the end"
 }

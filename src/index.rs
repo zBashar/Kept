@@ -7,9 +7,12 @@ use crate::files::{FOLDER, HIDDEN, LINK, SYSTEM, each_entry};
 use memchr::memmem::Finder;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Duration;
+use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::*;
 
 const NONE: u32 = u32::MAX;
@@ -36,6 +39,18 @@ static COUNT: AtomicUsize = AtomicUsize::new(0);
 static ON: AtomicBool = AtomicBool::new(false);
 static CHANGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ROUND: AtomicU32 = AtomicU32::new(0);
+/// The drives that Windows is about to let go, one bit for each letter. Nothing of theirs is read then.
+static LEAVING: AtomicU32 = AtomicU32::new(0);
+/// The list has all that is on the disks. One that was only loaded can lack what happened while Kept was closed.
+static TRUE: AtomicBool = AtomicBool::new(false);
+
+fn letter(path: &str) -> u32 {
+    path.bytes().next().filter(|b| b.is_ascii_alphabetic()).map_or(0, |b| 1 << (b.to_ascii_uppercase() - b'A'))
+}
+
+fn leaving(path: &str) -> bool {
+    LEAVING.load(Ordering::Relaxed) & letter(path) != 0
+}
 
 fn hash(path: &str) -> u64 {
     let mut value = 0xcbf29ce484222325u64;
@@ -96,6 +111,24 @@ impl Names {
             out.push_str(p);
         }
         Some(out)
+    }
+    /// The entry of a whole drive.
+    fn root(&self, drive: &str) -> Option<u32> {
+        self.folders.get(&hash(drive)).copied().filter(|&i| self.parent[i as usize] == NONE)
+    }
+    /// The same list without one drive and all that is on it.
+    fn without(&self, root: u32) -> Names {
+        let mut out = Names::default();
+        let mut now = vec![NONE; self.len()];
+        for i in 0..self.len() {
+            let above = self.parent[i];
+            // What is above always comes first in the list, so it has been decided already.
+            if i as u32 != root && (above == NONE || now[above as usize] != NONE) {
+                now[i] = out.add(if above == NONE { NONE } else { now[above as usize] }, self.name(i), self.flags[i]);
+            }
+        }
+        out.folders = self.folders.iter().filter_map(|(&k, &v)| Some((k, now[v as usize])).filter(|n| n.1 != NONE)).collect();
+        out
     }
     fn below(&self, i: usize, folder: u32) -> bool {
         let mut at = self.parent[i];
@@ -254,7 +287,7 @@ fn read_all(names: &RwLock<Option<Names>>, first: Vec<(String, u32, u8)>, gentle
                     let (path, id, above) = next;
                     let top = path.len() <= 3;
                     let mut here: Vec<(String, u8, bool)> = Vec::new();
-                    each_entry(&path, &mut buffer, |e| {
+                    _ = !leaving(&path) && 0 == each_entry(&path, &mut buffer, |e| {
                         let name = String::from_utf16_lossy(e.name);
                         if !skipped(e.attributes, top) {
                             let folder = e.attributes & FOLDER != 0;
@@ -362,15 +395,55 @@ fn catch_up(changed: &HashSet<String>, round: u32) {
     }
 }
 
-fn watch(drive: String, round: u32) {
+/// Someone who tells what changes on one drive.
+struct Eye {
+    drive: String,
+    alive: Arc<AtomicBool>,
+    since: u64,
+}
+
+/// The drive's folder is held open by its eye. When Windows wants to let the drive go, the eye has to close first, or the
+/// drive could never be ejected while Kept runs.
+struct Held {
+    folder: Mutex<Option<isize>>,
+    drive: u32,
+}
+
+unsafe extern "system" fn asked(_: HCMNOTIFICATION, held: *const core::ffi::c_void, action: CM_NOTIFY_ACTION, _: *const CM_NOTIFY_EVENT_DATA, _: u32) -> u32 {
+    if action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVE {
+        let held = unsafe { &*(held as *const Held) };
+        LEAVING.fetch_or(held.drive, Ordering::Relaxed);
+        for _ in 0..200 {
+            match *held.folder.lock().unwrap() {
+                Some(folder) => _ = unsafe { CancelIoEx(HANDLE(folder as *mut _), None) },
+                None => break,
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    0
+}
+
+fn watch(drive: String, round: u32) -> Option<Eye> {
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    let folder = unsafe { CreateFileW(&h(&drive), FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, None) }.ok()?.0 as isize;
+    let alive = Arc::new(AtomicBool::new(true));
+    let eye = Eye { drive: drive.clone(), alive: alive.clone(), since: ticks() };
     std::thread::spawn(move || unsafe {
-        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-        let Ok(folder) = CreateFileW(&h(&drive), FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) else { return };
+        let held = Held { folder: Mutex::new(Some(folder)), drive: letter(&drive) };
+        let folder = HANDLE(folder as *mut _);
+        let filter = CM_NOTIFY_FILTER { cbSize: size_of::<CM_NOTIFY_FILTER>() as u32, FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE, u: CM_NOTIFY_FILTER_0 { DeviceHandle: CM_NOTIFY_FILTER_0_1 { hTarget: folder } }, ..Default::default() };
+        let mut told = HCMNOTIFICATION::default();
+        let registered = CM_Register_Notification(&filter, Some(&held as *const Held as *const _), Some(asked), &mut told) == CR_SUCCESS;
         let mut buffer = vec![0u32; 64 * 1024];
-        while ROUND.load(Ordering::Relaxed) == round {
+        let event = CreateEventW(None, true, false, None).unwrap_or_default();
+        while ROUND.load(Ordering::Relaxed) == round && !leaving(&drive) {
             let mut got = 0;
             let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME;
-            if ReadDirectoryChangesW(folder, buffer.as_mut_ptr() as *mut _, (buffer.len() * 4) as u32, true, what, Some(&mut got), None, None).is_err() {
+            let mut wait = OVERLAPPED { hEvent: event, ..Default::default() };
+            if ReadDirectoryChangesW(folder, buffer.as_mut_ptr() as *mut _, (buffer.len() * 4) as u32, true, what, None, Some(&mut wait), None).is_err()
+                || GetOverlappedResult(folder, &wait, &mut got, true).is_err()
+            {
                 break;
             }
             let mut folders = Vec::new();
@@ -389,8 +462,81 @@ fn watch(drive: String, round: u32) {
             }
             CHANGED.lock().unwrap().append(&mut folders);
         }
-        _ = windows::Win32::Foundation::CloseHandle(folder);
+        if held.folder.lock().unwrap().take().is_some() {
+            _ = CloseHandle(folder);
+        }
+        _ = CloseHandle(event);
+        if registered {
+            CM_Unregister_Notification(told); // waits until nobody is in `asked` any more
+        }
+        alive.store(false, Ordering::Relaxed);
     });
+    Some(eye)
+}
+
+/// What is known about the drives that come and go while Kept runs.
+#[derive(Default)]
+struct Drives {
+    eyes: Vec<Eye>,
+    /// Not tried again before this time.
+    later: HashMap<String, u64>,
+}
+
+impl Drives {
+    /// Takes in a drive that was plugged in, and forgets one that is gone. Answers whether the list is another one now.
+    fn look(&mut self, round: u32) -> bool {
+        let drives = own_drives();
+        let now = ticks();
+        let mut other = false;
+        let (alive, ended): (Vec<Eye>, Vec<Eye>) = std::mem::take(&mut self.eyes).into_iter().partition(|e| e.alive.load(Ordering::Relaxed));
+        self.eyes = alive;
+        for e in ended {
+            // About to be ejected: it is left alone for a while. A drive that can't tell its changes is not asked again.
+            let rest = if leaving(&e.drive) { 30_000 } else if now - e.since < 10_000 { u64::MAX / 2 } else { 0 };
+            self.later.insert(e.drive, now + rest);
+        }
+        let known: Vec<(u32, String)> = ALL.read().unwrap().as_ref().map_or(Vec::new(), |a| (0..a.len()).filter(|&i| a.parent[i] == NONE).map(|i| (i as u32, a.name(i).to_string())).collect());
+        for (_, gone) in known.iter().filter(|k| !drives.contains(&k.1)) {
+            forget(gone);
+            other = true;
+        }
+        self.later.retain(|d, _| drives.contains(d));
+        for drive in drives {
+            let watched = self.eyes.iter().any(|e| e.drive == drive);
+            if watched && known.iter().any(|k| k.1 == drive) || !watched && self.later.get(&drive).is_some_and(|&t| t > now) {
+                continue;
+            }
+            LEAVING.fetch_and(!letter(&drive), Ordering::Relaxed);
+            if !watched {
+                let Some(eye) = watch(drive.clone(), round) else {
+                    self.later.insert(drive, now + 60_000); // locked, or empty
+                    continue;
+                };
+                self.eyes.push(eye);
+            }
+            forget(&drive);
+            let id = {
+                let mut guard = ALL.write().unwrap();
+                let Some(all) = guard.as_mut() else { return other };
+                let id = all.add(NONE, &drive, F_FOLDER);
+                all.folders.insert(hash(&drive), id);
+                id
+            };
+            read_all(&ALL, vec![(drive, id, 0)], true, true, round);
+            other = true;
+        }
+        other
+    }
+}
+
+fn forget(drive: &str) {
+    let mut guard = ALL.write().unwrap();
+    if let Some(all) = guard.as_mut()
+        && let Some(root) = all.root(drive)
+    {
+        *all = all.without(root);
+        COUNT.store(all.len(), Ordering::Relaxed);
+    }
 }
 
 // ---------------------------------------------------------------- the file
@@ -488,6 +634,7 @@ pub fn switch(on: bool) {
     }
     let round = ROUND.fetch_add(1, Ordering::Relaxed) + 1;
     READY.store(false, Ordering::Relaxed);
+    TRUE.store(false, Ordering::Relaxed);
     if !on {
         std::thread::spawn(|| {
             *ALL.write().unwrap() = None;
@@ -497,9 +644,7 @@ pub fn switch(on: bool) {
         return;
     }
     std::thread::spawn(move || {
-        for drive in own_drives() {
-            watch(drive, round);
-        }
+        let mut drives = Drives { eyes: own_drives().into_iter().filter_map(|d| watch(d, round)).collect(), ..Default::default() };
         let mut old = false;
         if let Some(names) = load() {
             COUNT.store(names.len(), Ordering::Relaxed);
@@ -510,7 +655,8 @@ pub fn switch(on: bool) {
             std::thread::sleep(Duration::from_secs(if LATER.load(Ordering::Relaxed) { 45 } else { 4 }));
         }
         let still = || ROUND.load(Ordering::Relaxed) == round;
-        if !old || age() > Duration::from_secs(3600) {
+        // What happened while Kept was closed is not in the list. Only right after a restart there is nothing to look for.
+        if !old || age() > Duration::from_secs(120) {
             read_drives(old, !old, round);
         }
         if !still() {
@@ -518,14 +664,19 @@ pub fn switch(on: bool) {
         }
         COUNT.store(ALL.read().unwrap().as_ref().map_or(0, |a| a.len()), Ordering::Relaxed);
         READY.store(true, Ordering::Relaxed);
+        TRUE.store(true, Ordering::Relaxed);
         save();
-        let (mut unsaved, mut last) = (0, ticks());
+        let (mut unsaved, mut last, mut looked) = (0, ticks(), 0);
         while still() {
             std::thread::sleep(Duration::from_millis(700));
             let changed: HashSet<String> = std::mem::take(&mut *CHANGED.lock().unwrap()).into_iter().collect();
             if !changed.is_empty() {
                 unsaved += changed.len();
                 catch_up(&changed, round);
+            }
+            if ticks() - looked > 5000 {
+                unsaved += usize::from(drives.look(round));
+                looked = ticks();
             }
             if unsaved > 0 && ticks() - last > 10 * 60 * 1000 {
                 save();
@@ -537,7 +688,7 @@ pub fn switch(on: bool) {
 
 /// Before the program ends, so that the next start knows the last changes.
 pub fn finish() {
-    if ON.load(Ordering::Relaxed) && READY.load(Ordering::Relaxed) {
+    if ON.load(Ordering::Relaxed) && TRUE.load(Ordering::Relaxed) {
         save();
     }
 }

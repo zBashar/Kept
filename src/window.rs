@@ -2532,6 +2532,9 @@ impl Window {
     }
 
     pub fn undo(&mut self) {
+        if jobs::wish(true) {
+            return self.say(tr("The last step is still running. This follows as soon as it is done."), true);
+        }
         let last = {
             let mut a = app();
             a.undo.pop().map(|undo| (undo, a.did.pop()))
@@ -2545,6 +2548,9 @@ impl Window {
 
     /// What Ctrl+Z took back is done once more.
     pub fn redo(&mut self) {
+        if jobs::wish(false) {
+            return self.say(tr("The last step is still running. This follows as soon as it is done."), true);
+        }
         let last = app().redo.pop();
         match last {
             Some(job) => self.start(Job { again: true, undo: Vec::new(), was: None, ..job }),
@@ -2553,6 +2559,7 @@ impl Window {
     }
 
     fn job_done(&mut self, a: jobs::Done) {
+        let wishes = jobs::ended(a.job.turn);
         if self.closing {
             keep_track(&a); // a new name typed last keeps the folder's colour, and Ctrl+Z in another window knows of it
             if jobs::running() == 0 {
@@ -2637,6 +2644,12 @@ impl Window {
             self.load(i, true);
         }
         self.ask_drives();
+        // Pressed while this was running. What left nothing to take back must not cost an older step.
+        if count > 0 || !a.made.is_empty() || a.job.kind == Kind::Undo {
+            for back in wishes {
+                if back { self.undo() } else { self.redo() }
+            }
+        }
     }
 
     // ------------------------------------------------------------ renaming and searching

@@ -294,6 +294,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Open all {} items?", "هل تريد فتح كل العناصر وعددها {}؟"),
     ("Undone", "تم التراجع"),
     ("Nothing to undo", "لا شيء للتراجع عنه"),
+    ("The last step is still running. This follows as soon as it is done.", "الخطوة السابقة ما زالت جارية، ويُنفَّذ هذا فور انتهائها."),
+    ("The tool was started for the first 30 files.", "شُغِّلت الأداة لأول 30 ملفًا."),
     ("Nothing to redo", "لا شيء لإعادته"),
     ("Not everything could be undone", "تعذّر التراجع عن كل شيء"),
     ("Files are still being copied. Try again when that is done.", "ما زال نسخ الملفات جاريًا. حاول بعد انتهائه."),

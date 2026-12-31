@@ -159,7 +159,12 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
             }
             WM_JOBDONE => {
                 let done = take::<crate::jobs::Done>(l);
-                window::keep_track(&done);
+                let (_, count) = window::keep_track(&done);
+                let wishes = crate::jobs::ended(done.job.turn);
+                let first = app().windows.first().copied();
+                if let Some(first) = first.filter(|_| count > 0) {
+                    window::with(first.hwnd(), |w| wishes.into_iter().for_each(|back| if back { w.undo() } else { w.redo() }));
+                }
                 LRESULT(0)
             }
             WM_PANEL => {

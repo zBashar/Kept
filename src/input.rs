@@ -580,7 +580,12 @@ impl Window {
             VK_F2 => self.rename_selected(),
             VK_DELETE => self.delete_files(shift),
             VK_ESCAPE => {
-                if self.tab().query.is_empty() {
+                if !self.cut.is_empty() && shell::clipboard_is_ours() {
+                    // What was cut stays where it is, as in File Explorer.
+                    self.cut.clear();
+                    unsafe { _ = windows::Win32::System::Ole::OleSetClipboard(None) }
+                    self.redraw();
+                } else if self.tab().query.is_empty() {
                     self.select_none();
                 } else {
                     self.clear_search();

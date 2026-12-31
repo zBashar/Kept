@@ -90,6 +90,8 @@ pub struct Job {
     pub was: Option<Box<Job>>,
     /// Done again after an undo: what else could be done again stays.
     pub again: bool,
+    /// Which one it is of all that were started, 0 for one that leaves nothing to take back.
+    pub turn: u64,
 }
 
 #[derive(Default, Debug)]
@@ -620,8 +622,39 @@ pub fn running() -> usize {
     RUNNING.load(Ordering::Relaxed)
 }
 
+/// What was started and has not yet been written down as done.
+static OPEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Ctrl+Z (true) and Ctrl+Y (false) that came while a job was still running, each with that job.
+static WISHES: Mutex<Vec<(u64, bool)>> = Mutex::new(Vec::new());
+
+/// The last thing that was started is still running, so there is nothing yet to take back: Ctrl+Z must wait for it and must
+/// not take back an older step somewhere else. Answers whether it waits.
+pub fn wish(back: bool) -> bool {
+    let last = TURN.load(Ordering::Relaxed);
+    let waits = OPEN.lock().unwrap().contains(&last);
+    if waits {
+        WISHES.lock().unwrap().push((last, back));
+    }
+    waits
+}
+
+/// The job is written down. Answers what was asked for while it ran.
+pub fn ended(turn: u64) -> Vec<bool> {
+    OPEN.lock().unwrap().retain(|&t| t != turn);
+    let mut wishes = WISHES.lock().unwrap();
+    let mine = wishes.iter().filter(|w| w.0 == turn).map(|w| w.1).collect();
+    wishes.retain(|w| w.0 != turn);
+    mine
+}
+
 /// In the background, answers with `message` and a `Done`.
-pub fn start(job: Job, message: u32) {
+pub fn start(mut job: Job, message: u32) {
+    job.turn = 0;
+    if !matches!(job.kind, Kind::Destroy | Kind::Take) {
+        job.turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
+        OPEN.lock().unwrap().push(job.turn);
+    }
     RUNNING.fetch_add(1, Ordering::Relaxed);
     std::thread::spawn(move || {
         unsafe { _ = OleInitialize(None) }
