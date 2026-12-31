@@ -784,6 +784,15 @@ fn arrange(h: HWND) {
     }
 }
 
+/// The same window, no larger than the free part of its screen and wholly on it. `edge`: the frame of Windows that is
+/// there but not seen, and may lie outside.
+fn within_screen(r: RECT, area: RECT, edge: i32, air: i32) -> RECT {
+    let (w, t) = ((r.right - r.left).min(area.right - area.left + 2 * edge - 2 * air), (r.bottom - r.top).min(area.bottom - area.top + edge - 2 * air));
+    let x = r.left.clamp(area.left - edge + air, area.right + edge - air - w);
+    let y = r.top.clamp(area.top + air, area.bottom + edge - air - t);
+    RECT { left: x, top: y, right: x + w, bottom: y + t }
+}
+
 impl Window {
     // ------------------------------------------------------------ the window itself
 
@@ -824,13 +833,14 @@ impl Window {
                 (a.settings.sidebar, a.settings.pane, a.settings.preview, a.settings.place, a.settings.maximized, a.windows.len())
             };
             let small = SMALL.take();
+            let mut exact = false; // a tab in the hand: its window stays under the mouse
             if small {
                 _ = SetPropW(h, w!("KeptPick"), Some(HANDLE(1 as *mut _)));
             }
             if small {
                 maximized = false;
             } else if let Some(there) = AT.take() {
-                (place, maximized) = (Some(there), false);
+                (place, maximized, exact) = (Some(there), false, true);
             } else if others > 0 {
                 place = place.map(|[x, y, w, h]| [x + 28 * (others % 8) as i32, y + 28 * (others % 8) as i32, w, h]);
             }
@@ -978,8 +988,20 @@ impl Window {
                     arrange(h);
                     Ok(())
                 }
-                Some(r) => SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags),
-                None => SetWindowPos(h, None, 0, 0, (1180. * scale) as i32, (760. * scale) as i32, flags | SWP_NOMOVE),
+                Some(r) => {
+                    let area = screen_of(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST)).1;
+                    let r = if exact { r } else { within_screen(r, area, frame_top(h), 0) };
+                    SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags)
+                }
+                None => {
+                    // The size it is made for, or as much of it as there is room for.
+                    let mut r = RECT::default();
+                    _ = GetWindowRect(h, &mut r);
+                    (r.right, r.bottom) = (r.left + (1180. * scale) as i32, r.top + (760. * scale) as i32);
+                    let area = screen_of(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)).1;
+                    let r = within_screen(r, area, frame_top(h), (12. * scale) as i32);
+                    SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags)
+                }
             };
             if look.dark {
                 _ = SetWindowTheme(tips, w!("DarkMode_Explorer"), None);
@@ -2725,6 +2747,10 @@ impl Window {
             return;
         }
         if !folder && !app().settings.extensions {
+            name += extension_of(&old);
+        }
+        if selected && !alone && !folder && t.chosen() > 1 && extension_of(&name).is_empty() {
+            // One name for several files is about the name: each of them keeps its ending, the first one too.
             name += extension_of(&old);
         }
         if name == old {

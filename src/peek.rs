@@ -818,36 +818,11 @@ type Waits = std::sync::Weak<()>;
 /// What the threads that draw pages have ready, each with the view it is for: two windows can show the same file.
 static DRAWN: Mutex<Vec<(Waits, Drawn)>> = Mutex::new(Vec::new());
 
-/// Up to this size a PDF is read whole, so that it is not held open while it is shown and can be moved or deleted.
-const WHOLE: u64 = 96 << 20;
-
 fn serve_pdf(path: &str, wide: u32, view: &Waits, wanted: std::sync::mpsc::Receiver<u32>, tell: &dyn Fn()) -> windows::core::Result<()> {
-    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
-    use windows::Storage::StorageFile;
-    use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
+    use windows::Data::Pdf::PdfPageRenderOptions;
+    use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
     let word = KEYS.lock().unwrap().iter().find(|k| k.0 == path).map(|k| windows::core::HSTRING::from(&k.1));
-    let open = crate::archive::open_path(path);
-    let small = std::fs::metadata(&open).is_ok_and(|m| m.len() <= WHOLE);
-    let document = match std::fs::read(&open).ok().filter(|_| small) {
-        Some(bytes) => {
-            let stream = InMemoryRandomAccessStream::new()?;
-            let writer = DataWriter::CreateDataWriter(&stream.GetOutputStreamAt(0)?)?;
-            writer.WriteBytes(&bytes)?;
-            drop(bytes);
-            writer.StoreAsync()?.join()?;
-            match word {
-                Some(word) => PdfDocument::LoadFromStreamWithPasswordAsync(&stream, &word)?.join()?,
-                None => PdfDocument::LoadFromStreamAsync(&stream)?.join()?,
-            }
-        }
-        None => {
-            let file = StorageFile::GetFileFromPathAsync(&windows::core::HSTRING::from(path))?.join()?;
-            match word {
-                Some(word) => PdfDocument::LoadFromFileWithPasswordAsync(&file, &word)?.join()?,
-                None => PdfDocument::LoadFromFileAsync(&file)?.join()?,
-            }
-        }
-    };
+    let document = crate::pictures::open_pdf(path, word.as_ref())?;
     let count = document.PageCount()?;
     let mut shapes = Vec::with_capacity(count as usize);
     for i in 0..count {

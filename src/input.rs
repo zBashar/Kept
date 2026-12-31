@@ -646,6 +646,13 @@ impl Window {
         if now - self.typed_at > 1000 {
             self.typed.clear();
         }
+        // A space that goes on with no name here is not part of one: it opens the look at once, right after typing too.
+        if unit == 32 && !self.typed.is_empty() {
+            let more = fold(&format!("{} ", self.typed));
+            if !self.tab().items.iter().any(|i| fold(&i.name).starts_with(&more)) {
+                self.typed.clear();
+            }
+        }
         if unit == 32 && (self.typed.is_empty() || self.looking) {
             let t = self.tab();
             if let Some(focus) = t.focus.filter(|_| !down(VK_CONTROL) && !t.drives()) {

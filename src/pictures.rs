@@ -108,14 +108,39 @@ impl IFileSystemBindData_Impl for About_Impl {
 /// System.Image.Dimensions
 const DIMENSIONS: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x6444048F_4C8B_11D1_8B70_080036B11A03), pid: 13 };
 
+/// Up to this size a PDF is read whole, so that it is not held open while it is shown and can be moved or deleted.
+const WHOLE: u64 = 96 << 20;
+
+/// A PDF that Windows' own reader has opened, with the password if it has one.
+pub fn open_pdf(path: &str, word: Option<&HSTRING>) -> Result<windows::Data::Pdf::PdfDocument> {
+    use windows::Data::Pdf::PdfDocument;
+    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+    let open = crate::archive::open_path(path);
+    let small = std::fs::metadata(&open).is_ok_and(|m| m.len() <= WHOLE);
+    if let Some(bytes) = std::fs::read(&open).ok().filter(|_| small) {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream.GetOutputStreamAt(0)?)?;
+        writer.WriteBytes(&bytes)?;
+        drop(bytes);
+        writer.StoreAsync()?.join()?;
+        return match word {
+            Some(word) => PdfDocument::LoadFromStreamWithPasswordAsync(&stream, word)?.join(),
+            None => PdfDocument::LoadFromStreamAsync(&stream)?.join(),
+        };
+    }
+    let file = windows::Storage::StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
+    match word {
+        Some(word) => PdfDocument::LoadFromFileWithPasswordAsync(&file, word)?.join(),
+        None => PdfDocument::LoadFromFileAsync(&file)?.join(),
+    }
+}
+
 /// The first page of a PDF, as Windows draws it, `wide` across. An Illustrator file mostly holds a PDF of itself and
 /// is drawn the same way. Nothing is started for it: Windows' own reader of PDFs does the work.
 fn first_page(path: &str, wide: u32) -> Result<crate::convert::Pixels> {
-    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
-    use windows::Storage::StorageFile;
+    use windows::Data::Pdf::PdfPageRenderOptions;
     use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
-    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
-    let page = PdfDocument::LoadFromFileAsync(&file)?.join()?.GetPage(0)?;
+    let page = open_pdf(path, None)?.GetPage(0)?;
     let size = page.Size()?;
     let options = PdfPageRenderOptions::new()?;
     // The longer side decides, so that a tall page is not drawn larger than it will be shown.
