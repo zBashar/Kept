@@ -1,6 +1,6 @@
 # The look at fonts and installers with the space bar: are they shown, does Install put a font in place for real, does
 # Remove take it off again, and does nothing of an installer run by itself? The pictures are there to be looked at.
-param([string]$Exe = ".\Kept.exe", [int]$Often = 0) # Often: opens the settings of a fresh Kept so many times more
+param([string]$Exe = ".\Kept.exe", [int]$Often = 0, [int]$Kind = 0) # Often: opens the settings of a fresh Kept so many times more
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -53,7 +53,12 @@ function Card { $s = [M]::Inside($h); $w = [Math]::Min($s[2] * 0.92, 780); $t = 
 function Listed($name) { $k = Get-Item "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts" -ErrorAction SilentlyContinue; if ($k) { foreach ($n in $k.GetValueNames()) { if ($n -like "$name*") { "$n = $($k.GetValue($n))" } } } }
 function Look($name) { Keys "{ESC}" 300; Keys $name 1500; Keys " " 2500 }
 
-function Settings-Often($n) { foreach ($i in 1..$n) { Open $work @("kit_style=$(("Windows", "Frosted", "Linux", "Mac")[$i % 4])", "language=$(("en", "ar")[$i % 2])"); "settings $i at $(Get-Date -Format HH:mm:ss)"; Keys "^," 2500; Click 862 118 1500 } }
+function Fonts-Cold { # what Windows knows of the fonts is taken from it, as on the first start after an update
+  if ($Kind -eq 0) { return }; Get-Process Kept -ErrorAction SilentlyContinue | Stop-Process -Force
+  Set-Service FontCache -StartupType $(if ($Kind -eq 1) { "Disabled" } else { "Automatic" }); Stop-Service FontCache, FontCache3.0.0.0 -Force -ErrorAction SilentlyContinue
+  Remove-Item "$env:windir\ServiceProfiles\LocalService\AppData\Local\FontCache\*", "$env:windir\System32\FNTCACHE.DAT" -Recurse -Force -ErrorAction SilentlyContinue; "font cache: $((Get-Service FontCache).Status)"
+}
+function Settings-Often($n) { foreach ($i in 1..$n) { Fonts-Cold; Open $work @("kit_style=$(("Windows", "Frosted", "Linux", "Mac")[$i % 4])", "language=$(("en", "ar")[$i % 2])"); "settings $i at $(Get-Date -Format HH:mm:ss)"; Keys "^," 2500; Click 862 118 1500 } }
 if ($Often) { Settings-Often 4 }
 Open $fonts; Look "Rub"; Shot "font-variable"
 $c = Card; Click ($c[2] - 60) ($c[1] + 57) 4000; $now = Listed "Rubik"; Check $now "Install puts the font among those of Windows: $now"

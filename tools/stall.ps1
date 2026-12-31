@@ -27,6 +27,8 @@ public static class S {
   public static bool Answers(IntPtr h, uint ms) { IntPtr r; return SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0, ms, out r) != IntPtr.Zero; }
   public static string Threads(IntPtr h) {
     int id; int main = GetWindowThreadProcessId(h, out id); var o = new StringBuilder(); var p = Process.GetProcessById(id); IntPtr at = p.Handle;
+    // The thread of the window is held at once: a moment later it may go on.
+    IntPtr first = OpenThread(0x4A, false, main); SuspendThread(first);
     SymInitialize(at, null, true);
     var mods = new List<ProcessModule>(); foreach (ProcessModule m in p.Modules) mods.Add(m);
     foreach (ProcessThread t in p.Threads) {
@@ -48,20 +50,20 @@ public static class S {
       }
       ResumeThread(th); CloseHandle(th); Marshal.FreeHGlobal(raw); Marshal.FreeHGlobal(f); Marshal.FreeHGlobal(sy);
     }
-    SymCleanup(at); return o.ToString();
+    ResumeThread(first); CloseHandle(first); SymCleanup(at); return o.ToString();
   }
 }
 "@
 Add-Content $Out "STALL watching, $([IntPtr]::Size * 8) bits"
 while (Get-Process -Id $With -ErrorAction SilentlyContinue) {
   foreach ($h in [S]::Windows()) {
-    if ([S]::Answers($h, 1200)) { continue }
+    if ([S]::Answers($h, 700)) { continue }
     $since = Get-Date; $n = 0
     do {
       if ($n -lt 3) { try { $all = [S]::Threads($h) } catch { $all = "could not look: $_" }; Add-Content $Out (("STALL $(Get-Date -Format HH:mm:ss.fff) window $h does not answer`n$all") -replace "(?m)^", "STALL ") }
       $n++; $done = [S]::Answers($h, 2500)
     } while (-not $done -and [S]::Windows().Contains($h))
-    Add-Content $Out "STALL over after $(((Get-Date) - $since).TotalSeconds + 1.2) seconds"
+    Add-Content $Out "STALL over after $(((Get-Date) - $since).TotalSeconds + 0.7) seconds"
   }
   Start-Sleep -Milliseconds 300
 }
