@@ -2518,6 +2518,7 @@ impl Window {
         }
         match crate::bin::restore(&what) {
             Ok(back) if back.len() == 1 => self.say(&trf("Restored to {}", &[parent(&back[0])]), true),
+            Ok(back) if back.len() < what.len() => self.say(&trf("Restored: {}. Not restored: {}, something is using them or their drive is not there.", &[&back.len().to_string(), &(what.len() - back.len()).to_string()]), false),
             Ok(back) => self.say(&trf("Restored: {}", &[&back.len().to_string()]), true),
             Err(e) => self.say(&format!("{}: {}", tr("Could not restore"), fault(&e)), false),
         }

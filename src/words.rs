@@ -644,6 +644,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Yesterday", "أمس"),
     ("Last 7 days", "آخر 7 أيام"),
     ("Last 30 days", "آخر 30 يومًا"),
+    ("Restored: {}. Not restored: {}, something is using them or their drive is not there.", "استُعيد: {}، ولم يُستعد: {}، فقد يستخدمها برنامج أو أن قرصها غير موصول."),
     ("Last 12 months", "آخر 12 شهرًا"),
     ("Older", "أقدم"),
     ("Empty", "فارغ"),
