@@ -523,7 +523,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("How much air there is between the lines of a list.", "مقدار الفراغ بين سطور القائمة."),
     ("How they work together", "كيف تعمل معًا"),
     ("Instant search of the whole PC", "بحث فوري في الحاسوب كلّه"),
-    ("Kept for the Open and Save windows of programs", "Kept لنوافذ الفتح والحفظ في التطبيقات"),
+    ("Kept for Open and Save windows", "Kept لنوافذ الفتح والحفظ في التطبيقات"),
     ("Kept in place of File Explorer", "Kept مكان مستكشف الملفات"),
     ("Kept is free. It collects nothing about you, and only asks GitHub whether there is a new version.", "Kept مجّاني. لا يجمع أيّ شيء عنك، ويسأل GitHub فقط هل يوجد إصدار جديد."),
     ("Kept is now the default wherever Windows allows it.", "صار Kept الافتراضي حيثما يسمح Windows."),

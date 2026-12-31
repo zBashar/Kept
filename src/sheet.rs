@@ -563,7 +563,7 @@ impl Window {
                 );
                 p.toggle(
                     DIALOGS,
-                    tr("Kept for the Open and Save windows of programs"),
+                    tr("Kept for Open and Save windows"),
                     tr("When a program asks for a file, only Kept shows: choose the file there. Esc cancels, and one button brings the window of Windows instead. On by itself while Kept is in the place of File Explorer."),
                     if settings.dialogs_chosen { settings.dialogs } else { explorer::is_on() },
                 );
