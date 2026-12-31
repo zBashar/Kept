@@ -294,8 +294,24 @@ pub fn free_name(folder: &str, stem: &str, extension: &str) -> String {
 
 // ---------------------------------------------------------------- searching
 
+/// The plain letter behind each one with a sign, from U+00C0 and from U+1E00 on. A gap: it stays as it is.
+const PLAIN: &[u8; 192] = b"aaaaaa ceeeeiiiidnooooo ouuuuy  aaaaaa ceeeeiiiidnooooo ouuuuy yaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiii  jjkkkllllllllllnnnnnnnnnoooooo  rrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
+const PLAIN_MORE: &[u8; 256] = b"aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppprrrrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxxxxyyzzzzzzhtwy s    aaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy      ";
+
 fn folded(c: char, out: &mut String) {
+    let plain = match c {
+        '\u{00C0}'..='\u{017F}' => PLAIN[c as usize - 0xC0],
+        '\u{1E00}'..='\u{1EFF}' => PLAIN_MORE[c as usize - 0x1E00],
+        _ => b' ',
+    };
+    if plain != b' ' {
+        return out.push(plain as char);
+    }
     match c {
+        '\u{0300}'..='\u{036F}' => {} // a sign written after its letter, as a Mac writes them
+        'æ' | 'Æ' => out.push_str("ae"),
+        'œ' | 'Œ' => out.push_str("oe"),
+        'ß' | 'ẞ' => out.push_str("ss"),
         '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' => {} // vowel marks and the stretching line
         '\u{0622}' | '\u{0623}' | '\u{0625}' | '\u{0671}' => out.push('\u{0627}'), // every alef is an alef
         '\u{0649}' => out.push('\u{064A}'),                     // final yeh with or without dots
@@ -304,7 +320,7 @@ fn folded(c: char, out: &mut String) {
     }
 }
 
-/// Puts `text` into `out` without capitals, without Arabic vowel marks and with one form of alef.
+/// Puts `text` into `out` without capitals and accents, without Arabic vowel marks and with one form of alef.
 pub fn fold_into(text: &str, out: &mut String) {
     out.clear();
     if text.is_ascii() {
@@ -329,9 +345,19 @@ pub fn words(query: &str) -> Vec<String> {
 
 /// * for anything, ? for one letter.
 pub fn wild(name: &[u8], pattern: &[u8]) -> bool {
+    // A letter that is not a plain one takes several bytes.
+    let long = |at: usize| match name[at] {
+        0xF0.. => 4,
+        0xE0.. => 3,
+        0xC0.. => 2,
+        _ => 1,
+    };
     let (mut n, mut p, mut star, mut from) = (0, 0, None, 0);
     while n < name.len() {
-        if p < pattern.len() && (pattern[p] == b'?' || (pattern[p] == name[n] && pattern[p] != b'*')) {
+        if p < pattern.len() && pattern[p] == b'?' {
+            n += long(n);
+            p += 1;
+        } else if p < pattern.len() && pattern[p] == name[n] && pattern[p] != b'*' {
             n += 1;
             p += 1;
         } else if p < pattern.len() && pattern[p] == b'*' {
@@ -340,7 +366,7 @@ pub fn wild(name: &[u8], pattern: &[u8]) -> bool {
             p += 1;
         } else if let Some(s) = star {
             p = s + 1;
-            from += 1;
+            from += long(from);
             n = from;
         } else {
             return false;

@@ -341,6 +341,8 @@ fn names() {
     check!(inside("C:\\Work\\a", "c:\\work") && inside("C:\\Work", "C:\\Work\\") && inside("C:\\Work", "C:\\") && !inside("C:\\Workshop", "C:\\Work"));
     check!(!good_name("a/b") && !good_name("a.") && !good_name("") && good_name("شعار.ai"));
     let found = |name: &str, query: &str| matches(&fold(name), &words(query));
+    check!(found("résumé.txt", "resume") && found("resume.txt", "Résumé") && found("Mu\u{0308}nchen.pdf", "münchen") && found("STRASSE.png", "straße") && found("Łódź ø æ.jpg", "lodz o ae"));
+    check!(found("شعار1.png", "شعا?1.png") && found("é1.png", "?1.png") && !found("شعار.png", "شعار?.png") && found("عميل شعار.png", "*شعا?.png"));
     check!(found("Final Logo v2.ai", "LOGO final") && !found("Final Logo v2.ai", "logo v3") && found("Poster.png", "*.png"));
     check!(found("أحمد", "احمد")); // with and without hamza
     check!(words("   ").is_empty());
