@@ -451,6 +451,11 @@ pub struct Window {
     pub drop_on: Option<String>,
     /// Where the rows of the sidebar are: which place, its top and its bottom.
     pub place_rows: RefCell<Vec<(usize, f32, f32)>>,
+    /// How far down the sidebar is, and how far it can go: it has more rows than room with many disks, tags or pins.
+    pub side_to: Cell<f32>,
+    pub side_most: Cell<f32>,
+    /// What a touchpad has pinched so far: many small turns are one step of the size.
+    pinched: f32,
     /// Where the mark of the place one is in stands in the sidebar right now, on its way to its row.
     pub marker: Cell<f32>,
     /// How long the last picture took, in seconds: what moves goes that much further.
@@ -640,7 +645,7 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 }
                 WM_SIZE => holder.size.set(true),
                 WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
-                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED | WM_FONTS | WM_TOOLS | WM_WEIGHED | WM_PRESS => _ = PostMessageW(Some(h), message, w, l),
+                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED | WM_FONTS | WM_TOOLS | WM_WEIGHED | WM_PRESS | WM_WORD | WM_SCROLLTO => _ = PostMessageW(Some(h), message, w, l),
                 _ => return usual(),
             }
             return LRESULT(0);
@@ -907,6 +912,9 @@ impl Window {
                 jumped: false,
                 grab: 0.,
                 place_rows: Default::default(),
+                side_to: Default::default(),
+                side_most: Default::default(),
+                pinched: 0.,
                 marker: Cell::new(f32::NAN),
                 step: Cell::new(0.016),
                 slot: None,
@@ -1281,7 +1289,13 @@ impl Window {
                 WM_MOUSEWHEEL => {
                     let notches = (w.0 >> 16 & 0xFFFF) as i16 as f32 / 120.;
                     if w.0 & 8 != 0 {
-                        if notches.abs() >= 1. {
+                        // A mouse turns in whole notches; a pinch on a touchpad comes in many small parts.
+                        if self.pinched * notches < 0. {
+                            self.pinched = 0.;
+                        }
+                        self.pinched += notches;
+                        if self.pinched.abs() >= 0.99 {
+                            self.pinched = 0.;
                             self.zoom(if notches > 0. { 1 } else { -1 });
                         }
                         return Some(0);
@@ -1303,7 +1317,19 @@ impl Window {
                         self.redraw();
                         return Some(0);
                     }
+                    if self.on_side() && self.side_most.get() > 0. {
+                        self.scroll_side(-notches * lines.min(10) as f32 * 34.);
+                        return Some(0);
+                    }
                     self.scroll_by(-notches * if lines == u32::MAX { self.height * 0.7 } else { lines as f32 * 34. });
+                    Some(0)
+                }
+                // Sideways, with a touchpad or a wheel that tilts: where the files stand side by side.
+                WM_MOUSEHWHEEL => {
+                    if self.tab().aside() && !self.looking && self.sharing.is_none() && self.asking.is_none() && !matches!(self.hot.hot, Hot::Sheet | Hot::Set) {
+                        let notches = (w.0 >> 16 & 0xFFFF) as i16 as f32 / 120.;
+                        self.scroll_by(notches * if arabic() { -100. } else { 100. });
+                    }
                     Some(0)
                 }
                 WM_SETCURSOR => {
@@ -2148,6 +2174,25 @@ impl Window {
             places.pop();
         }
         self.places = places;
+    }
+
+    /// The mouse is over the places at the side.
+    pub fn on_side(&self) -> bool {
+        !self.looking && self.sharing.is_none() && self.asking.is_none() && self.mouse.x >= 0. && self.mouse.x < self.side() && self.mouse.y > self.top() && self.mouse.y < self.height - self.foot() - self.pick_tall()
+    }
+
+    pub fn scroll_side(&self, by: f32) {
+        self.side_to.set((self.side_to.get() + by).clamp(0., self.side_most.get()));
+        self.redraw();
+    }
+
+    /// Brings a place into sight that the keys went to.
+    pub fn reveal_place(&self, index: usize) {
+        let tall = |p: &Place| if p.line { 17. } else { self.look.place };
+        let at: f32 = self.places[..index.min(self.places.len())].iter().map(tall).sum();
+        let room = self.height - self.foot() - self.pick_tall() - self.top() - 12.;
+        self.side_to.set(self.side_to.get().min(at).max(at + self.look.place - room).clamp(0., self.side_most.get()));
+        self.redraw();
     }
 
     /// Before which place of the sidebar a folder dragged to this height would land. Only between the folders at

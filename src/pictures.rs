@@ -193,7 +193,8 @@ fn whole_psd(path: &str, size: u32) -> Option<crate::convert::Pixels> {
         3 => 3,
         _ => return None,
     };
-    if depth != 8 || channels < colours || wide == 0 || tall == 0 || wide * tall > 120_000_000 {
+    // Photoshop itself goes no further than 56 channels and 300,000 points: a damaged file can claim anything.
+    if depth != 8 || channels < colours || channels > 56 || wide == 0 || tall == 0 || wide.max(tall) > 300_000 || wide * tall > 120_000_000 {
         return None;
     }
     let number = |file: &mut std::io::BufReader<std::fs::File>, eight: bool| -> Option<u64> {
@@ -235,7 +236,11 @@ fn whole_psd(path: &str, size: u32) -> Option<crate::convert::Pixels> {
     for channel in 0..colours {
         for y in 0..tall {
             if packed {
-                tight.resize(*longs.get(channel * tall + y)?, 0);
+                let long = *longs.get(channel * tall + y)?;
+                if long > wide * 2 + 64 {
+                    return None; // no row grows by being packed
+                }
+                tight.resize(long, 0);
                 file.read_exact(&mut tight).ok()?;
                 unpack(&tight, &mut row);
             } else {

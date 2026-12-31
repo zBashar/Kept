@@ -382,6 +382,7 @@ const SLIDE_LOOK: usize = 9002;
 const SLIDE_FOLD: usize = 9010;
 pub(crate) const SLIDE_UNDER: usize = 9015;
 const SLIDE_STAGE: usize = 9003;
+const SLIDE_SIDE: usize = 9030;
 
 thread_local! {
     /// The drive asked last, when, and how much room it had.
@@ -1544,13 +1545,21 @@ impl Window {
         }
         c.push(rect(0., top, wide, bottom));
         let left = if look.mac { 14. } else { 8. };
-        let mut y = top + if look.mac { 8. } else { 4. };
+        let begins = top + if look.mac { 8. } else { 4. };
+        // With many disks, tags or pins there are more rows than room: they scroll.
+        let all: f32 = self.places.iter().map(|p| if p.line { 17. } else { look.place }).sum();
+        let most = (begins + all + 4. - bottom).max(0.);
+        self.side_most.set(most);
+        self.side_to.set(self.side_to.get().clamp(0., most));
+        let to = self.side_to.get();
+        let scrolled = self.glide(SLIDE_SIDE, to, to, 0.12).min(most).round();
+        let mut y = begins - scrolled;
         let mut rows = Vec::new();
         let mut mark = None;
         // The mark of the place one is in slides to its new row: quick at first, soft at the end.
         let (right, tall) = (wide - if look.mac { 8. } else { 4. }, look.place - 2.);
         let mut target = None;
-        let mut walk = y;
+        let mut walk = begins; // as if nothing were scrolled, so that the mark goes along with its row
         for p in &self.places {
             if p.line {
                 walk += 17.;
@@ -1578,6 +1587,7 @@ impl Window {
                 None
             }
         };
+        let at = at.map(|at| at - scrolled);
         if let Some(at) = at {
             let m = rect(left, at, right, at + tall);
             // On glass the place one is in is a quiet grey, as a chosen file is: nothing bright, no colour.
@@ -1598,6 +1608,10 @@ impl Window {
                 continue;
             }
             let r = rect(left, y, wide - if look.mac { 8. } else { 4. }, y + look.place - 2.);
+            if r.b <= top || r.t >= bottom {
+                y += look.place;
+                continue;
+            }
             let middle = (r.t + r.b) / 2.;
             let on = same_path(&p.path, &self.tab().path) && !self.tab().everywhere();
             let pill = under(middle);
@@ -1627,7 +1641,7 @@ impl Window {
             if p.pinned && words >= 1. {
                 c.icon(glyph::PIN, rect(r.r - 24., y, r.r - 6., r.b), 10., if pill { fade(look.on_selected, 0.7) } else { look.faint });
             }
-            self.add(Hot::Place, r, i, "");
+            self.add(Hot::Place, rect(r.l, r.t.max(top), r.r, r.b.min(bottom)), i, "");
             rows.push((i, r.t, r.b));
             y += look.place;
         }
@@ -1637,6 +1651,12 @@ impl Window {
             c.circle(dot(left + 4., y - 1.), 3., look.accent);
         }
         *self.place_rows.borrow_mut() = rows;
+        if most > 0. {
+            let (room, seen) = (bottom - top - 16., bottom - top);
+            let size = (room * seen / (seen + most)).max(24.);
+            let from = top + 8. + (room - size) * scrolled / most;
+            c.fill(rect(wide - 4., from, wide - 2., from + size), look.faint, 1.);
+        }
         c.pop();
         if folded < 0.01 {
             self.add(Hot::PlaceEdge, rect(wide - 2., top, wide + 6., bottom), 0, "");

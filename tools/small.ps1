@@ -70,6 +70,18 @@ Check ([M]::Menu()) "the folders at the side open as a menu where there is no ro
 $b = New-Object Drawing.Bitmap 420, 640; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $all += $b; Keys "{DOWN}{ENTER}" 1500; Aside; $all += Take
 Sheet "small-used" $all
 $p.Refresh(); Check (-not $p.HasExited) "and it is still there"
+# More folders at the side than there is room for: the wheel brings the last of them, and the keys do as well.
+$pins = foreach ($n in "Archive", "Briefs", "Colour tests", "Drafts", "Films", "Invoices", "Labels", "Menus", "Packaging", "Posters") { New-Item -ItemType Directory -Force "$work\Pinned\$n" | Out-Null; "pin=$work\Pinned\$n" }
+Open (@("kit_style=Windows", "kit_style_dark=1", "view=0`t0`t0`t0") + $pins); Sized 900 460; $all = @(Take)
+function Title { $script:p.Refresh(); $script:p.MainWindowTitle }
+$s = [M]::Seen($h); [M]::SetCursorPos($s[0] + 90, $s[1] + 300) | Out-Null; Start-Sleep -Milliseconds 300
+foreach ($i in 1..12) { [M]::mouse_event(0x800, 0, 0, -120, 0); Start-Sleep -Milliseconds 50 }; Start-Sleep -Milliseconds 900; $all += Take
+[M]::SetCursorPos($s[0] + 90, $s[3] - 50) | Out-Null; Start-Sleep -Milliseconds 300; [M]::mouse_event(2, 0, 0, 0, 0); [M]::mouse_event(4, 0, 0, 0, 0); Start-Sleep 2
+Check ((Title) -like "Network*") "the last folder at the side is reached with the wheel: $(Title)"
+foreach ($i in 1..12) { [M]::mouse_event(0x800, 0, 0, 120, 0); Start-Sleep -Milliseconds 50 }; Start-Sleep -Milliseconds 900
+[M]::SetCursorPos($s[0] + 90, $s[1] + 160) | Out-Null; Start-Sleep -Milliseconds 300; [M]::mouse_event(2, 0, 0, 0, 0); [M]::mouse_event(4, 0, 0, 0, 0); Start-Sleep 2; $all += Take
+Check ((Title) -like "This PC*") "and the first one again: $(Title)"
+Sheet "small-side" $all
 if ($Pictures) {
   foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") {
     $all = @(); Open @("kit_style=$style", "kit_style_dark=1", "view=0`t0`t0`t0"); Aside; foreach ($s in $sizes) { Sized $s[0] $s[1]; $all += Take }; Sheet "style-$($style.ToLower().Replace(' ', '-'))" $all

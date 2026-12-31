@@ -551,6 +551,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("That window did not take the file from Kept. Choose it there instead.", "لم تقبل تلك النافذة الملف من Kept. اختره هناك."),
     ("The colour of what is selected and switched on. The grey one follows the colours above.", "لون ما هو محدَّد ومفعَّل. الرمادي يتبع الألوان أعلاه."),
     ("The colours of the whole window. Now: {}", "ألوان النافذة كلّها. الحالي: {}"),
+    ("Win+E always opens Kept while it is in place of File Explorer.", "يفتح Win+E تطبيق Kept دائمًا ما دام مكان مستكشف الملفات."),
     ("The keys that normally open File Explorer.", "المفاتيح التي تفتح مستكشف الملفات عادةً."),
     ("The letters after the dot, such as .png or .pdf, which say what kind of file it is.", "الحروف بعد النقطة، مثل ‎.png أو ‎.pdf، وهي تدلّ على نوع الملف."),
     ("This file is empty", "هذا الملف فارغ"),

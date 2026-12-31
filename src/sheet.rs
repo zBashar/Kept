@@ -915,6 +915,8 @@ impl Window {
                     self.say(tr("Windows did not allow that change, so nothing is different."), false);
                 }
             }
+            // Whoever stands in the place of File Explorer gets its keys too: the switch could not go off.
+            WIN_E if explorer::is_on() => self.say(tr("Win+E always opens Kept while it is in place of File Explorer."), true),
             WIN_E => {
                 change(&|s| s.win_e = !s.win_e);
                 helpers();

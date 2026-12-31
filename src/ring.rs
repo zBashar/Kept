@@ -230,6 +230,23 @@ impl Window {
     /// A key while the ring is on something. Answers whether it was for it.
     pub fn ring_key(&mut self, key: VIRTUAL_KEY, shift: bool) -> bool {
         let Some(ring) = self.ring else { return false };
+        // The places at the side go on where they are out of sight.
+        if ring.0 == Hot::Place && self.side_most.get() > 0. {
+            let there = |i: &usize| !self.places[*i].line;
+            let (at, all) = (ring.1.min(self.places.len()), self.places.len());
+            let to = match key {
+                VK_UP => (0..at).rev().find(there),
+                VK_DOWN => (at + 1..all).find(there),
+                VK_HOME => (0..all).find(there),
+                VK_END => (0..all).rev().find(there),
+                _ => None,
+            };
+            if let Some(to) = to {
+                self.ring = Some((Hot::Place, to));
+                self.reveal_place(to);
+                return true;
+            }
+        }
         let stops = self.stops();
         let Some((zones, at)) = stops.iter().find_map(|s| s.1.iter().position(|z| (z.hot, z.index) == ring).map(|i| (&s.1, i))) else {
             self.ring = None;

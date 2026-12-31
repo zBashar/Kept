@@ -95,6 +95,15 @@ impl Target {
             }
             // Folders held between two rows of the sidebar are pinned there. On a row they go into that folder.
             let slot = if at.x < w.side() && !paths.is_empty() && self.folders.get() { w.slot_at(at.y, z.hot == Hot::Place) } else { None };
+            // Near its ends the sidebar goes on, where it has more rows than room.
+            if at.x < w.side() && w.side_most.get() > 0. {
+                let (top, bottom) = (w.top(), w.height - w.foot());
+                if at.y > top && at.y < top + 20. {
+                    w.scroll_side(-10.);
+                } else if at.y < bottom && at.y > bottom - 20. {
+                    w.scroll_side(10.);
+                }
+            }
             if slot != w.slot {
                 w.slot = slot;
                 w.redraw();
