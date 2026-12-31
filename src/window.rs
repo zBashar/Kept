@@ -2386,7 +2386,7 @@ impl Window {
         match crate::bin::restore(&what) {
             Ok(back) if back.len() == 1 => self.say(&trf("Restored to {}", &[parent(&back[0])]), true),
             Ok(back) => self.say(&trf("Restored: {}", &[&back.len().to_string()]), true),
-            Err(e) => self.say(&format!("{}: {e}", tr("Could not restore")), false),
+            Err(e) => self.say(&format!("{}: {}", tr("Could not restore"), fault(&e)), false),
         }
         self.reload();
     }
@@ -2407,7 +2407,7 @@ impl Window {
                 }
                 // Large folders take their time, and the window goes on meanwhile.
                 std::thread::spawn(move || {
-                    let note = crate::bin::destroy(&crate::bin::find(&chosen)).map_or_else(|e| format!("{}: {e}", tr("Could not delete")), |()| String::new());
+                    let note = crate::bin::destroy(&crate::bin::find(&chosen)).map_or_else(|e| format!("{}: {}", tr("Could not delete"), fault(&e)), |()| String::new());
                     window.send(WM_JOBDONE, 0, jobs::Done { stopped: !note.is_empty(), note, job: Job { kind: Kind::Destroy, ..Default::default() }, ..Default::default() });
                 });
             });

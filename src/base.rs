@@ -413,6 +413,15 @@ pub fn count_text(n: usize) -> String {
     out
 }
 
+/// What went wrong, in the language Kept speaks: Windows' own words for its own errors.
+pub fn fault(e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(code) => Some(error_text(code as u32)).filter(|t| !t.is_empty()).unwrap_or_else(|| e.to_string()),
+        None if e.kind() == std::io::ErrorKind::NotFound => crate::words::tr("It is no longer there.").into(),
+        None => crate::words::said(&e.to_string()),
+    }
+}
+
 pub fn error_text(code: u32) -> String {
     use windows::Win32::System::Diagnostics::Debug::*;
     let mut out = [0u16; 512];

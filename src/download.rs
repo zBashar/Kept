@@ -1,6 +1,7 @@
 //! A file from a link into a folder. Windows does the talking to the web (WinINet, with the proxy and certificates of the PC),
 //! and its part is only loaded when the first link is asked for.
 use crate::base::*;
+use crate::words::trf;
 use std::ffi::c_void;
 use std::io::{self, Write};
 use windows::Win32::Foundation::GetLastError;
@@ -54,7 +55,7 @@ fn failed() -> io::Error {
         12002 => "the site took too long to answer".to_string(),
         12029 | 12030 | 12031 => "the site could not be reached".to_string(),
         12157 | 12175 | 12037 | 12038 | 12045 => "the site's security certificate is not in order".to_string(),
-        _ => format!("the download failed (Windows says {code})"),
+        _ => trf("the download failed (Windows says {})", &[&code.to_string()]),
     })
 }
 
@@ -142,7 +143,7 @@ pub fn fetch(address: &str, folder: &str, mut told: impl FnMut(u64, u64) -> bool
             return Err(io::Error::other(match status {
                 404 => "there is nothing at this address (404)".to_string(),
                 401 | 403 => "the site wants a sign-in for this".to_string(),
-                _ => format!("the site answered with an error ({status})"),
+                _ => trf("the site answered with an error ({})", &[&status.to_string()]),
             }));
         }
         let total: u64 = text(5).trim().parse().unwrap_or(0);
@@ -188,6 +189,8 @@ pub fn fetch(address: &str, folder: &str, mut told: impl FnMut(u64, u64) -> bool
         }
         let to = free_name(folder, stem, extension);
         std::fs::rename(crate::archive::open_path(&part), crate::archive::open_path(&to))?;
+        // As browsers do: Windows then asks before a program from the internet is started.
+        _ = std::fs::write(format!("{}:Zone.Identifier", crate::archive::open_path(&to)), "[ZoneTransfer]\r\nZoneId=3\r\n");
         Ok(to)
     }
 }

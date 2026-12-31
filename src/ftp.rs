@@ -196,9 +196,10 @@ impl Talk {
         if self.say(&format!("CWD {remote}"))?.0 / 100 == 2 {
             std::fs::create_dir(open_path(to))?;
             for inside in self.listing()? {
-                if good_name(&inside.name) {
-                    self.fetch(&format!("{}/{}", remote.trim_end_matches('/'), inside.name), &join(to, &inside.name), each, depth + 1)?;
-                }
+                // A name that Windows does not allow gets one that it does. Two that are one to Windows get a number.
+                let name = if good_name(&inside.name) { inside.name.clone() } else { crate::archive::clean(&inside.name).unwrap_or_else(|| "_".into()) };
+                let place = if inside.folder { free_name(to, &name, "") } else { free_name(to, stem(&name), extension_of(&name)) };
+                self.fetch(&format!("{}/{}", remote.trim_end_matches('/'), inside.name), &place, each, depth + 1)?;
             }
             return Ok(());
         }
@@ -456,10 +457,11 @@ pub fn take(paths: &[String], folder: &str, mut each: impl FnMut() -> bool) -> i
     let mut made = Vec::new();
     for path in paths {
         let (from, name) = (place(path)?, leaf(path));
-        if from.within.is_empty() || !good_name(name) {
+        if from.within.is_empty() {
             continue;
         }
-        let to = join(folder, name);
+        let name = if good_name(name) { name.to_string() } else { crate::archive::clean(name).unwrap_or_else(|| "_".into()) };
+        let to = join(folder, &name);
         talk.fetch(&format!("/{}", from.within), &to, &mut each, 0)?;
         made.push(to);
     }

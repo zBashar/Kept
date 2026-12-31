@@ -480,20 +480,25 @@ fn pack(job: Job) -> Done {
             }
             Err(e) => {
                 done.stopped = true;
-                said = if stopped(&e) { tr("Stopped, nothing was made").into() } else { trf("Could not pack: {}", &[&e.to_string()]) };
+                said = if stopped(&e) { tr("Stopped, nothing was made").into() } else { trf("Could not pack: {}", &[&fault(&e)]) };
             }
         }
     } else {
         for path in &job.paths {
-            let to = free_name(parent(path), stem(leaf(path)), "");
+            let name = stem(leaf(path));
+            let to = free_name(parent(path), if extension(name) == ".tar" { stem(name) } else { name }, "");
             let work = crate::copy::begin(archive::count_in(path), tr("Unpacking"));
             let zip = matches!(extension(path).as_str(), ".zip" | ".7z");
             match archive::unpack(path, &to, || if zip { work.step() } else { work.going() }) {
                 Ok(()) => done.made.push(to),
                 Err(e) => {
                     done.stopped = true;
-                    said = if stopped(&e) { tr("Stopped, nothing was unpacked").into() } else { format!("{}: {e}", leaf(path)) };
-                    break;
+                    if stopped(&e) {
+                        said = tr("Stopped, nothing was unpacked").into();
+                        break;
+                    }
+                    // One that is damaged does not keep the others from being unpacked.
+                    said = format!("{}: {}", leaf(path), fault(&e));
                 }
             }
         }
@@ -520,7 +525,7 @@ fn download(job: Job) -> Done {
         }
         Err(e) => {
             done.stopped = true;
-            done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped, nothing was downloaded").into() } else { trf("Could not download: {}", &[&e.to_string()]) };
+            done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped, nothing was downloaded").into() } else { trf("Could not download: {}", &[&fault(&e)]) };
         }
     }
     done.undo = done.made.iter().map(|path| Step::Remove { path: path.clone() }).collect();
@@ -557,7 +562,7 @@ fn elsewhere(job: Job) -> Done {
             done.note = match e.kind() {
                 std::io::ErrorKind::Interrupted => tr("Stopped").into(),
                 std::io::ErrorKind::AlreadyExists => tr("There is already something with that name").into(),
-                _ => format!("{}: {e}", tr("That did not work")),
+                _ => format!("{}: {}", tr("That did not work"), fault(&e)),
             };
         }
     }
@@ -575,7 +580,7 @@ fn take(job: Job) -> Done {
             Ok(made) => done.made = made,
             Err(e) => {
                 done.stopped = true;
-                done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped").into() } else { format!("{}: {e}", leaf(&job.paths[0])) };
+                done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped").into() } else { format!("{}: {}", leaf(&job.paths[0]), fault(&e)) };
             }
         }
         done.job = job;
@@ -587,7 +592,7 @@ fn take(job: Job) -> Done {
             Ok(made) => done.made = made,
             Err(e) => {
                 done.stopped = true;
-                done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped").into() } else { format!("{}: {e}", leaf(&job.paths[0])) };
+                done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped").into() } else { format!("{}: {}", leaf(&job.paths[0]), fault(&e)) };
             }
         }
         done.job = job;
@@ -601,7 +606,7 @@ fn take(job: Job) -> Done {
             Ok(made) => done.made = made,
             Err(e) => {
                 done.stopped = true;
-                done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped").into() } else { format!("{}: {e}", leaf(&zip)) };
+                done.note = if e.kind() == std::io::ErrorKind::Interrupted { tr("Stopped").into() } else { format!("{}: {}", leaf(&zip), fault(&e)) };
             }
         }
     }

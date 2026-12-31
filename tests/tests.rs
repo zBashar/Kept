@@ -680,6 +680,38 @@ fn archives(root: &str) {
     std::fs::write(&cut, &rar[..rar.len() - 30]).unwrap();
     let u = job(Kind::Unpack, &[&cut], "", &[]);
     check!(u.made.is_empty() && u.stopped && !exists(&join(&f, "cut")));
+    // What came from the internet keeps the note that says so, also out of an archive.
+    let marked = |p: &str| std::fs::read_to_string(format!("{p}:Zone.Identifier")).unwrap_or_default();
+    let web = join(&f, "from the web.zip");
+    std::fs::copy(&p.made[0], &web).unwrap();
+    std::fs::write(format!("{web}:Zone.Identifier"), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+    let u = job(Kind::Unpack, &[&web], "", &[]);
+    check!(u.made.len() == 1 && marked(&join(&u.made[0], "plain\\top.txt")).contains("ZoneId=3") && read(&join(&u.made[0], "plain\\top.txt")) == "top");
+    let near = time(&join(&u.made[0], "plain\\top.txt")).duration_since(time(&join(&plain, "top.txt"))).map_or_else(|e| e.duration(), |d| d);
+    check!(near.as_secs() <= 2 && marked(&join(&plain, "top.txt")).is_empty());
+    // A single packed file, and a tar inside of one: the folder has the plain name.
+    let gz = join(&f, "prices.csv.gz");
+    let mut packer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
+    std::io::Write::write_all(&mut packer, "coffee;12\n".repeat(500).as_bytes()).unwrap();
+    std::fs::write(&gz, packer.finish().unwrap()).unwrap();
+    let u = job(Kind::Unpack, &[&gz], "", &[]);
+    println!("gz: {:?} {}", u.made, u.note);
+    check!(!u.stopped && u.made == [join(&f, "prices.csv")] && read(&join(&u.made[0], "prices.csv")) == "coffee;12\n".repeat(500));
+    let tgz = join(&f, "shop.tar.gz");
+    check!(tar(&["-czf", &tgz, "-C", &f, "plain"]));
+    let u = job(Kind::Unpack, &[&tgz], "", &[]);
+    println!("tar.gz: {:?} {}", u.made, u.note);
+    check!(u.made == [join(&f, "shop")] && read(&join(&u.made[0], "plain\\top.txt")) == "top");
+    // A damaged one between two good ones: those come out all the same.
+    let u = job(Kind::Unpack, &[&not, &web], "", &[]);
+    check!(u.made.len() == 1 && u.stopped && u.note.starts_with("not one.zip: this is not a ZIP"));
+    // A file nobody may read right now is named, and there is no ZIP that silently misses it.
+    let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().read(true), 0).open(join(&plain, "top.txt")).unwrap();
+    let d = job(Kind::Pack, &[&plain], "", &[".zip"]);
+    drop(held);
+    println!("held: {}", d.note);
+    check!(d.stopped && d.made.is_empty() && d.note.contains("top.txt") && !d.note.contains("os error"));
+    check!(archive::clean("10:30 menu?.txt") == Some("10_30 menu_.txt".into()));
     locked(&join(&f, "locked"));
 }
 
