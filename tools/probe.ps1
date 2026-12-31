@@ -74,7 +74,7 @@ if ($Part -eq "files") {
   Check (Until { (Get-ChildItem C:\Many -File).Count -lt 3000 } 60) "3,000 files are on their way"; Check (Until { (Get-ChildItem C:\Many -File).Count -eq 3000 } 120) "Ctrl+Z while they were being deleted brings all of them back"; Check (Test-Path "$work\Older") "and leaves the older step alone"; Start-Sleep 2; Shot "undo-waited"; Keys "^w" 900
   # Looked at at the side, and then deleted, renamed or moved while it shows.
   Keys "%p" 900; foreach ($f in @("letter", "Letter.rtf"), @("report", "Report.pdf"), @("poster", "Poster A2.png"), @("brief", "Brief.txt")) {
-    Keys "{ESC}" 200; Keys $f[0] 2500; Shot "side-$($f[0])"; Keys "{F2}" 400; Keys "^{HOME}" 100; Keys "My " 100; Keys "{ENTER}" 1500; Check (Test-Path "$work\My $($f[1])") "renamed while it is shown: $($f[1])"
+    Keys "{ESC}" 200; Keys $f[0] 2500; Shot "side-$($f[0])"; Keys "{F2}" 400; Keys "^{HOME}" 100; Keys "My " 100; Keys "{ENTER}" 1500; Check (Until { Test-Path "$work\My $($f[1])" } 6) "renamed while it is shown: $($f[1])"
     Start-Sleep 1; Keys "{DEL}" 1500; Check (Until { -not (Test-Path "$work\My $($f[1])") } 6) "and deleted while it is shown"; Keys "^z" 2500; Check (Test-Path "$work\My $($f[1])") "Ctrl+Z brings it back"
     Keys "^z" 1800; Check (Test-Path "$work\$($f[1])") "and gives it its old name"; Shot "side-$($f[0])-after"
   }
