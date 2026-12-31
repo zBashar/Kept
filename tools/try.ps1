@@ -157,7 +157,7 @@ Check (@(Get-Content $set | Where-Object { $_ -match '^folder=.*work\t-4\t' }).C
 Check ((@(Get-Content $set | Where-Object { $_ -like "language=*" }) -join "") -eq $spoke) "and the language stays as it was"
 Keys "^+6" 1500
 # With the settings open, the keys are not for the files behind them.
-Keys "poster 1" 1000; Keys "^," 1500; Keys "{DELETE}" 2000; Shot "settings-delete"; Check (Test-Path "$work\Poster 1.png") "Delete with the settings open deletes no file"; Keys "{ESC}" 1200
+Keys "poster 1" 1000; Keys "^," 1500; Keys "{DELETE}" 2000; Shot "settings-delete"; Check (Test-Path "$work\Poster 1.png") "Delete with the settings open deletes no file"; Keys "{ESC}" 20 # typing goes on at once, while the settings still slide away
 Keys "poster 1"; Keys "+{DOWN}+{DOWN}+{DOWN}"; Keys "{F2}"; Keys "Shot ##"; Shot "rename-many"; Keys "{ENTER}" 2500
 Check ((Test-Path "$work\Shot 01.png") -and (Test-Path "$work\Shot 04.png") -and -not (Test-Path "$work\Poster 2.png")) "a pattern renames many files at once"
 Keys "^z" 2500; Check ((Test-Path "$work\Poster 1.png") -and (Test-Path "$work\Poster 4.png")) "Ctrl+Z takes all the names back"

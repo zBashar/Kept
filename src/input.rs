@@ -392,7 +392,7 @@ impl Window {
             return self.field_key(key);
         }
         // With the settings in front the files behind them are not meant: Delete or Ctrl+X must not reach them.
-        if self.sheet.is_some() && !self.on_files {
+        if self.sheet.is_some() && !self.sheet_out && !self.on_files {
             return control || matches!(key.0, 0x20..=0x2E | 0x70..=0x7B | 0x0D | 0x08);
         }
         self.list_key(key, control, shift)
@@ -625,7 +625,7 @@ impl Window {
             return;
         }
         if self.ring.is_some() {
-            if unit <= 32 || self.sheet.is_some() {
+            if unit <= 32 || (self.sheet.is_some() && !self.sheet_out) {
                 return; // the space presses what has the ring
             }
             self.ring = None; // letters look for a file
@@ -644,7 +644,7 @@ impl Window {
             self.redraw();
             return;
         }
-        if self.sheet.is_some() && !self.on_files {
+        if self.sheet.is_some() && !self.sheet_out && !self.on_files {
             return;
         }
         let now = ticks();

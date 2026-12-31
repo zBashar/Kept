@@ -1411,7 +1411,7 @@ impl Window {
             limit -= 40.;
         }
         if self.width >= 300. {
-            self.button(Hot::Gear, glyph::SETTINGS, rect(limit - 36., y, limit, y + BUTTON), tr("Settings"), true, self.sheet.is_some());
+            self.button(Hot::Gear, glyph::SETTINGS, rect(limit - 36., y, limit, y + BUTTON), tr("Settings"), true, self.sheet.is_some() && !self.sheet_out);
             limit -= 40.;
         }
         // In a small window the words go and the signs stay, so that nothing runs into the buttons on the other side.
