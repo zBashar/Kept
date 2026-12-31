@@ -139,6 +139,9 @@ fn score(name: &str, words: &[Word], flags: u8) -> u32 {
     total * 4 + (name.len() as u32).min(120) / 2 + if flags & F_DEEP != 0 { 2000 } else { 0 } + if flags & F_FOLDER != 0 { 0 } else { 2 }
 }
 
+/// How many equally good names are put in order before the answer is cut to its length.
+const POOL: usize = 20000;
+
 /// The best fits, best first. `under` empty: everywhere. The words are folded already, see `base::words`.
 pub fn find(words: &[String], under: &str, most: usize) -> Vec<String> {
     let guard = ALL.read().unwrap();
@@ -154,6 +157,10 @@ pub fn find(words: &[String], under: &str, most: usize) -> Vec<String> {
             None => return Vec::new(),
         }
     };
+    // More are kept than asked for. Hundreds of numbered files fit equally well, and which of them are the first is not known
+    // before they stand in the order of their names. The pool never depends on `most`, so that a short answer is always the
+    // beginning of the long one.
+    let pool = most.max(POOL);
     let threads = if all.len() < 20000 { 1 } else { cores() };
     let part = all.len() / threads + 1;
     let mut found: Vec<(u32, u32)> = std::thread::scope(|s| {
@@ -161,7 +168,7 @@ pub fn find(words: &[String], under: &str, most: usize) -> Vec<String> {
             .map(|t| {
                 s.spawn(move || {
                     let words: Vec<Word> = words.iter().map(|w| Word { text: w, wild: w.contains(['*', '?']), find: Finder::new(w.as_str()) }).collect();
-                    let mut best = BinaryHeap::with_capacity(most.min(5000) + 1);
+                    let mut best = BinaryHeap::with_capacity(1000);
                     let mut folded = String::with_capacity(300);
                     for i in t * part..((t + 1) * part).min(all.len()) {
                         if all.flags[i] & F_GONE != 0 || all.parent[i] == NONE {
@@ -172,14 +179,14 @@ pub fn find(words: &[String], under: &str, most: usize) -> Vec<String> {
                             continue;
                         }
                         let rank = score(&folded, &words, all.flags[i]);
-                        if best.len() >= most && best.peek().is_some_and(|&(worst, _)| worst <= rank) {
+                        if best.len() >= pool && best.peek().is_some_and(|&(worst, _)| worst <= rank) {
                             continue;
                         }
                         if folder != NONE && !all.below(i, folder) {
                             continue;
                         }
                         best.push((rank, i as u32));
-                        if best.len() > most {
+                        if best.len() > pool {
                             best.pop();
                         }
                     }
@@ -190,7 +197,15 @@ pub fn find(words: &[String], under: &str, most: usize) -> Vec<String> {
         work.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
     found.sort_unstable();
-    found.into_iter().filter_map(|(_, i)| all.path(i as usize)).take(most).collect()
+    found.truncate(pool);
+    // Everything that fits as well as the last one asked for takes part in the order, what fits worse does not.
+    if let Some(&(last, _)) = most.checked_sub(1).and_then(|i| found.get(i)) {
+        found.truncate(found.partition_point(|f| f.0 <= last));
+    }
+    // Those that fit equally well stand as in a folder: 1, 2, 10.
+    let names: Vec<&str> = found.iter().map(|f| all.name(f.1 as usize)).collect();
+    let order = crate::files::in_order(&names, |i| found[i].0);
+    order.into_iter().map(|i| found[i]).filter_map(|(_, i)| all.path(i as usize)).take(most).collect()
 }
 
 /// How many names there are, and whether every disk has been read.

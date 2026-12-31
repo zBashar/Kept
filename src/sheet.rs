@@ -1,8 +1,8 @@
 //! The settings: a sheet at the side of the window. The window beside it stays as it is, so every change shows at once.
 //! Each setting says in one line what it does.
+use crate::describe::{Kind, Part};
 use crate::app::*;
 use crate::look::*;
-use crate::kit::Shape;
 use crate::menus;
 use crate::paint::{FOLDER_LOOKS, FOLDER_YELLOW};
 use crate::window::*;
@@ -17,17 +17,23 @@ pub struct Sheet {
     pub tall: std::cell::Cell<f32>,
     /// The next keys pressed become the keys that open Kept.
     pub listening: bool,
+    /// A button that was pressed once and is done when it is pressed again; and the backups there are.
+    pub sure: Option<usize>,
+    pub backups: Vec<(String, String)>,
 }
 
-pub const PAGES: [&str; 5] = ["Look", "Files", "Windows", "Tools", "About"];
+pub const PAGES: [&str; 5] = ["Style", "Files", "Windows", "Tools", "About"];
 const WIDE: f32 = 420.;
 /// Numbers for `Window::slide`: the sheet itself, and from there on one for each switch.
 pub(crate) const SLIDE_SHEET: usize = 9000;
 const SLIDE_SWITCH: usize = 9100;
+const SLIDE_PAGES: usize = 9020;
 const SLIDE_TILE: usize = 9_000_000;
 const HEAD: f32 = 96.;
 /// The room of the version and its button, under every page.
 const FOOT: f32 = 56.;
+/// Below this height of the window the settings keep only what is needed.
+const LOW: f32 = 290.;
 
 // What can be pressed, by number.
 const CLOSE: usize = 1;
@@ -46,6 +52,9 @@ const ROOM: usize = 120;
 const LANGUAGE: usize = 130;
 const MOTION: usize = 140;
 const PRESET: usize = 150; // one for each style, with room for more
+/// Those someone made come right after the eight.
+const MADE: usize = PRESET + crate::kit::STYLES.len();
+const MOST: usize = 200 - MADE;
 const HIDDEN: usize = 200;
 const EXTENSIONS: usize = 201;
 const SIZES: usize = 202;
@@ -61,6 +70,12 @@ const KEYS: usize = 401;
 const UPDATE: usize = 500;
 const TESTS: usize = 501;
 const DONATE: usize = 502;
+const BACKUP: usize = 510;
+const RESET: usize = 511; // the settings, everything
+const BRING: usize = 520; // one of the backups there are
+
+/// Words of the settings, for screen readers, are numbered from here on.
+pub(crate) const WORDS: usize = 20000;
 
 const READY_KEYS: [&str; 2] = ["Ctrl+Alt+E", "Ctrl+Alt+K"];
 const TEXT_SIZES: [(f32, &str); 5] = [(0.9, "Small"), (1., "Normal"), (1.1, "Large"), (1.25, "Larger"), (1.5, "Largest")];
@@ -72,14 +87,45 @@ static WORN: std::sync::Mutex<Vec<crate::kit::Own>> = std::sync::Mutex::new(Vec:
 fn choose(look: Option<&str>, colour: Option<Option<u32>>, dark: Option<Option<bool>>) {
     let was = app().settings.theme.kit.clone();
     menus::restyle(|t| t.choose(look, colour, dark));
+    remember(was);
+}
+
+/// The same for a style someone made.
+fn choose_made(made: &crate::kit::Made) {
+    let was = app().settings.theme.kit.clone();
+    menus::restyle(|t| t.kit.chose_made(made, false));
+    remember(was);
+}
+
+fn remember(was: crate::kit::Own) {
     let now = app().settings.theme.kit.clone();
-    if (&was.look, was.colour, was.dark) != (&now.look, now.colour, now.dark) {
+    if (&was.look, was.colour, was.dark, was.worn()) != (&now.look, now.colour, now.dark, now.worn()) {
         let mut worn = WORN.lock().unwrap();
         worn.push(was);
         if worn.len() > 30 {
             worn.remove(0);
         }
     }
+}
+
+/// The styles someone made and saved, in Dockt for now, and the one that is worn where it is not among them.
+/// Read from the disk once a second at most: this is asked many times while something moves.
+fn made() -> Vec<crate::kit::Made> {
+    thread_local! { static SEEN: std::cell::RefCell<(u64, Vec<crate::kit::Made>)> = const { std::cell::RefCell::new((0, Vec::new())) }; }
+    let mut all = SEEN.with_borrow_mut(|seen| {
+        let now = crate::base::ticks();
+        if seen.0 == 0 || now.wrapping_sub(seen.0) > 1000 {
+            *seen = (now, crate::kit::saved());
+        }
+        seen.1.clone()
+    });
+    if let Some(worn) = app().settings.theme.kit.worn() {
+        if !all.iter().any(|m| m.name == worn.name) {
+            all.insert(0, worn.clone());
+        }
+    }
+    all.truncate(MOST);
+    all
 }
 
 /// Where the next line of the sheet goes.
@@ -91,8 +137,20 @@ struct Pen<'a> {
 }
 
 impl Pen<'_> {
+    /// Notes a part for whoever asks what the settings are made of.
+    fn part(&self, id: usize, kind: Kind, name: &str, about: &str, on: bool, area: Rect) {
+        self.w.parts.borrow_mut().push(Part { id, kind, name: name.into(), about: about.into(), on, area, seen: true });
+    }
+
+    /// The same for words that cannot be pressed.
+    fn reads(&self, name: &str, about: &str, area: Rect) {
+        let id = WORDS + self.w.parts.borrow().len();
+        self.part(id, Kind::Words, name, about, false, area);
+    }
+
     fn heading(&mut self, text: &str) {
         self.y += 8.;
+        self.reads(text, "", rect(self.l, self.y, self.r, self.y + 22.));
         self.w.canvas.text(&self.w.look.titled(text), rect(self.l, self.y, self.r, self.y + 22.), Font::Strong, self.w.look.text);
         self.y += 30.;
     }
@@ -126,12 +184,14 @@ impl Pen<'_> {
         let ink = if far > 0.5 { look.on_accent } else { look.dim };
         c.fill(rect(knob.x - size - stretch, knob.y - size, knob.x + size + stretch, knob.y + size), ink, if look.radius == 0. { 0. } else { size });
         self.w.add(Hot::Set, rect(self.l - 6., self.y - 4., self.r + 6., self.y + tall), id, "");
+        self.part(id, Kind::Switch, title, about, on, rect(self.l, self.y, self.r, self.y + tall));
         self.y += tall + 12.;
     }
 
     /// One of several, as small buttons in a row that goes on below when it is full.
     fn choice(&mut self, first: usize, title: &str, about: &str, names: &[&str], now: Option<usize>) {
         if !title.is_empty() {
+            self.reads(title, about, rect(self.l, self.y, self.r, self.y + 20.));
             self.y += self.words(title, about, self.r) + 4.;
         }
         let mut x = self.l;
@@ -141,6 +201,9 @@ impl Pen<'_> {
                 x = self.l;
                 self.y += 32.;
             }
+            // Where none is ever the chosen one they are buttons.
+            let kind = if matches!(first, RESET | BRING) { Kind::Button } else { Kind::Option };
+            self.part(first + i, kind, name, title, now == Some(i), rect(x, self.y, x + wide, self.y + 26.));
             x = self.w.pill(Hot::Set, first + i, name, x, self.y, now == Some(i), "") + 6.;
         }
         self.y += 26. + 16.;
@@ -149,6 +212,7 @@ impl Pen<'_> {
     /// One colour for everything, from a wheel. What it needs to be read on this style is worked out from it.
     fn wheel(&mut self, own: Option<u32>) {
         let (c, look) = (&self.w.canvas, &self.w.look);
+        self.reads(tr("Colour"), "", rect(self.l, self.y, self.r, self.y + 20.));
         self.y += self.words(tr("Colour"), tr("For buttons, switches and what is chosen. Words on it and beside it are made light or dark by themselves, so that they always read."), self.r) + 8.;
         let size = 148.;
         let round = rect(self.l, self.y, self.l + size, self.y + size);
@@ -166,6 +230,7 @@ impl Pen<'_> {
         c.circle(at, big, rgb(0xFFFFFF, 1.));
         c.circle(at, big - 2.5, rgb(now, 1.));
         self.w.add(Hot::Set, round, WHEEL, "");
+        self.part(WHEEL, Kind::Words, &trf("Colour wheel: {}", &[&format!("#{now:06X}")]), "", false, round);
 
         // Beside it: what the colour is now, how it reads, and the way back.
         let x = round.r + 20.;
@@ -187,8 +252,10 @@ impl Pen<'_> {
         c.circle(knob, 8., rgb(0xFFFFFF, 1.));
         c.circle(knob, 5.5, rgb(now, 1.));
         self.w.add(Hot::Set, rect(bar.l - 8., bar.t - 8., bar.r + 8., bar.b + 8.), SHADE, "");
+        self.part(SHADE, Kind::Words, tr("Lighter or darker"), &format!("{}%", (light.clamp(0., 1.) * 100.).round()), false, bar.inset(-8., -8.));
         self.w.wheel_places.set((rect(middle.x, middle.y, middle.x + size / 2. - 8., 0.), bar));
         if own.is_some() {
+            self.part(OWN_COLOUR, Kind::Button, tr("Reset colour"), "", false, rect(x, round.t + 112., self.r, round.t + 138.));
             self.w.pill(Hot::Set, OWN_COLOUR, tr("Reset colour"), x, round.t + 112., false, tr("Back to the colour of the style"));
         }
         self.y += size + 18.;
@@ -197,14 +264,15 @@ impl Pen<'_> {
     /// Small pictures to choose from, with a name below each.
     fn tiles(&mut self, first: usize, title: &str, about: &str, names: &[&str], now: Option<usize>, draw: impl Fn(usize, Rect)) {
         let (c, look) = (&self.w.canvas, &self.w.look);
+        self.reads(title, about, rect(self.l, self.y, self.r, self.y + 20.));
         self.y += self.words(title, about, self.r) + 6.;
         let gap = 8.;
         // Up to five stand on one line, up to twelve on two and more on three, so that each stays large enough to tell apart.
-        let each = names.len().div_ceil(match names.len() {
+        let each = if first == MADE { 4 } else { names.len().div_ceil(match names.len() {
             0..=5 => 1,
             6..=12 => 2,
             _ => 3,
-        });
+        }) };
         let wide = ((self.r - self.l + gap) / each as f32 - gap).floor();
         for (i, name) in names.iter().enumerate() {
             if i > 0 && i % each == 0 {
@@ -212,7 +280,7 @@ impl Pen<'_> {
             }
             let x = self.l + (i % each) as f32 * (wide + gap);
             let r = rect(x, self.y, x + wide, self.y + 52.);
-            let (on, pointed) = (now == Some(i), first == PRESET && self.w.pointed == Some(i));
+            let (on, pointed) = (now == Some(i), (PRESET..=MADE).contains(&first) && self.w.pointed == Some(first - PRESET + i));
             let over = self.w.is(Hot::Set, first + i) || pointed;
             let up = if over && !on { 2. } else { 0. };
             let lift = self.w.glide(SLIDE_TILE + first + i, up, up, 0.14);
@@ -227,6 +295,7 @@ impl Pen<'_> {
             let name = &if on { format!("✓ {name}") } else { name.to_string() };
             c.text_in(name, rect(x - 4., self.y + 56., x + wide + 4., self.y + 74.), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
             self.w.add(Hot::Set, rect(x, self.y, x + wide, self.y + 74.), first + i, "");
+            self.part(first + i, Kind::Option, names[i], title, now == Some(i), rect(x, self.y, x + wide, self.y + 74.));
         }
         self.y += 74. + 14.;
     }
@@ -247,12 +316,15 @@ impl Pen<'_> {
         }
         c.text_in(label, rect(r.l + sign, r.t, r.r, r.b), Font::Body, look.text, Align::Center, false);
         self.w.add(Hot::Set, r, id, "");
+        self.part(id, Kind::Button, label, about, false, r);
         self.y += 30. + 16.;
     }
 
     /// Words only, for what cannot be set but should be known.
     fn note(&mut self, title: &str, about: &str) {
+        let from = self.y;
         self.y += self.words(title, about, self.r) + 10.;
+        self.reads(title, about, rect(self.l, from, self.r, self.y - 10.));
     }
 }
 
@@ -264,7 +336,7 @@ impl Window {
             self.point_at(None);
         } else {
             self.slides.borrow_mut().remove(&SLIDE_SHEET);
-            (self.sheet, self.sheet_out) = (Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false }), false);
+            (self.sheet, self.sheet_out) = (Some(Sheet { page: 0, scroll: 0., tall: Default::default(), listening: false, sure: None, backups: crate::backup::made() }), false);
         }
         self.redraw();
     }
@@ -298,12 +370,12 @@ impl Window {
         };
         if updated {
             // Back from an update that was asked for in the settings: they are open again, on the page it was asked on.
-            self.sheet = Some(Sheet { page: PAGES.len() - 1, scroll: 0., tall: Default::default(), listening: false });
+            self.sheet = Some(Sheet { page: PAGES.len() - 1, scroll: 0., tall: Default::default(), listening: false, sure: None, backups: crate::backup::made() });
             self.say(&trf("Kept is now version {}", &[crate::VERSION]), true);
             return;
         }
         if first && std::env::var_os("KEPT_QUIET").is_none() {
-            // A new copy takes the place of File Explorer at once, Windows + E included, and says so with the
+            // A new copy takes the place of File Explorer at once, Win+E included, and says so with the
             // switch in sight. A copy that was here before keeps what its owner chose.
             self.toggle_sheet();
             let chosen = app().settings.chosen;
@@ -316,13 +388,14 @@ impl Window {
                 if let Some(sheet) = &mut self.sheet {
                     sheet.page = 2;
                 }
-                self.say(tr("Kept now opens in place of File Explorer, also with Windows + E. The first switch here turns that off."), true);
+                self.say(tr("Kept now opens in place of File Explorer, also with Win+E. The first switch here turns that off."), true);
             }
         }
     }
 
     pub fn scroll_sheet(&mut self, by: f32) {
-        let room = self.height - TITLE - HEAD - FOOT - self.sheet_gap();
+        let (head, foot) = self.sheet_ends();
+        let room = self.height - TITLE - head - foot - self.sheet_gap();
         if let Some(s) = &mut self.sheet {
             s.scroll = (s.scroll + by).clamp(0., (s.tall.get() - room).max(0.));
         }
@@ -337,16 +410,28 @@ impl Window {
         if self.look.kashkool { 12. } else if self.floats() { 8. } else { 0. }
     }
 
+    /// In a small window they take all of it.
+    fn sheet_wide(&self) -> f32 {
+        let all = self.width - 2. * self.sheet_gap();
+        if all < WIDE + 60. { all } else { WIDE }
+    }
+
+    /// How high the head and the foot stand. In a very low window the names of the pages take the place of the title,
+    /// and the foot is found at the end of the page, so that something of the page itself is always seen.
+    fn sheet_ends(&self) -> (f32, f32) {
+        if self.height < LOW { (44., 0.) } else { (HEAD, FOOT) }
+    }
+
     /// Where the settings lie once they are open.
     pub(crate) fn sheet_place(&self) -> Rect {
-        let (wide, gap) = (WIDE.min(self.width - 40.), self.sheet_gap());
+        let (wide, gap) = (self.sheet_wide(), self.sheet_gap());
         rect(self.width - wide - gap, TITLE, self.width - gap, self.height - gap)
     }
 
     pub(crate) fn paint_sheet(&self) {
         let (c, look) = (&self.canvas, &self.look);
         let Some(sheet) = &self.sheet else { return };
-        let wide = WIDE.min(self.width - 40.);
+        let wide = self.sheet_wide();
         let gap = self.sheet_gap();
         let shown = self.arrive(SLIDE_SHEET, !self.sheet_out);
         // In some styles it comes in from its edge, whole; in the others it grows or rises where it stands.
@@ -392,27 +477,42 @@ impl Window {
             c.line(dot(all.l + look.edge / 2., all.t), dot(all.l + look.edge / 2., all.b), look.panel_line, look.edge);
         }
         let (l, r) = (all.l + 20., all.r - 20.);
-        let all = rect(all.l, all.t, all.r, all.b - FOOT);
+        let (head, foot) = self.sheet_ends();
+        let all = rect(all.l, all.t, all.r, all.b - foot);
 
         let (settings, on) = {
             let a = app();
             (a.settings.clone(), explorer::is_on())
         };
         let t = &settings.theme;
-        let top = all.t + HEAD;
+        let top = all.t + head;
+        self.parts.borrow_mut().clear();
         let mut p = Pen { w: self, l, r, y: top + 10. - sheet.scroll };
         c.push(rect(all.l + look.edge, top, all.r - look.edge, all.b));
         match sheet.page {
             0 => {
-                let preset = crate::kit::find(&t.kit.look).map(|f| f.0);
-                let names: Vec<&str> = crate::kit::STYLES.iter().map(|p| p.name).collect();
+                let worn = t.kit.worn();
+                let preset = if worn.is_none() { crate::kit::find(&t.kit.look).map(|f| f.0) } else { None };
+                let names: Vec<&str> = crate::kit::STYLES.iter().map(|p| crate::words::style(p.name)).collect();
                 if !WORN.lock().unwrap().is_empty() {
                     let label = tr("Undo");
-                    self.pill(Hot::Set, BEFORE, label, r - c.measure(label, Font::Small) - 22., p.y - 4., false, tr("Back to the look before (Ctrl+Z)"));
+                    p.part(BEFORE, Kind::Button, label, tr("Back to the style before (Ctrl+Z)"), false, rect(r - c.measure(label, Font::Small) - 22., p.y - 4., r, p.y + 22.));
+                    self.pill(Hot::Set, BEFORE, label, r - c.measure(label, Font::Small) - 22., p.y - 4., false, tr("Back to the style before (Ctrl+Z)"));
                 }
-                p.tiles(PRESET, tr("Whole look"), tr("The same styles as in Dockt, Typt and Snipt. Kept goes with the others until you choose one here."), &names, preset, |i, r| self.little_window(i, r));
-                p.action(UNIVERSAL, tr("Make it universal"), tr("Gives this style, its colour and light or dark to all Kashkool programs on this PC."), tr("Make it universal"));
-                p.choice(LIGHT, tr("Light or dark"), "", &[tr("As Windows"), tr("Light"), tr("Dark")], Some(match t.kit.dark {
+                p.tiles(PRESET, tr("Style"), tr("The same styles as in Dockt, Typt and Snipt. Kept goes with the others until you choose one here."), &names, preset, |i, r| {
+                    self.little(&crate::kit::Own { look: crate::kit::STYLES[i].name.into(), dark: Some(look.dark), ..Default::default() }, r)
+                });
+                let own = made();
+                if !own.is_empty() {
+                    let names: Vec<&str> = own.iter().map(|m| if m.name.is_empty() { tr("Unnamed") } else { m.name.as_str() }).collect();
+                    let on = worn.and_then(|w| own.iter().position(|m| m.name == w.name));
+                    p.tiles(MADE, tr("Your own styles"), tr("Made in Dockt. A new one is here as soon as it is saved there."), &names, on, |i, r| {
+                        let m = &own[i];
+                        self.little(&crate::kit::Own { look: m.base.clone(), colour: m.colour, dark: m.dark.or(Some(windows_dark_now())), made: Some(m.clone()), ..Default::default() }, r)
+                    });
+                }
+                p.action(UNIVERSAL, tr("All your apps"), tr("Gives this style, its colour and light or dark to all Kashkool programs on this PC."), tr("Make it universal"));
+                p.choice(LIGHT, tr("Light or dark"), "", &[tr("Match Windows"), tr("Light"), tr("Dark")], Some(match t.kit.dark {
                     None => 0,
                     Some(false) => 1,
                     Some(true) => 2,
@@ -427,11 +527,11 @@ impl Window {
                         c.icon(0xE8B7, box_, 26., look.dim);
                     }
                 });
-                p.choice(FONT, tr("Font"), &trf("Any font installed on this PC, for English and Arabic alike. Now: {}", &[if t.font.is_empty() { tr("As Windows") } else { &t.font }]), &[tr("As Windows"), tr("Choose a font\u{2026}")], t.font.is_empty().then_some(0));
+                p.choice(FONT, tr("Font"), &trf("Any font installed on this PC, for English and Arabic alike. Now: {}", &[if t.font.is_empty() { tr("Match Windows") } else { &t.font }]), &[tr("Match Windows"), tr("Choose a font\u{2026}")], t.font.is_empty().then_some(0));
                 let sizes: Vec<&str> = TEXT_SIZES.iter().map(|s| tr(s.1)).collect();
                 p.choice(SIZE, tr("Text size"), "", &sizes, TEXT_SIZES.iter().position(|s| (s.0 - t.text).abs() < 0.02));
                 p.choice(ROOM, tr("Spacing"), tr("How much air there is between the lines of a list."), &[tr("Tight"), tr("Normal"), tr("Roomy")], Some(t.room));
-                p.choice(LANGUAGE, tr("Language"), tr("Arabic turns the whole window around, from right to left."), &[tr("As Windows"), "English", "العربية"], Some(match settings.language.as_str() {
+                p.choice(LANGUAGE, tr("Language"), tr("Arabic turns the whole window around, from right to left."), &[tr("Match Windows"), "English", "العربية"], Some(match settings.language.as_str() {
                     "en" => 1,
                     "ar" => 2,
                     _ => 0,
@@ -443,13 +543,10 @@ impl Window {
                 p.toggle(SIZES, tr("Folder sizes"), tr("Counts how much is inside every folder. Takes a moment in large folders."), settings.sizes);
                 p.toggle(PREVIEW, tr("Preview at the side"), tr("Shows the selected file large beside the list. Also Alt+P."), self.preview);
                 p.toggle(FIND, tr("Instant search of the whole PC"), tr("Kept keeps a list of every file name so that a search answers at once. Off: only the open folder is searched."), settings.find);
-                p.note(tr("Packing and unpacking"), tr("Right-click files to pack them into a ZIP or 7z. ZIP is quick and opens everywhere, 7z is smaller but slower."));
-                p.note(tr("Downloads"), tr("Copy a link anywhere, then press Ctrl+V in a folder: Kept downloads the file into it."));
-                p.note(tr("Phone"), tr("Right-click a file and choose Send to a phone, then scan the code. Both must be on the same Wi-Fi."));
             }
             2 => {
                 p.toggle(REPLACE, tr("Kept in place of File Explorer"), tr("Folders opened anywhere in Windows open in Kept: from the desktop, from programs, from Show in folder."), on);
-                p.toggle(WIN_E, tr("Windows + E opens Kept"), tr("The keys that normally open File Explorer."), settings.win_e || on);
+                p.toggle(WIN_E, tr("Win+E opens Kept"), tr("The keys that normally open File Explorer."), settings.win_e || on);
                 let own = !settings.hotkey.is_empty() && !READY_KEYS.contains(&settings.hotkey.as_str());
                 let last = if sheet.listening { tr("Press the keys now\u{2026}").to_string() } else if own { settings.hotkey.clone() } else { tr("Your own\u{2026}").to_string() };
                 p.choice(
@@ -478,38 +575,80 @@ impl Window {
                     c.fill(row, look.field, look.radius);
                     self.draw_tool(tool, rect(row.l + 6., row.t, row.l + 34., row.b));
                     c.text(&tool.name, rect(row.l + 40., row.t, row.r - 130., row.b), Font::Body, look.text);
-                    c.text_in(&trf("{} actions", &[&tool.actions.len().to_string()]), rect(row.r - 130., row.t, row.r - 10., row.b), Font::Small, look.dim, Align::Right, false);
+                    let does = if tool.actions.len() == 1 { tr("1 action").into() } else { trf("{} actions", &[&tool.actions.len().to_string()]) };
+                    p.reads(&tool.name, &does, row);
+                    c.text_in(&does, rect(row.r - 130., row.t, row.r - 10., row.b), Font::Small, look.dim, Align::Right, false);
                     p.y += 40.;
                 }
                 if self.tools.is_empty() {
-                    p.note(tr("No tool was found yet"), tr("Snipt, Typt and Kashkool show up here once they are on this PC."));
+                    p.note(tr("No tool was found yet"), tr("Snipt, Typt, Dockt and Kashkool show up here once they are on this PC."));
                 }
                 p.y += 6.;
                 p.note(tr("How they work together"), tr("Each tool has its own button above the files. What you selected goes straight to the tool."));
+                p.note(tr("Good to know"), tr("Right-click files to pack them into a ZIP or 7z, or to send them to a phone. Copy a link and press Ctrl+V in a folder: Kept downloads the file."));
                 p.action(TOOLS_FOLDER, tr("Add a tool of your own"), tr("Every tool is one small text file in a folder. A new file there becomes a new button."), tr("Open the folder"));
                 p.action(KEYS, tr("Your own shortcuts"), tr("A text file with one line for each shortcut, such as F9 = Open: C:\\Work."), tr("Open the list"));
             }
             _ => {
                 p.y += 8.;
                 p.toggle(TESTS, tr("Test versions"), tr("Get changes early, before they are released to everyone. They can have rough edges."), settings.tests);
+                p.action(BACKUP, tr("Backup"), tr("Settings, folder colours, tags, shortcuts and tools in one file in Documents. A backup in Documents or Downloads can be restored here."), tr("Save a backup"));
+                let sure = |id: usize, words: String| if sheet.sure == Some(id) { tr("Press again").to_string() } else { words };
+                let made: Vec<String> = sheet.backups.iter().enumerate().map(|(i, b)| sure(BRING + i, b.1.clone())).collect();
+                if !made.is_empty() {
+                    p.choice(BRING, tr("Restore from a backup"), tr("Kept restarts. Your current settings are saved first."), &made.iter().map(|m| m.as_str()).collect::<Vec<_>>(), None);
+                }
+                let both = [sure(RESET, tr("Reset settings").into()), sure(RESET + 1, tr("Reset everything").into())];
+                p.choice(RESET, tr("Reset"), tr("Folder colours and tags stay when only the settings are reset. A backup is saved first."), &[&both[0], &both[1]], None);
                 p.note(tr("Privacy"), tr("Kept is free. It collects nothing about you, and only asks GitHub whether there is a new version."));
                 // The one place where giving is mentioned: last on the last page, and nowhere else.
                 p.action(DONATE, tr("Support Kept"), tr("Kept is free, and a cup of tea helps."), tr("Buy me a cup of tea"));
             }
         }
+        if foot == 0. {
+            self.paint_version(l, r, rect(all.l, p.y, all.r, p.y + FOOT));
+            p.y += FOOT - 20.;
+        }
         c.pop();
         sheet.tall.set(p.y + sheet.scroll - top + 20.);
+        *self.spans.borrow_mut() = self.parts.borrow().iter().map(|p| (p.id, p.area.t, p.area.b)).collect();
+        for part in self.parts.borrow_mut().iter_mut() {
+            let cut = rect(part.area.l, part.area.t.max(top), part.area.r, part.area.b.min(all.b));
+            part.seen = cut.b > cut.t;
+            if part.seen {
+                part.area = cut;
+            }
+        }
         // Whatever scrolled out of sight cannot be pressed.
         self.zones.borrow_mut().retain(|z| z.hot != Hot::Set || (z.area.b > top && z.area.t < all.b && (z.area.t + z.area.b) / 2. > top));
 
-        c.text(&look.titled(tr("Settings")), rect(l, all.t + 14., r - 40., all.t + 44.), Font::Title, look.text);
-        self.button_at(CLOSE, glyph::CLOSE, rect(all.r - 46., all.t + 12., all.r - 14., all.t + 44.));
-        let mut x = l;
-        for (i, name) in PAGES.iter().enumerate() {
-            x = self.pill(Hot::Set, PAGE + i, tr(name), x, all.t + 56., sheet.page == i, "") + 6.;
+        let low = foot == 0.;
+        if !low {
+            c.text(&look.titled(tr("Settings")), rect(l, all.t + 14., r - 40., all.t + 44.), Font::Title, look.text);
         }
+        // Where the names of the pages do not all fit, the row stands so that the chosen one is in the middle.
+        let wides: Vec<f32> = PAGES.iter().map(|n| c.measure(tr(n), Font::Small) + 28.).collect();
+        let (from, to) = (l, if low { all.r - 50. } else { r });
+        let before: f32 = wides[..sheet.page].iter().sum();
+        let over = (wides.iter().sum::<f32>() - 6. - (to - from)).max(0.);
+        let back = (before + wides[sheet.page] / 2. - (to - from) / 2.).clamp(0., over);
+        let mut x = l - self.glide(SLIDE_PAGES, back, back, 0.2);
+        let y = all.t + if low { 9. } else { 56. };
+        c.push(rect(from - 2., y - 2., to + 2., y + 28.));
+        for (i, name) in PAGES.iter().enumerate() {
+            let from = x;
+            x = self.pill(Hot::Set, PAGE + i, tr(name), x, y, sheet.page == i, "") + 6.;
+            // The pages are read before what is on them.
+            self.parts.borrow_mut().insert(i, Part { id: PAGE + i, kind: Kind::Page, name: tr(name).into(), about: String::new(), on: sheet.page == i, area: rect(from, y, x - 6., y + 26.), seen: true });
+        }
+        c.pop();
+        let close = all.t + if low { 6. } else { 12. };
+        self.button_at(CLOSE, glyph::CLOSE, rect(all.r - 46., close, all.r - 14., close + 32.));
+        self.parts.borrow_mut().push(Part { id: CLOSE, kind: Kind::Button, name: tr("Close the settings").into(), about: String::new(), on: false, area: rect(all.r - 46., close, all.r - 14., close + 32.), seen: true });
         c.line(dot(all.l, top - 0.5), dot(all.r, top - 0.5), look.split, 1.);
-        self.paint_version(l, r, rect(all.l, all.b, all.r, all.b + FOOT));
+        if !low {
+            self.paint_version(l, r, rect(all.l, all.b, all.r, all.b + FOOT));
+        }
         if veiled {
             c.unveil();
         }
@@ -558,7 +697,11 @@ impl Window {
         c.fill(shape, if held { look.press } else if self.is(Hot::Set, UPDATE) && !busy { look.hover } else { look.field }, look.radius);
         c.stroke(shape, look.field_line, look.radius, 1.);
         c.text_in(label, button, Font::Body, if busy { look.faint } else { look.text }, Align::Center, false);
+        let mut parts = self.parts.borrow_mut();
+        let about = |id, name: &str, about: &str, kind, area| Part { id, kind, name: name.into(), about: about.into(), on: false, area, seen: true };
+        parts.push(about(WORDS - 1, &version, &said, Kind::Words, rect(l, all.t, words, all.b)));
         if !busy {
+            parts.push(about(UPDATE, label, "", Kind::Button, button));
             self.add(Hot::Set, button, UPDATE, "");
         }
     }
@@ -571,98 +714,47 @@ impl Window {
         self.add(Hot::Set, r, id, "");
     }
 
-    /// A whole look as a tiny window, drawn with the colours and shapes of the style itself.
-    fn little_window(&self, which: usize, r: Rect) {
+    /// The little picture of a style, the same as in Dockt, Typt and Snipt.
+    fn little(&self, own: &crate::kit::Own, r: Rect) {
         let c = &self.canvas;
-        let style = &crate::kit::STYLES[which];
-        let own = crate::kit::Own { look: style.name.into(), dark: Some(self.look.dark), ..Default::default() };
-        let t = crate::kit::tints(&own, self.look.dark, (windows_accent_now(false), windows_accent_now(true)), true);
-        let of = |t: crate::kit::Tint| rgb(t.rgb, t.a);
-        let (dark, ink) = (t.dark, of(t.text));
-        // Behind those one sees through lies a small desktop.
-        let seen = t.glass;
-        if seen {
-            c.fill(r, rgb(if dark { 0x35506B } else { 0x8FB4D2 }, 1.), 0.);
-            if style.shape == Shape::Clear {
-                // Behind clear glass it stays sharp.
-                c.push(r);
-                for i in 0..7 {
-                    let x = r.l + r.w() * i as f32 / 6.;
-                    c.line(dot(x - 14., r.b), dot(x + 14., r.t), rgb(if i % 2 == 0 { 0xE9A15B } else { 0x5C8F6A }, 0.9), 4.);
-                }
-                c.pop();
-            } else {
-                c.push(r);
-                c.spot(dot(r.l + 6., r.t + 6.), r.w() * 0.6, rgb(0xE9A15B, 0.8));
-                c.spot(dot(r.r - 4., r.b), r.w() * 0.5, rgb(0x5C8F6A, 0.9));
-                c.pop();
+        let t = crate::kit::tints(own, self.look.dark, (windows_accent_now(false), windows_accent_now(true)), true);
+        let (pieces, letters) = crate::little::picture(own, &t, r.w(), r.h());
+        let key = format!("{pieces:?}");
+        let mut kept = self.littles.borrow_mut();
+        if !kept.contains_key(&key) {
+            if kept.len() > 60 {
+                kept.clear();
             }
+            let (width, height, dots) = crate::little::paint(&pieces, r.w(), r.h(), c.scale());
+            let pixels = dots.iter().flat_map(|d| d.to_le_bytes()).collect();
+            let picture = crate::pictures::Picture { width: width as i32, height: height as i32, pixels, ..Default::default() };
+            let Some(b) = c.bitmap(&picture) else { return };
+            kept.insert(key.clone(), b);
         }
-        let w = if seen || style.shape == Shape::Kashkool { rect(r.l + 6., r.t + 6., r.r - 8., r.b - 7.) } else { r };
-        let round = style.corners[0].min(9.) * if w.l > r.l { 0.8 } else { 0. };
-        let edge = style.edge.min(1.5);
-        if style.shape == Shape::Kashkool {
-            c.fill(r, rgb(if dark { 0x26262C } else { 0xC9C9C2 }, 1.), 0.);
-            c.fill(rect(w.l + 4., w.t + 4., w.r + 4., w.b + 4.), of(t.panel_line), 0.);
-        }
-        let ground = match style.shape {
-            Shape::Clear => rgb(0, 0.),
-            Shape::Liquid | Shape::Frosted | Shape::Aero => of(t.pane),
-            _ => rgb(t.base, 1.),
-        };
-        c.fill(w, ground, round);
-        let bar = rect(w.l, w.t, w.r, w.t + 9.);
-        if t.title.a > 0. {
-            c.fill(bar, of(t.title), 0.);
-        }
-        if style.shape == Shape::Mac {
-            for (i, spot) in [0xFF5F57, 0xFEBC2E, 0x28C840].iter().enumerate() {
-                c.circle(dot(w.r - 6. - i as f32 * 6., w.t + 5.), 2., rgb(*spot, 1.));
-            }
-        }
-        if style.shape == Shape::Aero {
-            c.fill(rect(w.l, w.t, w.r, w.t + 5.), rgb(0xFFFFFF, t.gloss * 0.6), round);
-            c.fill(rect(w.r - 14., w.t + 1., w.r - 4., w.t + 6.), rgb(0xC75050, 1.), 1.);
-        }
-        // Three rows, the second one chosen.
-        let page = rect(w.l + 5., w.t + 11., w.r - 5., w.b - 4.);
-        if t.page.a > 0. {
-            c.fill(if style.shape == Shape::Kashkool { rect(w.l, bar.b, w.r, w.b) } else { page }, of(t.page), 0.);
-        }
-        let step = page.h() / 3.;
-        for i in 0..3 {
-            let row = rect(page.l, page.t + i as f32 * step, page.r, page.t + (i + 1) as f32 * step - if style.gap > 2. { 2. } else { 0. });
-            let corner = (style.corners[1] * 0.3).min(row.h() / 2.);
-            if t.film.a > 0. {
-                c.fill(row, of(t.film), corner);
-            }
-            if t.stripe.a > 0. && i == 2 {
-                c.fill(row, of(t.stripe), 0.);
-            }
-            if i == 1 {
-                c.fill(row, of(t.selected), corner);
-                if t.mark {
-                    c.fill(rect(row.l + 1., row.t + 2., row.l + 2.5, row.b - 2.), rgb(t.accent, 1.), 0.);
-                }
-            }
-            let words = if i == 1 { rgb(t.on_selected, 0.85) } else { alpha(ink, 0.6) };
-            let y = (row.t + row.b) / 2.;
-            if style.mono {
-                c.text_in(["d logo", "- cup", "- menu"][i], rect(row.l + 3., row.t - 4., row.r, row.b + 4.), Font::Small, words, Align::Left, false);
-            } else {
-                c.fill(rect(row.l + 6., y - 1.25, row.l + row.w() * [0.6, 0.75, 0.5][i], y + 1.25), words, if style.corners[1] < 1. { 0. } else { 1.25 });
-            }
-            if style.shape == Shape::Kashkool {
-                c.fill(rect(row.l - 5., row.b - 0.5, row.r + 5., row.b + 0.5), of(t.line), 0.);
-            }
-        }
-        if style.edge > 0. {
-            c.stroke(w, of(t.panel_line), round, edge);
-        }
+        c.image(&kept[&key], r, 1.);
+        c.letters("Aa", r, &letters);
     }
 
     /// Where the colour is on the wheel, and the slider. A black says no more which colour it came from, so the last
     /// place is remembered for as long as it is the colour's. Without a colour of one's own the slider is at its clear end.
+    /// The keys on the wheel: around it and outwards, or along the slider. Kept at once.
+    pub(crate) fn nudge_wheel(&mut self, what: usize, sideways: bool, by: f32) {
+        let (mut turn, mut out, mut light) = self.on_wheel(app().settings.theme.kit.colour);
+        match (what, sideways) {
+            (WHEEL, true) => turn = (turn + by * 0.02).rem_euclid(1.),
+            (WHEEL, false) => out = (out + by * 0.05).clamp(0., 1.),
+            _ => light = (light + by * 0.05).clamp(0., 1.),
+        }
+        self.colour_to(turn, out, light);
+        self.keep_wheel();
+    }
+
+    /// Between which heights a page of the settings is seen.
+    pub(crate) fn sheet_sight(&self) -> (f32, f32) {
+        let (all, (head, foot)) = (self.sheet_place(), self.sheet_ends());
+        (all.t + head, all.b - foot)
+    }
+
     fn on_wheel(&self, own: Option<u32>) -> (f32, f32, f32) {
         if let Some(held) = self.wheel_at {
             return held;
@@ -718,8 +810,12 @@ impl Window {
         } else {
             light = ((at.x - bar.l) / bar.w()).clamp(0., 1.);
         }
+        self.colour_to(turn, out, light);
+    }
+
+    fn colour_to(&mut self, turn: f32, out: f32, light: f32) {
         self.wheel_at = Some((turn, out, light));
-        let mut theme = now;
+        let mut theme = app().settings.theme.clone();
         theme.kit.colour = Some(crate::colour::wheel(turn, out, light));
         let shown = self.look.glass;
         self.look = Look::read(&theme);
@@ -736,11 +832,24 @@ impl Window {
         }
     }
 
+    fn ask_twice(&mut self, id: usize) {
+        if let Some(s) = &mut self.sheet {
+            s.sure = Some(id);
+        }
+    }
+
+    fn look_for_backups(&mut self) {
+        if let Some(s) = self.sheet.as_mut().filter(|s| s.page == PAGES.len() - 1) {
+            s.backups = crate::backup::made();
+        }
+    }
+
     /// A press on something in the sheet.
     pub fn set(&mut self, id: usize) {
         if let Some(s) = &mut self.sheet {
             s.listening = id == HOTKEY + 3 && !s.listening;
         }
+        let sure = self.sheet.as_mut().and_then(|s| s.sure.take());
         let change = |work: &dyn Fn(&mut crate::settings::Settings)| {
             let mut a = app();
             work(&mut a.settings);
@@ -763,10 +872,16 @@ impl Window {
                 if let Some(s) = &mut self.sheet {
                     (s.page, s.scroll) = (id - PAGE, 0.);
                 }
+                self.look_for_backups();
             }
             _ if (PRESET..PRESET + crate::kit::STYLES.len()).contains(&id) => {
                 // A new style comes with its own colour. Light or dark stays as chosen.
                 self.later(move |_| choose(Some(crate::kit::STYLES[id - PRESET].name), Some(None), None));
+            }
+            _ if (MADE..MADE + MOST).contains(&id) => {
+                if let Some(made) = made().into_iter().nth(id - MADE) {
+                    self.later(move |_| choose_made(&made));
+                }
             }
             UNIVERSAL => self.later(|_| {
                 menus::restyle(|t| t.kit.universal("Kept"));
@@ -827,6 +942,26 @@ impl Window {
             UPDATE => self.command(menus::UPDATE),
             DONATE => _ = crate::shell::open_with(Some(self.hwnd), None, "https://github.com/sponsors/zBashar", "", ""),
             TESTS => self.command(menus::TESTS),
+            BACKUP => {
+                let done = crate::backup::keep();
+                self.look_for_backups();
+                match done {
+                    Some(file) => self.say(&trf("Saved in Documents: {}", &[crate::base::leaf(&file)]), true),
+                    None => self.say(tr("The backup could not be saved."), false),
+                }
+            }
+            // Asked twice: the first press only changes the words.
+            _ if sure == Some(id) && crate::jobs::running() > 0 => self.restart(),
+            _ if sure == Some(id) => {
+                let done = match id {
+                    RESET => crate::backup::reset(crate::backup::Reset::Settings),
+                    _ if id == RESET + 1 => crate::backup::reset(crate::backup::Reset::All),
+                    _ => self.sheet.as_ref().and_then(|s| s.backups.get(id - BRING).cloned()).is_some_and(|b| crate::backup::bring(&b.0)),
+                };
+                if done { self.restart() } else { self.say(tr("This file is not a Kept backup."), false) }
+            }
+            RESET..BRING => self.ask_twice(id),
+            _ if (BRING..BRING + 10).contains(&id) => self.ask_twice(id),
             _ => {}
         }
         self.redraw();
@@ -841,17 +976,23 @@ impl Window {
     /// The look from before the last change, step by step.
     fn wear_before(&mut self) {
         let Some(was) = WORN.lock().unwrap().pop() else { return };
-        self.later(move |_| menus::restyle(|t| t.choose(Some(&was.look), Some(was.colour), Some(was.dark))));
+        self.later(move |_| menus::restyle(|t| t.choose_whole(&was)));
     }
 
     /// The arrow keys go from style to style, Enter takes the marked one, Esc takes the mark away.
     fn style_key(&mut self, key: VIRTUAL_KEY) -> bool {
-        let all = crate::kit::STYLES.len();
-        let at = self.pointed.or_else(|| crate::kit::find(&app().settings.theme.kit.look).map(|f| f.0)).unwrap_or(0);
+        let (own, now) = (made(), app().settings.theme.kit.clone());
+        let all = MADE - PRESET + own.len();
+        let at = self.pointed.unwrap_or_else(|| match now.worn() {
+            Some(w) => MADE - PRESET + own.iter().position(|m| m.name == w.name).unwrap_or(0),
+            None => crate::kit::find(&now.look).map_or(0, |f| f.0),
+        });
         let ahead = if crate::words::arabic() { VK_LEFT } else { VK_RIGHT };
         match key {
             VK_LEFT | VK_RIGHT => self.point_at(Some(if key == ahead { (at + 1) % all } else { (at + all - 1) % all })),
-            VK_UP | VK_DOWN => self.point_at(Some((at + all / 2) % all)),
+            // Four stand on each line.
+            VK_DOWN => self.point_at(Some(if at + 4 < all { at + 4 } else if at / 4 < (all - 1) / 4 { all - 1 } else { at % 4 })),
+            VK_UP => self.point_at(Some(if at >= 4 { at - 4 } else { ((all - 1) / 4 * 4 + at).min(all - 1) })),
             VK_RETURN if self.pointed.is_some() => self.set(PRESET + at),
             VK_ESCAPE if self.pointed.is_some() => self.point_at(None),
             _ if key.0 == 0x5A && crate::field::down(VK_CONTROL) && !WORN.lock().unwrap().is_empty() => self.wear_before(),
@@ -864,7 +1005,13 @@ impl Window {
     pub fn sheet_key(&mut self, key: VIRTUAL_KEY) -> bool {
         let Some(sheet) = &mut self.sheet else { return false };
         if !sheet.listening {
-            if sheet.page == 0 && !self.sheet_out && self.style_key(key) {
+            if !self.sheet_out && !crate::field::down(VK_CONTROL) && !crate::field::down(VK_MENU) && self.sheet_ring_key(key) {
+                return true;
+            }
+            if key == VK_ESCAPE && self.ring.is_some_and(|r| r.0 == Hot::Set) {
+                self.ring = None;
+            }
+            if self.sheet.as_ref().is_some_and(|s| s.page == 0) && !self.sheet_out && self.style_key(key) {
                 return true;
             }
             if key == VK_ESCAPE {
@@ -900,6 +1047,19 @@ impl Window {
         self.redraw();
         true
     }
+}
+
+/// Whether Windows is dark: a style someone made without a choice of its own goes with it. Asked once a second at most.
+fn windows_dark_now() -> bool {
+    thread_local! { static SEEN: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) }; }
+    let (at, was) = SEEN.get();
+    let now = crate::base::ticks();
+    if at != 0 && now.wrapping_sub(at) < 1000 {
+        return was;
+    }
+    let dark = Look::read(&Theme::default()).dark;
+    SEEN.set((now, dark));
+    dark
 }
 
 /// The accent colour Windows is set to, for the little pictures.

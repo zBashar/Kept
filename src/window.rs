@@ -8,6 +8,7 @@ use crate::base::*;
 use crate::field::Field;
 use crate::files::*;
 use crate::jobs::{self, Job, Kind};
+use crate::panel::Question;
 use crate::look::*;
 use crate::pictures::{Picture, Wanted};
 use crate::settings::{View, known_folder};
@@ -96,6 +97,19 @@ impl Tab {
         self.view.icons == crate::paint::GALLERY && self.query.is_empty() && !self.drives()
     }
 
+    /// Names with small signs, in several columns.
+    pub fn compact(&self) -> bool {
+        matches!(self.view.icons, crate::paint::SMALL | crate::paint::LIST) && self.query.is_empty() && !self.drives()
+    }
+    /// The one of these that goes down and then across.
+    pub fn list(&self) -> bool {
+        self.view.icons == crate::paint::LIST && self.compact()
+    }
+    /// The files move sideways.
+    pub fn aside(&self) -> bool {
+        self.gallery() || self.list()
+    }
+
     /// The list shows the drives.
     pub fn drives(&self) -> bool {
         self.path.is_empty() && self.query.is_empty()
@@ -180,6 +194,8 @@ pub enum Hot {
     View,
     Tools,
     More,
+    /// The folders at the side as a menu, where a window is too small for them.
+    Places,
     Preview,
     Place,
     PlaceEdge,
@@ -199,6 +215,14 @@ pub enum Hot {
     Pages,
     /// One of the small pages beside a PDF.
     Leaf,
+    /// The look at a font: installing, removing and its styles; a slider; the words of one's own.
+    Font,
+    Axis,
+    SampleField,
+    /// Install in the bar of tools, for the selected files.
+    Install,
+    /// Starts the installer that is looked at.
+    Setup,
     /// While a program waits for a file: use this folder, or go back to its own window.
     Pick,
     Sheet,
@@ -257,6 +281,8 @@ pub enum Hold {
     Text,
     /// The colour wheel in the settings, or its slider.
     Wheel,
+    /// A slider of a font.
+    Axis,
     /// A tab is held: it goes to another place in the row, or out into a window of its own.
     Tab,
 }
@@ -272,6 +298,8 @@ pub enum Which {
     Extra,
     /// The password of the PDF that is previewed.
     Key,
+    /// Words of one's own, to see them in the font that is looked at.
+    Sample,
 }
 
 pub struct Cached {
@@ -325,6 +353,8 @@ pub struct Window {
     pub width: f32,
     pub height: f32,
     pub sidebar: f32,
+    /// What this window is too small for.
+    pub fold: Cell<crate::paint::Fold>,
     pub pane: f32,
     pub preview: bool,
 
@@ -356,6 +386,12 @@ pub struct Window {
     pub places: Vec<Place>,
     /// Snipt, Typt, Kashkool and whatever else is linked: each has a button of its own.
     pub tools: Vec<crate::tools::Tool>,
+    /// The little pictures of the styles, by what they show.
+    pub littles: RefCell<std::collections::HashMap<String, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
+    /// When they were last looked up.
+    pub tools_seen: u64,
+    /// What the settings showed when they were last painted, for screen readers.
+    pub parts: RefCell<Vec<crate::describe::Part>>,
 
     pub address: Field,
     pub search: Field,
@@ -364,6 +400,9 @@ pub struct Window {
     /// The field of the program that is being typed in, and which one of its additions that is.
     pub extra_text: Field,
     pub pdf_key: Field,
+    pub sample: Field,
+    pub font: RefCell<crate::fonts::Shown>,
+    pub setup: RefCell<crate::setups::Shown>,
     /// The locked PDF that is shown.
     pub pdf_path: RefCell<String>,
     pub extra_at: usize,
@@ -383,6 +422,13 @@ pub struct Window {
 
     pub hold: Hold,
     /// In the list's own coordinates.
+    /// Where the Tab key has gone, see ring.rs. None: to the files, or to a field.
+    pub ring: Option<(Hot, usize)>,
+    /// How high and low the parts of the settings really stand, also those out of sight.
+    pub spans: std::cell::RefCell<Vec<(usize, f32, f32)>>,
+    pub weighed: std::cell::RefCell<Option<Weighed>>,
+    /// A letter was typed that no name can have: said right at the name, until the next one.
+    pub bad_name: bool,
     pub marquee: Rect,
     /// Selected when the marquee started.
     pub before: HashSet<usize>,
@@ -538,7 +584,9 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             }
             WM_GETMINMAXINFO => {
                 let s = GetDpiForWindow(h) as f32 / 96.;
-                (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (620. * s) as i32, y: (400. * s) as i32 };
+                // One that stands in for a program's window has that program's choices at its foot.
+                let least = if GetPropW(h, w!("KeptPick")).is_invalid() { crate::paint::LEAST } else { (480., 360.) };
+                (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (least.0 * s) as i32, y: (least.1 * s) as i32 };
                 return LRESULT(0);
             }
             WM_ERASEBKGND => return LRESULT(1),
@@ -583,7 +631,7 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 }
                 WM_SIZE => holder.size.set(true),
                 WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
-                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED => _ = PostMessageW(Some(h), message, w, l),
+                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED | WM_FONTS | WM_TOOLS | WM_WEIGHED | WM_PRESS => _ = PostMessageW(Some(h), message, w, l),
                 _ => return usual(),
             }
             return LRESULT(0);
@@ -604,6 +652,10 @@ fn high(l: LPARAM) -> i32 {
 
 thread_local! {
     /// The next window to be made is a small one, for choosing a file.
+    /// The window of the program that asks for a file.
+    pub static OVER: Cell<isize> = const { Cell::new(0) };
+    /// The border is held right now, and was moved.
+    static PULLED: Cell<bool> = const { Cell::new(false) };
     pub static SMALL: Cell<bool> = const { Cell::new(false) };
     /// The next window comes back by itself and must not come to the front.
     pub static BEHIND: Cell<bool> = const { Cell::new(false) };
@@ -615,7 +667,7 @@ thread_local! {
 /// Not in a search, in This PC, or in column view.
 pub(crate) fn regroup(t: &mut Tab) {
     t.groups.clear();
-    if t.view.group == 0 || t.drives() || !t.query.is_empty() || t.view.icons < 0 || t.items.is_empty() {
+    if t.view.group == 0 || t.drives() || !t.query.is_empty() || (t.view.icons < 0 && t.view.icons != crate::paint::SMALL) || t.items.is_empty() {
         return;
     }
     // A FILETIME counts tenths of microseconds since 1601.
@@ -685,6 +737,39 @@ trait Pipe: Sized {
 }
 impl<T> Pipe for T {}
 
+fn screen_of(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> (String, RECT) {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO, MONITORINFOEXW};
+    let mut m = MONITORINFOEXW { monitorInfo: MONITORINFO { cbSize: size_of::<MONITORINFOEXW>() as u32, ..Default::default() }, ..Default::default() };
+    unsafe { _ = GetMonitorInfoW(monitor, &mut m as *mut _ as *mut MONITORINFO) }
+    (text(&m.szDevice), m.monitorInfo.rcWork)
+}
+
+/// A window in which a file is chosen: over the program that asks, on its screen, at the size it was given there by
+/// hand. Without one it is roomy, about two thirds of the screen.
+fn arrange(h: HWND) {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow};
+    unsafe {
+        let program = HWND(OVER.take() as *mut _);
+        let (mut r, mut at) = (RECT::default(), POINT::default());
+        let there = !program.is_invalid() && IsWindowVisible(program).as_bool() && !IsIconic(program).as_bool() && GetWindowRect(program, &mut r).is_ok() && r.left > -20000 && r.right - r.left > 200;
+        _ = GetCursorPos(&mut at);
+        let (screen, area) = screen_of(if there { MonitorFromWindow(program, MONITOR_DEFAULTTONEAREST) } else { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) });
+        // First onto that screen: its scale counts.
+        _ = SetWindowPos(h, None, area.left + 8, area.top + 8, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+        let s = crate::look::dots(h) / 96.;
+        let (wide, tall) = ((area.right - area.left) as f32, (area.bottom - area.top) as f32);
+        let given = app().settings.pick_sizes.iter().find(|p| p.0 == screen).map(|p| (p.1 as f32, p.2 as f32));
+        let (w, t) = given.unwrap_or(((wide * 0.65).clamp(960. * s, 1500. * s).min(wide * 0.94), (tall * 0.75).clamp(620. * s, 1060. * s).min(tall * 0.94)));
+        let (w, t) = (w.max(480. * s).min(wide) as i32, t.max(360. * s).min(tall) as i32);
+        let middle = if there { (r.left.max(area.left) + r.right.min(area.right), r.top.max(area.top) + r.bottom.min(area.bottom)) } else { (area.left + area.right, area.top + area.bottom) };
+        // A little air to the edges, where there is room for it.
+        let air = |free: i32| 8.min(free / 2);
+        let (ax, ay) = (air(area.right - area.left - w), air(area.bottom - area.top - t));
+        let (x, y) = (((middle.0 - w) / 2).clamp(area.left + ax, area.right - w - ax), ((middle.1 - t) / 2).clamp(area.top + ay, area.bottom - t - ay));
+        _ = SetWindowPos(h, None, x, y, w, t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+}
+
 impl Window {
     // ------------------------------------------------------------ the window itself
 
@@ -726,16 +811,9 @@ impl Window {
             };
             let small = SMALL.take();
             if small {
-                // In the middle of the screen the mouse is on, at the size it was last given.
-                use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
-                let mut at = POINT::default();
-                _ = GetCursorPos(&mut at);
-                let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-                _ = GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut screen);
-                let area = screen.rcWork;
-                let [w, t] = app().settings.pick_size.unwrap_or([(960. * scale) as i32, (620. * scale) as i32]);
-                let (w, t) = (w.clamp(480, (area.right - area.left).max(480)), t.clamp(360, (area.bottom - area.top).max(360)));
-                place = Some([(area.left + area.right - w) / 2, (area.top + area.bottom - t) / 2, w, t]);
+                _ = SetPropW(h, w!("KeptPick"), Some(HANDLE(1 as *mut _)));
+            }
+            if small {
                 maximized = false;
             } else if let Some(there) = AT.take() {
                 (place, maximized) = (Some(there), false);
@@ -767,11 +845,15 @@ impl Window {
                 width: 0.,
                 height: 0.,
                 sidebar,
+                fold: Default::default(),
                 pane,
                 preview,
                 zones: RefCell::default(),
                 crumbs: RefCell::default(),
                 tools: Vec::new(),
+                tools_seen: 0,
+                parts: Default::default(),
+                littles: Default::default(),
                 above: RefCell::default(),
                 stage: RefCell::default(),
                 layout: RefCell::default(),
@@ -790,6 +872,9 @@ impl Window {
                 save_name: Field::default(),
                 extra_text: Field::default(),
                 pdf_key: Field::password(),
+                sample: Field::default(),
+                font: Default::default(),
+                setup: Default::default(),
                 pdf_path: Default::default(),
                 extra_at: 0,
                 front_tries: 0,
@@ -800,6 +885,10 @@ impl Window {
                 save_window: false,
                 field: None,
                 renaming: String::new(),
+                bad_name: false,
+                ring: None,
+                spans: Default::default(),
+                weighed: Default::default(),
                 hold: Hold::None,
                 marquee: Rect::default(),
                 before: HashSet::new(),
@@ -864,6 +953,10 @@ impl Window {
             let kept = place.map(|[x, y, w, t]| RECT { left: x, top: y, right: x + w, bottom: y + t }).filter(|r| r.right - r.left >= 400 && r.bottom - r.top >= 300 && !MonitorFromRect(r, MONITOR_DEFAULTTONULL).is_invalid());
             let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
             _ = match kept {
+                _ if small => {
+                    arrange(h);
+                    Ok(())
+                }
                 Some(r) => SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags),
                 None => SetWindowPos(h, None, 0, 0, (1180. * scale) as i32, (760. * scale) as i32, flags | SWP_NOMOVE),
             };
@@ -883,7 +976,7 @@ impl Window {
                 }
             } else {
                 _ = ShowWindow(h, if maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL });
-                _ = SetForegroundWindow(h);
+                crate::front::front(h);
             }
             Some(Win::of(h))
         }
@@ -930,20 +1023,20 @@ impl Window {
             let dark = BOOL::from(self.look.dark);
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
             // Clear glass has nothing between: the desktop shows as sharp as it is.
-            let mica = if !self.look.glass || self.look.bare { DWMSBT_NONE } else if self.look.near { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_MAINWINDOW };
+            let mica = if !self.look.glass || self.look.sharp { DWMSBT_NONE } else if self.look.near { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_MAINWINDOW };
             let got = DwmSetWindowAttribute(self.hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &mica as *const _ as *const _, 4).is_ok();
             if !(got && self.canvas.glass()) {
                 self.look.solid();
             }
             // Liquid glass has a light of its own along the edge, in place of Windows' even line.
-            let own_edge = self.look.lens && self.look.glass || self.look.bare || self.look.linux || self.look.kashkool;
+            let own_edge = self.look.lens && self.look.glass || self.look.sharp || self.look.linux || self.look.kashkool;
             let edge: u32 = if own_edge { DWMWA_COLOR_NONE } else { DWMWA_COLOR_DEFAULT };
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_BORDER_COLOR, &edge as *const _ as *const _, 4);
             let corners = if self.look.radius < 1. { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
             _ = DwmSetWindowAttribute(self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as *const _, 4);
             self.canvas.set_glass(self.look.tints(theme));
             _ = self.canvas.set_fonts(theme);
-            if self.look.glass && !self.look.bare {
+            if self.look.glass && !self.look.sharp {
                 // Up from the bottom: extended from the top, Windows would draw its own three buttons under ours.
                 _ = DwmExtendFrameIntoClientArea(self.hwnd, &MARGINS { cyBottomHeight: 32000, ..Default::default() });
             } else {
@@ -1055,6 +1148,9 @@ impl Window {
                 WM_NCACTIVATE => {
                     self.active = w.0 != 0;
                     if self.active {
+                        self.look_for_tools();
+                    }
+                    if self.active {
                         let me = self.win();
                         let mut a = app();
                         a.windows.retain(|w| *w != me);
@@ -1089,6 +1185,28 @@ impl Window {
                         self.paint();
                     }
                     Some(0)
+                }
+                WM_ENTERSIZEMOVE if self.small => {
+                    PULLED.set(false);
+                    None
+                }
+                WM_SIZING if self.small => {
+                    PULLED.set(true);
+                    None
+                }
+                // Only a size somebody gave it by hand is remembered, never one that a tiling program or a change of the
+                // screen forced on it.
+                WM_EXITSIZEMOVE if self.small => {
+                    let mut r = RECT::default();
+                    if PULLED.take() && GetWindowRect(self.hwnd, &mut r).is_ok() {
+                        let (screen, area) = screen_of(windows::Win32::Graphics::Gdi::MonitorFromWindow(self.hwnd, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST));
+                        let (w, t) = ((r.right - r.left).min(area.right - area.left), (r.bottom - r.top).min(area.bottom - area.top));
+                        let mut a = app();
+                        a.settings.pick_sizes.retain(|p| p.0 != screen);
+                        a.settings.pick_sizes.push((screen, w, t));
+                        a.settings.save();
+                    }
+                    None
                 }
                 WM_DPICHANGED => {
                     let r = *(l.0 as *const RECT);
@@ -1181,7 +1299,7 @@ impl Window {
                     }
                     let shape = match self.hot.hot {
                         Hot::PlaceEdge | Hot::PaneEdge | Hot::ColumnEdge => IDC_SIZEWE,
-                        Hot::Search | Hot::RenameField | Hot::KeyField => IDC_IBEAM,
+                        Hot::Search | Hot::RenameField | Hot::KeyField | Hot::SampleField => IDC_IBEAM,
                         Hot::Pick if self.hot.index == 2 => IDC_IBEAM,
                         Hot::Address if self.field == Some(Which::Address) => IDC_IBEAM,
                         _ => IDC_ARROW,
@@ -1237,8 +1355,28 @@ impl Window {
                     self.sized(*take::<Sizes>(l));
                     Some(0)
                 }
+                WM_WEIGHED => {
+                    let (path, all) = *take::<(String, (u64, usize, usize))>(l);
+                    if let Some(w) = self.weighed.borrow_mut().as_mut().filter(|w| w.path == path) {
+                        w.all = all;
+                    }
+                    self.redraw();
+                    Some(0)
+                }
+                WM_TOOLS => {
+                    self.tools_are(*take::<Vec<crate::tools::Tool>>(l));
+                    Some(0)
+                }
+                WM_PRESS => {
+                    self.press_part(w.0);
+                    Some(0)
+                }
                 WM_SCROLLTO => {
                     self.scroll_asked(w.0);
+                    Some(0)
+                }
+                WM_FONTS => {
+                    self.fonts_worked(*take::<crate::fonts::Worked>(l));
                     Some(0)
                 }
                 WM_WORD => {
@@ -1286,7 +1424,7 @@ impl Window {
                         return None;
                     }
                     let info = &mut *(l.0 as *mut NMTTDISPINFOW);
-                    let tip = if self.captured() { "" } else { self.hot.tip };
+                    let tip = if self.captured() { "" } else { self.name_of_sign().unwrap_or(self.hot.tip) };
                     for (to, from) in info.szText.iter_mut().zip(tip.encode_utf16().take(79).chain([0])) {
                         *to = from;
                     }
@@ -1346,6 +1484,7 @@ impl Window {
                 }
                 thread_local! { static AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
                 self.later(|_| crate::menu::warm());
+                self.later(|_| crate::menus::language_news());
                 let now = crate::kit::written();
                 if AT.replace(now) != now && now != 0 {
                     self.later(|_| crate::menus::restyle(|_| {}));
@@ -1429,13 +1568,7 @@ impl Window {
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         let mut a = app();
         if self.small {
-            // Only its own size is kept. The windows of every day stay as they were.
-            let mut r = RECT::default();
-            unsafe {
-                if GetWindowRect(self.hwnd, &mut r).is_ok() && !IsIconic(self.hwnd).as_bool() && !IsZoomed(self.hwnd).as_bool() {
-                    a.settings.pick_size = Some([r.right - r.left, r.bottom - r.top]);
-                }
-            }
+            // The windows of every day stay as they were. Its size was noted when somebody changed it.
             let folder = self.tab().path.clone();
             if is_folder(&folder) {
                 if self.save_window { a.settings.save_folder = folder } else { a.settings.pick_folder = folder }
@@ -1549,7 +1682,7 @@ impl Window {
         t.whole = false;
         t.packed = false;
         // Column view and the gallery go along from folder to folder.
-        t.view = if t.view.icons < 0 { View { icons: t.view.icons, ..view } } else { view };
+        t.view = if matches!(t.view.icons, -1 | crate::paint::GALLERY) { View { icons: t.view.icons, ..view } } else { view };
         t.items.clear();
         t.groups.clear();
         t.fresh = true;
@@ -1669,8 +1802,20 @@ impl Window {
         t.held = if a.more { t.held + held } else { held };
         t.loading = !a.done;
         t.packed = a.packed;
+        // Found files come best first. Another order, once chosen, holds for them too.
+        let chosen_order = a.search && (t.view.sort, t.view.down) != (Sort::Name, false) && !t.query.starts_with(COMPARE) && t.query.trim() != DUPLICATES;
+        if chosen_order && !a.more {
+            sort_items(&mut a.items, t.view.sort, t.view.down);
+        }
         if a.more {
+            let some = !a.items.is_empty();
             t.items.append(&mut a.items);
+            if chosen_order && some {
+                let (focused, anchored) = (t.focus.map(|i| t.path_at(i)), t.anchor.map(|i| t.path_at(i)));
+                sort_items(&mut t.items, t.view.sort, t.view.down);
+                let find = |t: &Tab, path: Option<String>| path.and_then(|p| (0..t.items.len()).find(|&i| t.path_at(i) == p));
+                (t.focus, t.anchor) = (find(t, focused), find(t, anchored));
+            }
             self.redraw();
             return;
         }
@@ -1868,10 +2013,13 @@ impl Window {
             return;
         }
         self.later(move |handle| {
-            let question = trf("Open all {} items?", &[&which.len().to_string()]);
-            if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONQUESTION) } == IDOK {
-                with(handle, |w| which.into_iter().for_each(|i| w.open(i, true)));
-            }
+            let question = Question { title: trf("Open all {} items?", &[&which.len().to_string()]), text: tr("Each one opens in a tab or a window of its own.").into(), buttons: vec![tr("Open all").into(), tr("Cancel").into()], quit: 1, ..Default::default() };
+            let window = Win::of(handle);
+            crate::panel::ask_then(question, move |button, _| {
+                if button == 0 {
+                    with(window.hwnd(), |w| which.into_iter().for_each(|i| w.open(i, true)));
+                }
+            });
         });
     }
 
@@ -1887,6 +2035,22 @@ impl Window {
             t.loading = false;
         }
         self.redraw();
+    }
+
+    /// The window comes to the front: a tool may have been installed or removed meanwhile. Looked up away from the window.
+    fn look_for_tools(&mut self) {
+        let (window, now) = (self.win(), ticks());
+        if self.tools_seen != 0 && now - self.tools_seen < 1000 {
+            return;
+        }
+        self.tools_seen = now;
+        std::thread::spawn(move || window.send(WM_TOOLS, 0, crate::tools::all()));
+    }
+    fn tools_are(&mut self, tools: Vec<crate::tools::Tool>) {
+        if tools != self.tools {
+            self.find_places();
+            self.redraw();
+        }
     }
 
     pub fn find_places(&mut self) {
@@ -2004,7 +2168,7 @@ impl Window {
     pub fn takes_spots(&self) -> bool {
         let t = self.tab();
         let g = self.grid(t);
-        self.dragging && !g.details && !g.gallery && !t.drives() && !t.packed && t.query.is_empty()
+        self.dragging && !g.details && !g.gallery && !g.compact && !t.drives() && !t.packed && t.query.is_empty()
     }
 
     pub fn pin(&mut self, path: &str, on: bool) {
@@ -2162,10 +2326,13 @@ impl Window {
             // No Recycle Bin there, so this asks first.
             let names: Vec<String> = t.items.iter().filter(|i| i.selected).map(|i| i.name.clone()).collect();
             self.later(move |handle| {
-                let question = if names.len() == 1 { trf("Delete \"{}\" for good? This cannot be undone.", &[&names[0]]) } else { trf("Delete these {} for good? This cannot be undone.", &[&names.len().to_string()]) };
-                if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK {
-                    with(handle, |w| w.start(Job { kind: Kind::Destroy, paths, ..Default::default() }));
-                }
+                let window = Win::of(handle);
+                let question = Question { first: 1, ..crate::work::delete_question(&names, tr("There is no Recycle Bin there. This cannot be undone.")) };
+                crate::panel::ask_then(question, move |button, _| {
+                    if button == 0 {
+                        with(window.hwnd(), |w| w.start(Job { kind: Kind::Destroy, paths, ..Default::default() }));
+                    }
+                });
             });
         } else if !paths.is_empty() && !self.only_reading() {
             self.start(Job { kind: if forever { Kind::Destroy } else { Kind::Recycle }, paths, ..Default::default() });
@@ -2207,24 +2374,34 @@ impl Window {
             return;
         }
         self.later(move |handle| {
-            let question = if paths.len() == 1 { trf("Delete \"{}\" for good? This cannot be undone.", &[leaf(&paths[0])]) } else { trf("Delete these {} for good? This cannot be undone.", &[&paths.len().to_string()]) };
-            if unsafe { MessageBoxW(Some(handle), &h(&question), w!("Kept"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK {
+            let window = Win::of(handle);
+            let question = Question { first: 1, ..crate::work::delete_question(&paths, tr("This cannot be undone.")) };
+            crate::panel::ask_then(question, move |button, _| {
+                if button != 0 {
+                    return;
+                }
                 let done = crate::bin::destroy(&crate::bin::find(&chosen));
-                with(handle, |w| {
+                with(window.hwnd(), |w| {
                     if let Err(e) = done {
                         w.say(&format!("{}: {e}", tr("Could not delete")), false);
                     }
                     w.reload();
                 });
-            }
+            });
         });
     }
 
-    /// Empties the Recycle Bin. Windows itself asks first.
+    /// Empties the Recycle Bin, after asking.
     pub fn bin_empty(&mut self) {
         self.later(|handle| {
-            unsafe { _ = SHEmptyRecycleBinW(Some(handle), None, 0) }
-            with(handle, |w| w.reload());
+            let window = Win::of(handle);
+            let question = Question { title: tr("Empty the Recycle Bin?").into(), text: tr("Everything in it is deleted for good. This cannot be undone.").into(), buttons: vec![tr("Delete for good").into(), tr("Cancel").into()], first: 1, quit: 1, careful: true, ..Default::default() };
+            crate::panel::ask_then(question, move |button, _| {
+                if button == 0 {
+                    unsafe { _ = SHEmptyRecycleBinW(Some(window.hwnd()), None, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) }
+                    with(window.hwnd(), |w| w.reload());
+                }
+            });
         });
     }
 
@@ -2378,6 +2555,9 @@ impl Window {
         if self.field == Some(Which::Extra) && which != self.field {
             self.extra_flush();
         }
+        if which.is_some() {
+            self.ring = None;
+        }
         self.field = which;
         let blink = unsafe { GetCaretBlinkTime() };
         if which.is_some() && blink != 0 && blink != u32::MAX { self.timer(T_BLINK, blink) } else { self.stop_timer(T_BLINK) }
@@ -2392,6 +2572,7 @@ impl Window {
             Which::Save => Some(&mut self.save_name),
             Which::Extra => Some(&mut self.extra_text),
             Which::Key => Some(&mut self.pdf_key),
+            Which::Sample => Some(&mut self.sample),
         }
     }
 
@@ -2421,8 +2602,15 @@ impl Window {
         self.rename.set(&text, false);
         self.rename.select(0, length); // the extension stays unless someone means to change it
         self.renaming = path;
+        self.bad_name = false;
         self.reveal(index);
         self.focus(Some(Which::Rename));
+    }
+
+    /// Whether the name that is being typed holds letters no name can have, such as from a paste.
+    pub fn name_is_bad(&self) -> bool {
+        let several = self.tab().chosen() > 1;
+        self.rename.text().chars().any(|c| "\\/:*?\"<>|".contains(c) && !(several && c == '*'))
     }
 
     pub fn end_rename(&mut self, keep: bool) {
@@ -2430,6 +2618,7 @@ impl Window {
             return;
         }
         self.field = None;
+        self.bad_name = false;
         self.stop_timer(T_BLINK);
         self.redraw();
         let path = std::mem::take(&mut self.renaming);
@@ -2535,6 +2724,7 @@ impl Window {
             return;
         }
         t.view.icons = icons;
+        regroup(t); // some views have no groups
         let (path, view, focus) = (t.path.clone(), t.view, t.focus);
         {
             let mut a = app();
@@ -2662,9 +2852,10 @@ impl Window {
     }
 
     pub fn zoom(&mut self, steps: i32) {
-        const SIZES: [i32; 6] = [0, 64, 96, 128, 176, 256];
-        let at = SIZES.iter().rposition(|&s| s <= self.tab().view.icons.max(0)).unwrap_or(0) as i32;
-        self.set_view(SIZES[(at + steps).clamp(0, 5) as usize]);
+        const SIZES: [i32; 8] = [0, crate::paint::LIST, crate::paint::SMALL, 64, 96, 128, 176, 256];
+        let now = self.tab().view.icons;
+        let at = SIZES.iter().position(|&s| s == now).or_else(|| SIZES.iter().rposition(|&s| s > 0 && s <= now)).unwrap_or(0) as i32;
+        self.set_view(SIZES[(at + steps).clamp(0, 7) as usize]);
     }
 
     pub fn reveal(&mut self, index: usize) {
@@ -2675,6 +2866,12 @@ impl Window {
             let t = self.tab_mut();
             // The chosen one keeps a neighbour in sight on both sides.
             t.scroll_to = t.scroll_to.min((at - g.width).max(0.)).max(at + g.width * 2. - g.seen() + 16.);
+            return self.redraw();
+        }
+        if g.aside {
+            let at = (index / g.rows) as f32 * g.width;
+            let t = self.tab_mut();
+            t.scroll_to = t.scroll_to.min(at).max(at + g.width + 14. - g.seen());
             return self.redraw();
         }
         let t = self.tab_mut();

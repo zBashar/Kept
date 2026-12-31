@@ -133,15 +133,15 @@ impl Pane {
                 _ = self.canvas.set_fonts(&self.theme);
             }
         }
-        let (was, look) = ((self.look.dark, self.look.glass, self.look.near, self.look.lens, self.look.panel_radius, self.look.bare), Look::read(&self.theme));
+        let (was, look) = ((self.look.dark, self.look.glass, self.look.near, self.look.lens, self.look.panel_radius, self.look.sharp), Look::read(&self.theme));
         self.look = look;
         unsafe {
-            if fresh || was != (look.dark, look.glass, look.near, look.lens, look.panel_radius, look.bare) {
+            if fresh || was != (look.dark, look.glass, look.near, look.lens, look.panel_radius, look.sharp) {
                 let set = |which: DWMWINDOWATTRIBUTE, value: i32| DwmSetWindowAttribute(self.h, which, &value as *const _ as *const _, 4).is_ok();
                 set(DWMWA_USE_IMMERSIVE_DARK_MODE, look.dark as i32);
                 set(DWMWA_WINDOW_CORNER_PREFERENCE, if look.radius < 1. { DWMWCP_DONOTROUND.0 } else { DWMWCP_ROUND.0 });
-                set(DWMWA_SYSTEMBACKDROP_TYPE, if look.glass && !look.bare { DWMSBT_TRANSIENTWINDOW.0 } else { DWMSBT_NONE.0 });
-                _ = DwmExtendFrameIntoClientArea(self.h, &if look.glass && !look.bare { MARGINS { cyBottomHeight: 32000, ..Default::default() } } else { MARGINS::default() });
+                set(DWMWA_SYSTEMBACKDROP_TYPE, if look.glass && !look.sharp { DWMSBT_TRANSIENTWINDOW.0 } else { DWMSBT_NONE.0 });
+                _ = DwmExtendFrameIntoClientArea(self.h, &if look.glass && !look.sharp { MARGINS { cyBottomHeight: 32000, ..Default::default() } } else { MARGINS::default() });
                 // Windows shows glass only behind a window that is in use, which a menu never is.
                 DefWindowProcW(self.h, WM_NCACTIVATE, WPARAM(1), LPARAM(-1));
             }
@@ -905,6 +905,9 @@ impl Menu {
             c.rim(all, corner::CARD, look.dark);
         } else if look.linux || look.kashkool || look.bare {
             c.stroke(all, look.panel_line, look.round(8.), look.edge);
+        } else if !c.edged() {
+            // Where Windows puts no line around it, it has one of its own: it would lie white on white over the files.
+            c.stroke(all, if look.panel_line.a > 0.1 { look.panel_line } else { look.field_line }, 0., 1.);
         }
         if !c.end() || c.leaving() {
             unsafe { _ = InvalidateRect(Some(l.pane.h), None, false) }

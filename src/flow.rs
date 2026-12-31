@@ -27,7 +27,7 @@ pub struct Flow {
 }
 
 fn same(t: &Tab, g: &Grid) -> Same {
-    (t.id, t.arrived, t.items.len(), t.view.icons, g.gallery || g.details)
+    (t.id, t.arrived, t.items.len(), t.view.icons, g.aside || g.details)
 }
 
 fn on(way: Option<&Way>, r: Rect) -> Rect {
@@ -41,7 +41,7 @@ impl Window {
     pub fn hold_top(&mut self, g: &Grid) {
         let mut flow = std::mem::take(&mut *self.flow.borrow_mut());
         let t = self.tab_mut();
-        if flow.same == same(t, g) && flow.grid.columns != g.columns && t.scroll > 1. {
+        if !g.aside && flow.same == same(t, g) && flow.grid.columns != g.columns && t.scroll > 1. {
             let (file, off) = match flow.top {
                 Some((file, off, set)) if (t.scroll_to - set).abs() < 1. => (file, off),
                 _ => {

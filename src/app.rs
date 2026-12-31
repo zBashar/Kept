@@ -26,6 +26,11 @@ pub const WM_SIZED: u32 = WM_APP + 8; // files::Sizes
 pub const WM_DEFAULT: u32 = WM_APP + 11; // w: 1 Kept in place of File Explorer, 0 not; asked by `--default`
 pub const WM_FOUND: u32 = WM_APP + 12; // window::Found
 pub const WM_WORD: u32 = WM_APP + 13; // window::Tried
+pub const WM_FONTS: u32 = WM_APP + 14; // fonts::Worked
+pub const WM_PANEL: u32 = WM_APP + 15; // something new for the window of panel.rs
+pub const WM_TOOLS: u32 = WM_APP + 16; // Vec<tools::Tool>: the tools that are on this PC now
+pub const WM_PRESS: u32 = WM_APP + 17; // which: a part of the settings that a screen reader presses, see describe.rs
+pub const WM_WEIGHED: u32 = WM_APP + 18; // (path, (bytes, files, folders)): of the folder in the large look
 pub const WM_SCROLLTO: u32 = WM_APP + 10; // which: how far down a program wants the files, see describe.rs
 
 /// Someone wants to see these. "" is This PC.
@@ -61,12 +66,38 @@ pub fn app() -> RefMut<'static, App> {
 pub const HOME: PCWSTR = w!("KeptHome");
 const T_UPDATE: usize = 1;
 const T_QUIET: usize = 2;
+const T_PANEL: usize = 3;
+
+/// Another of our programs has files to copy, move or delete: Kept does it, with its own window. A first line with
+/// "copy", "move" or "recycle", then the folder they go to, then the files, each with its full path.
+fn take_over(home: Win, text: &str) -> bool {
+    use crate::jobs::{Job, Kind};
+    let mut lines = text.split('\n').map(String::from);
+    let kind = match lines.next().as_deref() {
+        Some("copy") => Kind::Copy,
+        Some("move") => Kind::Move,
+        Some("recycle") => Kind::Recycle,
+        _ => return false,
+    };
+    let folder = lines.next().unwrap_or_default();
+    let paths: Vec<String> = lines.filter(|p| !p.is_empty()).collect();
+    let whole = |p: &String| p.starts_with("\\\\") || p.as_bytes().get(1..3) == Some(b":\\");
+    if paths.is_empty() || !paths.iter().all(whole) || kind != Kind::Recycle && !whole(&folder) {
+        return false;
+    }
+    crate::jobs::start(Job { kind, window: home, paths, folder, ..Default::default() }, WM_JOBDONE);
+    true
+}
 
 extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
             WM_COPYDATA => {
                 let data = &*(l.0 as *const COPYDATASTRUCT);
+                if data.dwData == 2 && data.cbData <= 16 << 20 {
+                    let text = String::from_utf16_lossy(std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2));
+                    return LRESULT(if take_over(Win::of(window), &text) { 2 } else { 0 });
+                }
                 if data.dwData != 1 || data.cbData > 1 << 20 {
                     return LRESULT(0);
                 }
@@ -125,6 +156,28 @@ extern "system" fn home(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRE
                 window::each(|w| w.updated(&answer));
                 LRESULT(0)
             }
+            WM_JOBDONE => {
+                let done = take::<crate::jobs::Done>(l);
+                if !done.undo.is_empty() {
+                    let mut a = app();
+                    a.undo.push(done.undo);
+                    a.did.push(done.job);
+                    a.redo.clear();
+                }
+                LRESULT(0)
+            }
+            WM_PANEL => {
+                if crate::panel::beat() {
+                    SetTimer(Some(window), T_PANEL, 50, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if w.0 == T_PANEL => {
+                if !crate::panel::beat() {
+                    _ = KillTimer(Some(window), T_PANEL);
+                }
+                LRESULT(0)
+            }
             WM_TIMER if w.0 == T_QUIET => {
                 // The new version starts by itself, with the same windows and tabs, once nothing is being copied
                 // and neither mouse nor keyboard was touched for three minutes.
@@ -176,12 +229,7 @@ pub(crate) fn open(request: Request) {
     }
     match last {
         Some(window) if !request.window => {
-            unsafe {
-                if IsIconic(window.hwnd()).as_bool() {
-                    _ = ShowWindow(window.hwnd(), SW_RESTORE);
-                }
-                _ = SetForegroundWindow(window.hwnd());
-            }
+            crate::front::front(window.hwnd());
             window::with(window.hwnd(), |w| w.open_tabs(wanted));
         }
         _ => _ = Window::create(wanted),
@@ -373,10 +421,17 @@ pub fn run() {
         let instance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(home), hInstance: instance, lpszClassName: HOME, ..Default::default() });
         let Ok(hidden) = CreateWindowExW(WS_EX_TOOLWINDOW, HOME, w!("Kept"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None) else { return };
-        let settings = Settings::load();
+        crate::backup::begin();
+        let mut settings = Settings::load();
+        // A language chosen in Dockt, Typt or Snipt meanwhile is the one here too.
+        if let Some(language) = crate::tongue::news(&mut settings.language_seen) {
+            settings.language = language.into();
+            settings.save();
+        }
         note(&format!("start: after {after:?}, hidden {wait}, asked for {:?}, tabs remembered {:?}", request.paths, settings.tabs));
         crate::words::choose(&settings.language);
         let find = settings.find;
+        crate::panel::home(hidden);
         let state = App { settings, drives: Vec::new(), undo: Vec::new(), did: Vec::new(), redo: Vec::new(), update: None, home: Win::of(hidden), windows: Vec::new() };
         APP.set(Some(Box::leak(Box::new(RefCell::new(state)))));
         files::drives_in_background(Win::of(hidden), WM_PLACES);

@@ -94,7 +94,7 @@ impl Target {
                 w.timer(T_HOVER, 600);
             }
             // Folders held between two rows of the sidebar are pinned there. On a row they go into that folder.
-            let slot = if at.x < w.sidebar && !paths.is_empty() && self.folders.get() { w.slot_at(at.y, z.hot == Hot::Place) } else { None };
+            let slot = if at.x < w.side() && !paths.is_empty() && self.folders.get() { w.slot_at(at.y, z.hot == Hot::Place) } else { None };
             if slot != w.slot {
                 w.slot = slot;
                 w.redraw();
@@ -113,7 +113,7 @@ impl Target {
                 Hot::List if w.tab().packed && !beyond(&w.tab().path) => String::new(),
                 Hot::List => {
                     let area = w.grid(w.tab()).area;
-                    let (before, after) = if w.tab().gallery() { (at.x - area.l, area.r - at.x) } else { (at.y - area.t, area.b - at.y) };
+                    let (before, after) = if w.tab().aside() { (at.x - area.l, area.r - at.x) } else { (at.y - area.t, area.b - at.y) };
                     if before < 24. {
                         w.scroll_by(-14.);
                     }

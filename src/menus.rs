@@ -58,6 +58,7 @@ pub(crate) const LANGUAGE: u32 = 150; // three
 const TAG: u32 = 140; // the seven, then none
 const UNPACK: u32 = 136;
 const SOUND: u32 = 137;
+const INSTALL_FONTS: u32 = 148;
 const FIND_DOUBLES: u32 = 138;
 const CLEAN_UP: u32 = 139;
 const COMPARE: u32 = 149; // not 140: that is the first tag
@@ -69,6 +70,8 @@ const BESIDE: u32 = 139;
 const OPEN_PACKED: u32 = 37;
 const COLUMNS: u32 = 39;
 const GALLERY: u32 = 96;
+const SMALL: u32 = 151;
+const LIST: u32 = 152;
 const SELECT_OTHERS: u32 = 146;
 const NEW_FILE: u32 = 108; // below 110: from there on the numbers belong to colours, tags and converting
 const DUPLICATE: u32 = 148;
@@ -89,6 +92,7 @@ const COPY_PACKED: u32 = 38;
 // In a folder on a server or a phone.
 const PASTE_OUT: u32 = 52;
 const NEW_OUT: u32 = 53;
+const SETTINGS: u32 = 56;
 const RENAME_OUT: u32 = 54;
 const DELETE_OUT: u32 = 55;
 const TOOL: u32 = 1000; // as many as there are, below 5000
@@ -129,6 +133,28 @@ fn ask_font(window: HWND, now: &str) -> Option<String> {
 }
 
 /// Changes the look of every window.
+/// A language that was chosen here or in another of our programs.
+fn speak(language: &str, seen: u64) {
+    {
+        let mut a = app();
+        (a.settings.language, a.settings.language_seen) = (language.into(), seen);
+        a.settings.save();
+        crate::words::choose(language);
+    }
+    each(|w| {
+        w.find_places();
+        w.set_title();
+        w.redraw();
+    });
+}
+
+pub(crate) fn language_news() {
+    let mut seen = app().settings.language_seen;
+    if let Some(language) = crate::tongue::news(&mut seen) {
+        speak(language, seen);
+    }
+}
+
 pub(crate) fn restyle(change: impl FnOnce(&mut Theme)) {
     let theme = {
         let mut a = app();
@@ -184,6 +210,8 @@ impl Window {
             check(HUGE, &format!("{}\tCtrl+Shift+1", tr("Extra large icons")), now >= 256),
             check(LARGE, &format!("{}\tCtrl+Shift+2", tr("Large icons")), (128..256).contains(&now)),
             check(MEDIUM, &format!("{}\tCtrl+Shift+3", tr("Medium icons")), (1..128).contains(&now)),
+            check(SMALL, &format!("{}\tCtrl+Shift+4", tr("Small icons")), now == crate::paint::SMALL),
+            check(LIST, &format!("{}\tCtrl+Shift+5", tr("List")), now == crate::paint::LIST),
             check(DETAILS, &format!("{}\tCtrl+Shift+6", tr("Details")), now == 0),
             check(COLUMNS, &format!("{}\tCtrl+Shift+7", tr("Columns")), now == -1),
             check(GALLERY, &format!("{}\tCtrl+Shift+8", tr("Gallery")), now == crate::paint::GALLERY),
@@ -217,7 +245,7 @@ impl Window {
             if i == with_files && with_files > 0 {
                 lines.push(gap());
             }
-            lines.push(line(TOOL + i as u32, &a.label));
+            lines.push(line(TOOL + i as u32, &crate::words::said(&a.label)));
         }
         if with_files == 0 && tool.actions.iter().any(|a| !a.kinds.is_empty()) {
             lines.extend([gap(), line(0, tr("Select a picture to see what the tools can do with it")).when(false)]);
@@ -264,13 +292,13 @@ impl Window {
             colour.push(line(COLOUR_OWN, tr("Reset colour")));
         }
         let sizes = SIZES.iter().enumerate().map(|(i, s)| check(SIZE + i as u32, tr(s.1), (t.text - s.0).abs() < 0.02)).collect();
-        let mut fonts = vec![check(FONT, tr("As Windows"), t.font.is_empty())];
+        let mut fonts = vec![check(FONT, tr("Match Windows"), t.font.is_empty())];
         if !t.font.is_empty() {
             fonts.push(check(0, &t.font, true));
         }
         fonts.push(line(OTHER_FONT, tr("Another font\u{2026}")));
         vec![
-            check(LIGHT, tr("Light or dark as Windows"), t.kit.dark.is_none()),
+            check(LIGHT, tr("Match Windows"), t.kit.dark.is_none()),
             check(LIGHT + 1, tr("Always light"), t.kit.dark == Some(false)),
             check(LIGHT + 2, tr("Always dark"), t.kit.dark == Some(true)),
             gap(),
@@ -280,10 +308,36 @@ impl Window {
             group(tr("Text size"), sizes),
             group(tr("Language"), {
                 let now = app().settings.language.clone();
-                vec![check(LANGUAGE, tr("As Windows"), !matches!(now.as_str(), "en" | "ar")), check(LANGUAGE + 1, "English", now == "en"), check(LANGUAGE + 2, "العربية", now == "ar")]
+                vec![check(LANGUAGE, tr("Match Windows"), !matches!(now.as_str(), "en" | "ar")), check(LANGUAGE + 1, "English", now == "en"), check(LANGUAGE + 2, "العربية", now == "ar")]
             }),
             group(tr("Spacing"), [tr("Tight"), tr("Normal"), tr("Roomy")].iter().enumerate().map(|(i, n)| check(ROOM + i as u32, n, t.room == i)).collect()),
         ]
+    }
+
+    /// The folders at the side, where the window has no room for them.
+    fn places_lines(&self) -> Vec<Line> {
+        let here = &self.tab().path;
+        self.places.iter().enumerate().map(|(i, p)| if p.line { gap() } else { check(i as u32 + 1, &p.name, same_path(&p.path, here)) }).collect()
+    }
+    pub fn places_menu(&mut self) {
+        let (lines, at) = (self.places_lines(), self.below(Hot::Places));
+        self.later(move |h| {
+            if let Some(i) = shell::popup(h, &lines, at).checked_sub(1) {
+                with(h, |w| w.open_place(i as usize));
+            }
+        });
+    }
+
+    /// Goes to one of the places at the side.
+    pub fn open_place(&mut self, index: usize) {
+        let Some(place) = self.places.get(index) else { return };
+        let (path, tag) = (place.path.clone(), place.tag.is_some());
+        if tag {
+            self.go("");
+            self.search.set(&path, false);
+            return self.search_changed();
+        }
+        if path.starts_with(':') && !crate::bin::is(&path) && !crate::net::is(&path) && !crate::device::is(&path) { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }
     }
 
     pub fn more_menu(&mut self) {
@@ -303,8 +357,9 @@ impl Window {
             line(WINDOWS_OWN, tr("Open in File Explorer")),
             line(BESIDE, &format!("{}\tCtrl+Shift+E", tr("Two windows side by side"))),
             gap(),
-            Line { text: tr("Look").into(), below: look, ..Default::default() },
+            Line { text: tr("Style").into(), below: look, ..Default::default() },
             line(KEYS, tr("Your own shortcuts\u{2026}")),
+            line(SETTINGS, &format!("{}\tCtrl+,", tr("Settings"))),
             check(REPLACE, tr("Use Kept in place of File Explorer"), explorer::is_on()),
             check(FIND, tr("Keep a list of this PC for instant search"), a.settings.find),
             gap(),
@@ -315,7 +370,7 @@ impl Window {
         drop(a);
         let mut lines = lines;
         if self.tab().drives() || crate::net::is(&self.tab().path) {
-            // Before "Look": the places of other computers.
+            // Before "Style": the places of other computers.
             lines.splice(9..9, [gap(), line(MAP, tr("Give a shared folder a drive letter\u{2026}")), line(UNMAP, tr("Take a drive letter away\u{2026}"))]);
         }
         if self.pick.is_some() {
@@ -350,6 +405,7 @@ impl Window {
             LARGE => self.set_view(176),
             HUGE => self.set_view(256),
             PREVIEW => self.toggle_preview(),
+            SETTINGS => self.toggle_sheet(),
             HIDDEN | EXTENSIONS | SIZES_ON => {
                 {
                     let mut a = app();
@@ -468,17 +524,11 @@ impl Window {
                 self.redraw();
             }
             LANGUAGE..=152 => self.later(move |_| {
-                {
-                    let mut a = app();
-                    a.settings.language = ["", "en", "ar"][(id - LANGUAGE) as usize].to_string();
-                    a.settings.save();
-                    crate::words::choose(&a.settings.language);
-                }
-                each(|w| {
-                    w.find_places();
-                    w.set_title();
-                    w.redraw();
-                });
+                let language = crate::tongue::ALL[(id - LANGUAGE) as usize];
+                // The other programs take it over.
+                let mut seen = app().settings.language_seen;
+                crate::tongue::chose(language, "Kept", &mut seen);
+                speak(language, seen);
             }),
             _ => self.later(move |_| {
                 restyle(|t| match id {
@@ -530,6 +580,9 @@ impl Window {
             return;
         }
         let mut extras = Vec::new();
+        if !paths.is_empty() {
+            extras.push(Line { strong: true, ..line(OPEN_PACKED, &format!("{}\tEnter", tr("Open"))) });
+        }
         {
             let a = app();
             let folders = !t.drives() && !paths.is_empty() && t.items.iter().filter(|i| i.selected).all(|i| i.folder());
@@ -541,7 +594,7 @@ impl Window {
             }
             if folders {
                 let now = a.settings.colors.get(&key(&paths[0])).copied();
-                extras.push(Line { text: tr("Folder colour").into(), below: colors(COLOR, tr("As Windows"), now), ..Default::default() });
+                extras.push(Line { text: tr("Folder colour").into(), below: colors(COLOR, tr("Match Windows"), now), ..Default::default() });
             }
             if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::convert::KINDS.contains(&extension(p).as_str()) && files) {
                 let kinds = ["PNG", "JPG", "WebP", tr("PDF, one page for each")].iter().enumerate().map(|(i, k)| line(CONVERT + i as u32, k)).collect();
@@ -549,6 +602,9 @@ impl Window {
             }
             if !t.drives() && !paths.is_empty() && paths.iter().all(|p| crate::sound::KINDS.contains(&extension(p).as_str()) && files) {
                 extras.push(line(SOUND, tr("Save the sound as M4A")));
+            }
+            if !paths.is_empty() && !self.chosen_fonts().is_empty() {
+                extras.push(line(INSTALL_FONTS, if paths.len() == 1 { tr("Install") } else { tr("Install these fonts") }));
             }
             if !t.drives() && !paths.is_empty() {
                 if paths.iter().all(|p| crate::archive::KINDS.contains(&extension(p).as_str()) && files) {
@@ -562,8 +618,8 @@ impl Window {
                 tags.extend([gap(), line(TAG + 7, tr("No tags"))]);
                 extras.push(Line { text: tr("Tags").into(), below: tags, ..Default::default() });
             }
-            if !t.drives() && t.query.is_empty() {
-                extras.push(line(SHARE, if paths.is_empty() { tr("Receive from a phone\u{2026}") } else { tr("Send to a phone\u{2026}") }));
+            if !t.drives() && t.query.is_empty() && !paths.is_empty() {
+                extras.push(line(SHARE, tr("Send to a phone\u{2026}")));
             }
             if paths.len() == 2 && t.query.is_empty() && !t.packed && folders {
                 extras.push(line(COMPARE, tr("Compare these two folders")));
@@ -572,20 +628,24 @@ impl Window {
                 extras.push(line(SHOW_IN_FOLDER, tr("Show in its folder")));
             }
             if paths.is_empty() {
-                extras.push(line(FIND_DOUBLES, tr("Find files that are here twice")));
-                if crate::spots::any(&t.path) {
-                    extras.push(line(CLEAN_UP, tr("Clean up")));
-                }
                 extras.push(line(NEW_FOLDER, &format!("{}\tCtrl+Shift+N", tr("New folder"))));
                 extras.push(line(NEW_FILE, tr("New text file")));
                 if shell::clipboard_has_files() {
-                    extras.push(line(PASTE, tr("Paste")));
+                    extras.push(line(PASTE, &format!("{}\tCtrl+V", tr("Paste"))));
                 } else if crate::download::link(&shell::clipboard_text()).is_some() {
                     extras.push(line(PASTE, tr("Download the copied link here")));
                 }
                 if !a.undo.is_empty() {
-                    extras.push(line(UNDO, tr("Undo")));
+                    extras.push(line(UNDO, &format!("{}\tCtrl+Z", tr("Undo"))));
                 }
+                extras.push(gap());
+                if crate::spots::any(&t.path) {
+                    extras.push(line(CLEAN_UP, tr("Clean up")));
+                }
+                if !t.drives() && t.query.is_empty() {
+                    extras.push(line(SHARE, tr("Receive from a phone\u{2026}")));
+                }
+                extras.push(line(FIND_DOUBLES, tr("Find files that are here twice")));
             }
         }
         let (tools, actions) = if paths.is_empty() { Default::default() } else { tools::lines(&tools::all(), &paths, TOOL) };
@@ -614,6 +674,7 @@ impl Window {
                     crate::spots::clear(&folder);
                     each(|w| w.redraw());
                 }
+                Choice::Ours(INSTALL_FONTS) => _ = with(h, |w| w.work_fonts(paths, false)),
                 Choice::Ours(SOUND) => _ = with(h, |w| w.start(crate::jobs::Job { kind: crate::jobs::Kind::Sound, paths, ..Default::default() })),
                 Choice::Ours(id) if (PACK..=UNPACK).contains(&id) => {
                     let kind = if id == UNPACK { crate::jobs::Kind::Unpack } else { crate::jobs::Kind::Pack };
@@ -633,6 +694,7 @@ impl Window {
 
     fn files_command(&mut self, id: u32, paths: &[String]) {
         match id {
+            OPEN_PACKED => self.open_selected(),
             OPEN_TAB => self.add_tab(&paths[0], false),
             SHARE => self.share(paths.to_vec()),
             OPEN_WINDOW => {

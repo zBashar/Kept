@@ -62,6 +62,7 @@ impl Entry {
             keys: keys.into(),
             checked: l.checked,
             off: l.off,
+            strong: l.strong,
             gap: l.text.is_empty(),
             below: if l.below.is_empty() { Below::None } else { Below::Ours(l.below.iter().map(Entry::of).collect()) },
             logo: l.logo.clone(),
@@ -268,6 +269,13 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
     unsafe { DefWindowProcW(h, message, w, l) }
 }
 
+/// Windows' own name for what a line does.
+unsafe fn name_of(one: &Open, id: u32) -> String {
+    let mut name = [0u16; 128];
+    let known = unsafe { one.theirs.GetCommandString((id - FIRST) as usize, GCS_VERBW, None, PSTR(name.as_mut_ptr() as *mut u8), 128) }.is_ok();
+    if known { text(&name).to_lowercase() } else { String::new() }
+}
+
 unsafe fn answer(h: HWND, ask: Ask) {
     unsafe {
         let open = || OPEN.with_borrow(|o| o.clone());
@@ -293,6 +301,19 @@ unsafe fn answer(h: HWND, ask: Ask) {
                     _ = one.theirs.QueryContextMenu(menu, 0, FIRST, 0x7FFF, flags);
                     pass(&one.theirs, WM_INITMENUPOPUP, WPARAM(menu.0 as usize), LPARAM(0));
                     entries = read(&one, menu, dark);
+                    // What Kept's own lines above do already is not said again.
+                    let twice: &[&str] = if about.paths.is_empty() { &["paste", "undo", "redo"] } else { &["open", "kept", "opennewwindow", "opennewtab", "pintohome"] };
+                    entries.retain(|e| e.gap || e.id < FIRST || !matches!(e.below, Below::None) || !twice.contains(&name_of(&one, e.id).as_str()));
+                    if !about.paths.is_empty() {
+                        entries.iter_mut().for_each(|e| e.strong = false);
+                    }
+                    // Kept has its own line for installing fonts.
+                    if !about.paths.is_empty() && about.paths.iter().all(|p| crate::fonts::is_font(p)) {
+                        entries.retain(|e| {
+                            let words = e.text.replace(['&', '\u{200F}', '\u{200E}'], "");
+                            e.id < FIRST || !matches!(e.below, Below::None) || !(name_of(&one, e.id) == "install" || words == "Install" || words == "\u{062A}\u{062B}\u{0628}\u{064A}\u{062A}")
+                        });
+                    }
                 }
                 to.send(message, 0, Answer { ticket, entries });
             }
@@ -305,11 +326,7 @@ unsafe fn answer(h: HWND, ask: Ask) {
                 to.send(message, 0, Answer { ticket, entries });
             }
             Ask::Verb { id, to } => {
-                let verb = open().map_or(String::new(), |one| {
-                    let mut name = [0u16; 128];
-                    let known = one.theirs.GetCommandString((id - FIRST) as usize, GCS_VERBW, None, PSTR(name.as_mut_ptr() as *mut u8), 128).is_ok();
-                    if known { text(&name).to_lowercase() } else { String::new() }
-                });
+                let verb = open().map_or(String::new(), |one| name_of(&one, id));
                 _ = to.send(verb);
             }
             Ask::Do { id, owner, folder, at, control, shift } => {

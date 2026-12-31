@@ -932,7 +932,7 @@ fn work(root: &str) {
     check!(d2.undo.is_empty() && read(&join(&there, "199.txt")) == "199");
     back(&d);
     check!(!exists(&there) && !exists(&join(&c, "one.txt")) && read(&join(&many, "199.txt")) == "199" && read(&file) == "one");
-    check!(kept::copy::fast(&Job { kind: Kind::Copy, paths: vec![many.clone()], folder: many.clone(), ..Default::default() }).is_none()); // into itself
+    check!(kept::copy::fast(&Job { kind: Kind::Copy, paths: vec![many.clone()], folder: many.clone(), ..Default::default() }, None).is_none()); // into itself
 
     let d = job(Kind::Destroy, &[&file], "", &[]);
     check!(!exists(&file) && d.undo.is_empty());
@@ -990,6 +990,8 @@ fn search(ear: Win, serial: u32, path: &str, query: &str) -> Vec<Item> {
 }
 
 fn background(root: &str) {
+    let sizes: Vec<String> = [0, 1, 2, 3, 10, 11, 99, 100, 103, 1023].map(kept::base::arabic_bytes).into();
+    check!(sizes == ["0 بايت", "بايت واحد", "بايتان", "3 بايتات", "10 بايتات", "11 بايتًا", "99 بايتًا", "100 بايت", "103 بايتات", "1023 بايتًا"]);
     let ear = listener();
     let f = join(root, "search");
     for below in ["", "\\Clients", "\\Clients\\Logo"] {
@@ -1029,6 +1031,15 @@ fn background(root: &str) {
     check!(pump(15, || seek("poster final", "") == [join(&f, "Customers\\Logo\\poster final.txt")]));
     _ = std::fs::remove_file(join(&f, "zebrafish 77.txt"));
     check!(pump(15, || seek("zebrafish 77", "").is_empty()));
+    // Hundreds of numbered files that fit equally well: the first sixty are 1 to 60, and the long answer goes on from there.
+    let cups = join(&f, "cups");
+    make(&cups);
+    (1..=600).rev().for_each(|i| write(&join(&cups, &format!("Dune cup {i}.txt")), "x"));
+    check!(pump(20, || index::find(&words("dune cup"), &f, 1000).len() == 600));
+    let counted = |found: Vec<String>, many: usize| found.len() == many && found.iter().enumerate().all(|(i, p)| p.ends_with(&format!("cup {}.txt", i + 1)));
+    check!(counted(index::find(&words("dune cup"), &f, 60), 60) && counted(index::find(&words("dune cup"), "", 60), 60));
+    let all = search(ear, 10, &f, "dune cup");
+    check!(all.len() == 600 && all.iter().enumerate().all(|(i, a)| a.name.ends_with(&format!("cup {}.txt", i + 1))));
     index::finish();
     check!(exists(&join(&kept::settings::folder(), "names.bin")));
     index::switch(false);

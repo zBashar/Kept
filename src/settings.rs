@@ -40,8 +40,9 @@ pub struct View {
 pub struct Settings {
     pub place: Option<[i32; 4]>,
     pub maximized: bool,
-    /// How large the small window is in which a file is chosen for another program, and where the last one was chosen.
-    pub pick_size: Option<[i32; 2]>,
+    /// How large somebody made the window in which a file is chosen for another program: screen, width, height.
+    pub pick_sizes: Vec<(String, i32, i32)>,
+    /// Where the last one was chosen.
     pub pick_folder: String,
     /// Where a file was last saved through Kept's small window.
     pub save_folder: String,
@@ -80,6 +81,8 @@ pub struct Settings {
     pub hotkey: String,
     /// "en", "ar", or empty for the language of Windows.
     pub language: String,
+    /// The last choice of a language, in any of our programs, that was taken over here.
+    pub language_seen: u64,
     pub sidebar: f32,
     pub pane: f32,
     /// Modified, type, size.
@@ -114,7 +117,7 @@ fn view_text(v: &View) -> String {
 fn read_view(text: &str) -> View {
     let n: Vec<i32> = text.split('\t').map(|p| p.parse().unwrap_or(0)).collect();
     let at = |i: usize| n.get(i).copied().unwrap_or(0);
-    View { icons: if at(0) <= 0 { at(0).max(crate::paint::GALLERY) } else { at(0).clamp(48, 256) }, sort: Sort::from(at(1)), down: at(2) != 0, group: at(3).clamp(0, 3) as u8 }
+    View { icons: if at(0) <= 0 { at(0).max(crate::paint::LIST) } else { at(0).clamp(48, 256) }, sort: Sort::from(at(1)), down: at(2) != 0, group: at(3).clamp(0, 3) as u8 }
 }
 
 /// Whether Kept's own folder on this PC was made before that moment (seconds since 1970).
@@ -127,7 +130,7 @@ impl Settings {
         let mut s = Settings {
             place: None,
             maximized: false,
-            pick_size: None,
+            pick_sizes: Vec::new(),
             pick_folder: String::new(),
             save_folder: String::new(),
             hidden: windows_says(w!("Hidden"), 1),
@@ -149,6 +152,7 @@ impl Settings {
             win_e: false,
             hotkey: String::new(),
             language: String::new(),
+            language_seen: 0,
             sidebar: 220.,
             pane: 300.,
             columns: [150., 140., 90.],
@@ -174,7 +178,13 @@ impl Settings {
             let numbers = || value.split(' ').filter_map(|p| p.parse::<i32>().ok()).collect::<Vec<_>>();
             match key {
                 "window" => s.place = numbers().try_into().ok(),
-                "pick" => s.pick_size = numbers().try_into().ok(),
+                // The older "pick" held whatever size the window had when it closed, also one it was squeezed into.
+                "pickscreen" => {
+                    let mut parts = value.rsplitn(3, ' ');
+                    if let (Some(h), Some(w), Some(screen)) = (parts.next().and_then(|p| p.parse().ok()), parts.next().and_then(|p| p.parse().ok()), parts.next()) {
+                        s.pick_sizes.push((screen.into(), w, h));
+                    }
+                }
                 "pickfolder" => s.pick_folder = value.to_string(),
                 "savefolder" => s.save_folder = value.to_string(),
                 "maximized" => s.maximized = n != 0,
@@ -197,6 +207,7 @@ impl Settings {
                 "wine" => s.win_e = n != 0,
                 "hotkey" => s.hotkey = value.to_string(),
                 "language" => s.language = value.to_string(),
+                "languageseen" => s.language_seen = value.parse().unwrap_or(0),
                 "sidebar" => s.sidebar = n.clamp(140, 480) as f32,
                 "pane" => s.pane = n.clamp(200, 640) as f32,
                 "columns" => {
@@ -291,8 +302,8 @@ impl Settings {
             put("window", &format!("{x} {y} {w} {h}"));
         }
         put("maximized", on(self.maximized));
-        if let Some([w, h]) = self.pick_size {
-            put("pick", &format!("{w} {h}"));
+        for (screen, w, h) in &self.pick_sizes {
+            put("pickscreen", &format!("{screen} {w} {h}"));
         }
         put("pickfolder", &self.pick_folder);
         put("savefolder", &self.save_folder);
@@ -318,6 +329,7 @@ impl Settings {
         put("wine", on(self.win_e));
         put("hotkey", &self.hotkey);
         put("language", &self.language);
+        put("languageseen", &self.language_seen.to_string());
         put("sidebar", &(self.sidebar as i32).to_string());
         put("pane", &(self.pane as i32).to_string());
         put("columns", &self.columns.map(|c| (c as i32).to_string()).join(" "));

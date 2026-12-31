@@ -33,8 +33,13 @@ jobs:
           fi
           echo "version=$v" | tee -a "$GITHUB_OUTPUT"; echo "publish=$publish" >> "$GITHUB_OUTPUT"
       - run: rustup target add x86_64-pc-windows-gnu
-      - timeout-minutes: 5 # the package servers hang now and then
-        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - timeout-minutes: 12 # the package servers hang now and then: a try that does not get on is ended, and the next begins
+        run: |
+          for try in 1 2 3 4; do
+            sudo timeout -k 5 160 sh -c 'apt-get update && apt-get install -y g++-mingw-w64-x86-64-posix' && exit 0
+            sudo dpkg --configure -a
+          done
+          exit 1
       - uses: actions/cache@v5
         with:
           path: |
@@ -128,6 +133,74 @@ jobs:
         env:
           KEPT_QUIET: 1
         run: ./tools/open.ps1 (Resolve-Path build\Kept.exe) -Rounds ${{ contains(github.event.head_commit.message, '[open]') && 24 || 6 }}
+  # However Kept is opened, it comes in front of the program in use. With [front] the newest public version is tried the
+  # same way first, to see that the checks find the fault it had.
+  front:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: pwsh
+        env:
+          KEPT_QUIET: 1
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download test --repo zBashar/Dockt --pattern Dockt.exe --output Dockt.exe
+          $old = ""
+          if ("${{ contains(github.event.head_commit.message, '[front]') }}" -eq "true") { gh release download --repo zBashar/Kept --pattern Kept.exe --output Before.exe; $old = "Before.exe" }
+          ./tools/front.ps1 (Resolve-Path build\Kept.exe) -Dockt (Resolve-Path Dockt.exe) -Old $old
+  # A window as small as an arranger of windows makes it. With [small] every style is shown in seven sizes.
+  small:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: pwsh
+        run: |
+          $more = if ("${{ contains(github.event.head_commit.message, '[small]') }}" -eq "true") { @{ Pictures = $true } } else { @{} }
+          ./tools/small.ps1 (Resolve-Path build\Kept.exe) @more
+  # Fonts and installers looked at with the space bar; a font is installed and removed for real.
+  fonts:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: pwsh
+        run: ./tools/fonts.ps1 (Resolve-Path build\Kept.exe)
+  # Kept's own window for copying, replacing, deleting and errors.
+  work:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: powershell
+        run: ./tools/work.ps1 (Resolve-Path build\Kept.exe)
+  # A film of many GB from one drive to another, beside the last public version. Only when a commit asks for it.
+  big:
+    if: contains(github.event.head_commit.message, '[big]')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: kept
+      - shell: powershell
+        run: |
+          Invoke-WebRequest "https://github.com/zBashar/Kept/releases/latest/download/Kept.exe" -OutFile before.exe
+          ./tools/big.ps1 .\before.exe -New build\Kept.exe
   # Pictures of every style for films and front pages, only when a commit asks for them. Publishes nothing.
   pictures:
     if: contains(github.event.head_commit.message, '[pictures]')
@@ -170,7 +243,7 @@ jobs:
           Copy-Item own\tools\stage tools\stage -Recurse
           ./tools/film.ps1 build\Kept.exe
   publish:
-    needs: [build, test, setup-test, open]
+    needs: [build, test, setup-test, open, front, small, fonts, work]
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -201,8 +274,13 @@ jobs:
         with:
           name: kept
       - run: rustup target add x86_64-pc-windows-gnu
-      - timeout-minutes: 5 # the package servers hang now and then
-        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - timeout-minutes: 12 # the package servers hang now and then: a try that does not get on is ended, and the next begins
+        run: |
+          for try in 1 2 3 4; do
+            sudo timeout -k 5 160 sh -c 'apt-get update && apt-get install -y g++-mingw-w64-x86-64-posix' && exit 0
+            sudo dpkg --configure -a
+          done
+          exit 1
       - uses: actions/cache@v5
         with:
           path: |

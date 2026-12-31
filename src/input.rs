@@ -77,7 +77,7 @@ impl Window {
     pub fn index_at(&self, p: Dot) -> Option<usize> {
         let t = self.tab();
         let g = self.grid(t);
-        let (x, y) = if g.gallery { (p.x - g.area.l - g.left + t.scroll, p.y - g.area.t - g.top) } else { (p.x - g.area.l - g.left, p.y - g.area.t - g.top + t.scroll) };
+        let (x, y) = if g.aside { (p.x - g.area.l - g.left + t.scroll, p.y - g.area.t - g.top) } else { (p.x - g.area.l - g.left, p.y - g.area.t - g.top + t.scroll) };
         if g.free && g.area.has(p) {
             // What was put by hand lies on top.
             if let Some(i) = (0..t.items.len()).rev().find(|&i| g.spot(t, i).is_some() && g.place(t, i).has(p)) {
@@ -137,6 +137,8 @@ impl Window {
             "Preview" => self.toggle_preview(),
             "Details" => self.set_view(0),
             "Columns" => self.set_view(-1),
+            "Small icons" => self.set_view(crate::paint::SMALL),
+            "List" => self.set_view(crate::paint::LIST),
             "Gallery" => self.set_view(crate::paint::GALLERY),
             "Large icons" => self.set_view(176),
             "Side by side" => self.beside(),
@@ -235,8 +237,8 @@ impl Window {
             return key == VK_ESCAPE || key == VK_RETURN || control || alt || matches!(key.0, 0x21..=0x2E | 0x70..=0x7B);
         }
         // On a locked PDF letters and numbers are its password, and `char` takes them.
-        let word = !control && !alt && matches!(key.0, 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE2) && self.locked();
-        if self.looking && self.field != Some(Which::Key) && !word {
+        let word = !control && !alt && matches!(key.0, 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE2) && (self.locked() || self.takes_sample());
+        if self.looking && !matches!(self.field, Some(Which::Key | Which::Sample)) && !word {
             // In a PDF the keys for up and down turn its pages; left and right go to the next file, as ever.
             let focus_pdf = self.tab().focus.and_then(|f| self.tab().items.get(f)).is_some_and(|i| !i.folder() && crate::peek::is_pdf(&i.name));
             let turn = match key {
@@ -380,6 +382,12 @@ impl Window {
             }
             _ => {}
         }
+        if key == VK_TAB && !control && !alt && self.tab_key(shift) {
+            return true;
+        }
+        if self.field.is_none() && !control && !alt && self.sheet.is_none() && self.ring_key(key, shift) {
+            return true;
+        }
         if self.field.is_some() { self.field_key(key) } else { self.list_key(key, control, shift) }
     }
 
@@ -390,7 +398,7 @@ impl Window {
                 match which {
                     Which::Rename => return self.end_rename(false) == (),
                     Which::Search => self.clear_search(),
-                    Which::Address | Which::Save | Which::Extra => {}
+                    Which::Address | Which::Save | Which::Extra | Which::Sample => {}
                     Which::Key if self.asking.is_some() => self.end_ask(),
                     Which::Key => self.pdf_key.set("", false),
                 }
@@ -399,9 +407,13 @@ impl Window {
             }
             VK_RETURN => {
                 match which {
+                    Which::Rename if self.name_is_bad() => {
+                        self.bad_name = true;
+                        self.redraw();
+                    }
                     Which::Rename => self.end_rename(true),
                     Which::Save => self.answer_save(),
-                    Which::Extra => self.focus(None),
+                    Which::Extra | Which::Sample => self.focus(None),
                     Which::Key => self.unlock(),
                     Which::Search => {
                         self.focus(None);
@@ -454,7 +466,9 @@ impl Window {
         let t = self.tab();
         let g = self.grid(t);
         let (columns, count) = (g.columns as isize, t.items.len() as isize);
-        let page = if g.gallery { (g.seen() / g.width) as isize - 1 } else { ((g.area.h() / g.height) as isize - 1) * columns }.max(1);
+        let page = if g.compact && g.aside {
+            ((g.seen() / g.width) as isize - 1).max(1) * g.rows as isize
+        } else if g.gallery { (g.seen() / g.width) as isize - 1 } else { ((g.area.h() / g.height) as isize - 1) * columns }.max(1);
         let focus = t.focus.map_or(-1, |f| f as isize);
         if control {
             let used = match (key, shift) {
@@ -462,6 +476,8 @@ impl Window {
                 (VK_1, true) => self.set_view(256),
                 (VK_2, true) => self.set_view(176),
                 (VK_3, true) => self.set_view(96),
+                (VK_4, true) => self.set_view(crate::paint::SMALL),
+                (VK_5, true) => self.set_view(crate::paint::LIST),
                 (VK_6, true) => self.set_view(0),
                 (VK_7, true) => self.set_view(-1),
                 (VK_8, true) => self.set_view(crate::paint::GALLERY),
@@ -508,6 +524,23 @@ impl Window {
                     y += if key == VK_UP { -crate::paint::GROUP_HEAD } else { crate::paint::GROUP_HEAD };
                 }
                 self.move_to(to)
+            }
+            VK_UP if self.tab().list() => self.move_to((focus - 1).max(0)),
+            VK_DOWN if self.tab().list() => self.move_to((focus + 1).min(count - 1)),
+            // To the next column, and from beside a shorter last one to its end.
+            VK_LEFT | VK_RIGHT if self.tab().list() => {
+                let rows = self.grid(self.tab()).rows as isize;
+                self.move_to(if focus < 0 {
+                    0
+                } else if key == VK_LEFT {
+                    if focus < rows { focus } else { focus - rows }
+                } else if focus + rows < count {
+                    focus + rows
+                } else if focus / rows < (count - 1) / rows {
+                    count - 1
+                } else {
+                    focus
+                })
             }
             VK_UP | VK_DOWN if self.tab().gallery() => {
                 self.pdf_turn(if key == VK_UP { -1 } else { 1 });
@@ -556,7 +589,8 @@ impl Window {
     fn menu_key(&mut self) {
         let t = self.tab();
         let g = self.grid(t);
-        let on = t.focus.filter(|_| t.chosen() > 0);
+        // With everything selected no single file need have the focus: then the first selected one stands for them.
+        let on = t.focus.filter(|&f| t.items.get(f).is_some_and(|i| i.selected)).or_else(|| t.items.iter().position(|i| i.selected));
         let r = on.map_or(g.area, |f| g.place(t, f));
         let at = self.to_screen(dot(r.l + 60., (r.t + 20.).clamp(g.area.t, g.area.b)));
         self.files_menu(at, on.is_some());
@@ -564,9 +598,13 @@ impl Window {
 
     pub fn char(&mut self, unit: u16) {
         if let Some(which) = self.field {
-            if which == Which::Rename && unit >= 32 && "\\/:*?\"<>|".encode_utf16().any(|c| c == unit) {
-                self.say(tr("A name can't contain  \\ / : * ? \" < > |"), false);
-                return;
+            if which == Which::Rename && unit >= 32 {
+                // With several selected a star stands for the name each of them has.
+                let pattern = unit == '*' as u16 && self.tab().chosen() > 1;
+                self.bad_name = !pattern && "\\/:*?\"<>|".encode_utf16().any(|c| c == unit);
+                if self.bad_name {
+                    return self.redraw();
+                }
             }
             if self.field_mut().is_some_and(|f| f.char(unit)) && which == Which::Search {
                 self.search_changed();
@@ -574,10 +612,23 @@ impl Window {
             self.redraw();
             return;
         }
+        if self.ring.is_some() {
+            if unit <= 32 || self.sheet.is_some() {
+                return; // the space presses what has the ring
+            }
+            self.ring = None; // letters look for a file
+        }
         // A locked PDF stands large in front: what is typed can only be its password.
         if unit > 32 && self.locked() {
             self.focus(Some(Which::Key));
             self.pdf_key.char(unit);
+            self.redraw();
+            return;
+        }
+        // In the look at a font it is what the font shall write.
+        if unit > 32 && self.takes_sample() {
+            self.focus(Some(Which::Sample));
+            self.sample.char(unit);
             self.redraw();
             return;
         }
@@ -650,12 +701,13 @@ impl Window {
 
     pub fn press(&mut self, at: Dot, twice: bool) {
         unsafe { _ = SetFocus(Some(self.hwnd)) }
+        self.ring = None;
         self.hover(at);
         let hot = self.hot;
         self.pressed = at;
         (self.hold, self.single) = (Hold::None, false);
         let stays = match hot.hot {
-            Hot::RenameField | Hot::KeyField => true,
+            Hot::RenameField | Hot::KeyField | Hot::SampleField => true,
             Hot::Address => self.field == Some(Which::Address),
             Hot::Search | Hot::SearchClear => self.field == Some(Which::Search),
             Hot::Scope => true,
@@ -695,6 +747,21 @@ impl Window {
                     self.hold = Hold::Text;
                 }
             }
+            Hot::Axis => {
+                self.hold = Hold::Axis;
+                self.slide_font(hot.index, hot.area, at.x);
+            }
+            Hot::SampleField => {
+                if self.field != Some(Which::Sample) {
+                    self.focus(Some(Which::Sample));
+                }
+                self.sample.press(&self.canvas, at, down(VK_SHIFT));
+                if twice {
+                    self.sample.select_word();
+                } else {
+                    self.hold = Hold::Text;
+                }
+            }
             Hot::KeyField => {
                 if self.field != Some(Which::Key) {
                     self.focus(Some(Which::Key));
@@ -711,7 +778,7 @@ impl Window {
                     Some(Which::Address) => &mut self.address,
                     Some(Which::Search) => &mut self.search,
                     Some(Which::Rename) => &mut self.rename,
-                    Some(Which::Save) | Some(Which::Extra) | Some(Which::Key) | None => return,
+                    Some(Which::Save) | Some(Which::Extra) | Some(Which::Key) | Some(Which::Sample) | None => return,
                 };
                 field.press(canvas, at, down(VK_SHIFT));
                 if twice {
@@ -725,7 +792,7 @@ impl Window {
             Hot::PaneEdge => (self.hold, self.grab) = (Hold::Pane, at.x + self.pane_wide()),
             Hot::ColumnEdge => (self.hold, self.grab) = (Hold::Column, at.x + app().settings.columns[hot.index]),
             Hot::Scroll => {
-                (self.hold, self.grab, self.jumped) = (Hold::Scroll, if self.tab().gallery() { at.x } else { at.y }, false);
+                (self.hold, self.grab, self.jumped) = (Hold::Scroll, if self.tab().aside() { at.x } else { at.y }, false);
                 self.marquee.t = self.tab().scroll;
                 self.drag(at);
             }
@@ -791,7 +858,7 @@ impl Window {
         }
         if self.hold == Hold::Marquee {
             let t = self.tab();
-            let (x, y) = (at.x - g.area.l, at.y - g.area.t + t.scroll);
+            let (x, y) = if g.aside { (at.x - g.area.l + t.scroll, at.y - g.area.t) } else { (at.x - g.area.l, at.y - g.area.t + t.scroll) };
             self.before = if control || shift { t.items.iter().enumerate().filter(|(_, i)| i.selected).map(|(i, _)| i).collect() } else { Default::default() };
             self.marquee = rect(x, y, x, y);
         }
@@ -812,9 +879,11 @@ impl Window {
                     Some(Which::Save) => self.save_name.drag(canvas, at),
                     Some(Which::Extra) => self.extra_text.drag(canvas, at),
                     Some(Which::Key) => self.pdf_key.drag(canvas, at),
+                    Some(Which::Sample) => self.sample.drag(canvas, at),
                     None => {}
                 }
             }
+            Hold::Axis => self.slide_font(self.pressed_zone.index, self.pressed_zone.area, at.x),
             Hold::Place => {
                 if (at.y - self.grab).abs() > 6. || self.slot.is_some() {
                     self.slot = self.slot_at(at.y, false);
@@ -825,7 +894,7 @@ impl Window {
             Hold::Column => app().settings.columns[self.pressed_zone.index] = (self.grab - at.x).clamp(60., 400.),
             Hold::Scroll => {
                 let (start, room, size) = g.thumb();
-                let (room, all, now) = (room.max(1.), most.max(1.), if g.gallery { at.x } else { at.y });
+                let (room, all, now) = (room.max(1.), most.max(1.), if g.aside { at.x } else { at.y });
                 let thumb = start + room * self.marquee.t / all;
                 if !self.jumped {
                     self.jumped = true;
@@ -850,14 +919,14 @@ impl Window {
                 }
                 self.timer(T_MARQUEE, 16);
                 let t = self.tab_mut();
-                let over = (at.y - g.area.b + 12.).max(0.) - (g.area.t + 12. - at.y).max(0.);
+                let over = if g.aside { (at.x - g.area.r + 12.).max(0.) - (g.area.l + 12. - at.x).max(0.) } else { (at.y - g.area.b + 12.).max(0.) - (g.area.t + 12. - at.y).max(0.) };
                 if over != 0. {
                     t.scroll = (t.scroll + over * 0.4).clamp(0., most);
                     t.scroll_to = t.scroll;
                 }
                 let scroll = t.scroll;
-                self.marquee.r = at.x.clamp(g.area.l, g.area.r) - g.area.l;
-                self.marquee.b = at.y.clamp(g.area.t, g.area.b) - g.area.t + scroll;
+                self.marquee.r = at.x.clamp(g.area.l, g.area.r) - g.area.l + if g.aside { scroll } else { 0. };
+                self.marquee.b = at.y.clamp(g.area.t, g.area.b) - g.area.t + if g.aside { 0. } else { scroll };
                 self.select_in_marquee();
             }
             Hold::Tab => return self.drag_tab(at),
@@ -936,7 +1005,7 @@ impl Window {
         self.redraw();
     }
 
-    fn click(&mut self, z: Zone) {
+    pub(crate) fn click(&mut self, z: Zone) {
         match z.hot {
             Hot::TabClose => self.close_tab(z.index),
             Hot::TabAdd => self.add_tab("", true),
@@ -971,6 +1040,7 @@ impl Window {
             Hot::Tools => self.tools_menu(),
             Hot::Tool => self.tool_menu(z.index),
             Hot::More => self.more_menu(),
+            Hot::Places => self.places_menu(),
             Hot::Preview => self.toggle_preview(),
             Hot::Gear => self.toggle_sheet(),
             Hot::Info => self.toggle_details(),
@@ -980,6 +1050,9 @@ impl Window {
             Hot::Pick if z.index == 0 => self.pick_button(),
             Hot::Pick => self.answer_pick(None),
             Hot::Leaf => self.pdf_go(z.index),
+            Hot::Font => self.font_pressed(z.index),
+            Hot::Install => self.install_chosen(),
+            Hot::Setup => self.start_setup(),
             Hot::Seek => self.seek(self.mouse.x),
             Hot::Set => self.set(z.index),
             Hot::ViewList => self.set_view(0),
@@ -1003,15 +1076,7 @@ impl Window {
                     self.say(&trf("{} copied", &[&hex]), true);
                 }
             }
-            Hot::Place => {
-                let path = self.places[z.index].path.clone();
-                if self.places[z.index].tag.is_some() {
-                    self.go("");
-                    self.search.set(&path, false);
-                    return self.search_changed();
-                }
-                if path.starts_with(':') && !crate::bin::is(&path) && !crate::net::is(&path) && !crate::device::is(&path) { self.later(move |h| shell::open_file(h, &path)) } else { self.go(&path) }
-            }
+            Hot::Place => self.open_place(z.index),
             Hot::Column => {
                 let (v, by) = (self.tab().view, Sort::from(z.index as i32));
                 self.set_sort(by, if v.sort == by { !v.down } else { matches!(by, Sort::Modified | Sort::Size) }); // newest and largest first

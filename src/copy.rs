@@ -4,15 +4,23 @@
 use crate::base::*;
 use crate::words::tr;
 use crate::files::{FOLDER, LINK, each_entry};
+use crate::panel::Ticket;
 use crate::jobs::{Done, Job, Kind, Step};
 use std::collections::HashSet;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use windows::core::{BOOL, Result};
 use windows::Win32::Storage::FileSystem::*;
 
 /// Fewer than this and Windows is just as good.
 const LEAST: usize = 20;
+
+/// From this size on a file goes past Windows' memory, straight to the drive. With the usual way Windows says it is done
+/// while gigabytes still wait in memory: then the last percent takes as long as the drive needs for all of them, and so
+/// does stopping. The file arrives as "name.part" and gets its name once it is complete, so a drive that is pulled out
+/// never holds a broken film that looks whole.
+const LARGE: u64 = 256 << 20;
+const PART: &str = ".part";
 
 static COPIED: AtomicUsize = AtomicUsize::new(0);
 static ALL: AtomicUsize = AtomicUsize::new(0);
@@ -42,9 +50,11 @@ pub fn stop() {
 struct Plan {
     /// From and to, the outer ones first.
     folders: Vec<(String, String)>,
-    files: Vec<(String, String)>,
+    files: Vec<(String, String, u64)>,
     bytes: u64,
 }
+
+const CLOUD: u32 = FILE_ATTRIBUTE_OFFLINE.0 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 | FILE_ATTRIBUTE_RECALL_ON_OPEN.0;
 
 /// None: something in it is better left to Windows.
 fn plan(job: &Job) -> Option<Plan> {
@@ -57,8 +67,12 @@ fn plan(job: &Job) -> Option<Plan> {
             return None;
         }
         if a & FOLDER == 0 {
-            p.bytes += std::fs::metadata(path).ok()?.len();
-            p.files.push((path.clone(), to));
+            if a & CLOUD != 0 {
+                return None;
+            }
+            let size = std::fs::metadata(path).ok()?.len();
+            p.bytes += size;
+            p.files.push((path.clone(), to, size));
         } else {
             p.folders.push((path.clone(), to));
         }
@@ -68,30 +82,91 @@ fn plan(job: &Job) -> Option<Plan> {
         let (from, to) = p.folders[at].clone();
         let error = each_entry(&from, &mut buffer, |e| {
             let name = String::from_utf16_lossy(e.name);
-            plain &= e.attributes & (LINK | FILE_ATTRIBUTE_OFFLINE.0 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 | FILE_ATTRIBUTE_RECALL_ON_OPEN.0) == 0;
+            plain &= e.attributes & (LINK | CLOUD) == 0;
             let pair = (join(&from, &name), join(&to, &name));
             if e.attributes & FOLDER != 0 {
                 p.folders.push(pair);
             } else {
                 p.bytes += e.size;
-                p.files.push(pair);
+                p.files.push((pair.0, pair.1, e.size));
             }
             plain
         });
         plain &= error == 0;
         at += 1;
     }
-    (plain && p.files.len() >= LEAST).then_some(p)
+    let large = p.files.iter().any(|f| f.2 >= LARGE);
+    let some = if job.kind == Kind::Move { large && p.folders.is_empty() } else { large || p.files.len() >= LEAST };
+    (plain && some).then_some(p)
 }
 
-fn copy_one(from: &str, to: &str) -> Result<()> {
-    let how = COPYFILE2_EXTENDED_PARAMETERS { dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32, dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS, pfCancel: STOP.as_ptr() as *mut BOOL, ..Default::default() };
+/// Bytes written so far, and whether everybody waits. Only one copy runs at a time.
+static BYTES: AtomicU64 = AtomicU64::new(0);
+static WAIT: AtomicBool = AtomicBool::new(false);
+
+fn rest() {
+    while WAIT.load(Ordering::Relaxed) && STOP.load(Ordering::Relaxed) == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+}
+
+/// Windows calls this after every piece of a file.
+unsafe extern "system" fn piece(message: *const COPYFILE2_MESSAGE, _: *const std::ffi::c_void) -> COPYFILE2_MESSAGE_ACTION {
+    unsafe {
+        if (*message).Type == COPYFILE2_CALLBACK_CHUNK_FINISHED {
+            BYTES.fetch_add((*message).Info.ChunkFinished.uliChunkSize, Ordering::Relaxed);
+        }
+    }
+    rest();
+    if STOP.load(Ordering::Relaxed) != 0 { COPYFILE2_PROGRESS_CANCEL } else { COPYFILE2_PROGRESS_CONTINUE }
+}
+
+fn copy_as(from: &str, to: &str, how: COPYFILE_FLAGS) -> Result<()> {
+    let how = COPYFILE2_EXTENDED_PARAMETERS { pProgressRoutine: Some(piece), dwSize: size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32, dwCopyFlags: COPY_FILE_FAIL_IF_EXISTS | how, pfCancel: STOP.as_ptr() as *mut BOOL, ..Default::default() };
     unsafe { CopyFile2(&long(from), &long(to), Some(&how)) }
 }
 
+fn copy_one(from: &str, to: &str, size: u64) -> Result<()> {
+    if size < LARGE {
+        return copy_as(from, to, Default::default());
+    }
+    let part = free_name(parent(to), leaf(to), PART);
+    let before = BYTES.load(Ordering::Relaxed);
+    let mut done = copy_as(from, &part, COPY_FILE_NO_BUFFERING);
+    if done.is_err() && STOP.load(Ordering::Relaxed) == 0 && BYTES.load(Ordering::Relaxed) == before {
+        done = copy_as(from, &part, Default::default()); // some drives and networks know only the usual way
+    }
+    unsafe {
+        // Nothing with that name is written over, should it have come up meanwhile.
+        done = done.and_then(|_| MoveFileExW(&long(&part), &long(to), MOVEFILE_WRITE_THROUGH));
+        if done.is_err() && exists(&part) {
+            _ = DeleteFileW(&long(&part));
+        }
+    }
+    done
+}
+
+fn volume(path: &str) -> String {
+    let mut out = [0u16; 300];
+    unsafe { _ = GetVolumePathNameW(&windows::core::HSTRING::from(path), &mut out) }
+    key(&text(&out))
+}
+
+/// The copy is whole: now the place it came from is cleared. Else both would stay, so the copy goes again.
+fn clear(from: &str, to: &str, size: u64) -> bool {
+    let whole = std::fs::metadata(long(to).to_string_lossy()).is_ok_and(|m| m.len() == size);
+    let gone = whole && unsafe { DeleteFileW(&long(from)) }.is_ok();
+    if !gone && exists(from) {
+        unsafe { _ = DeleteFileW(&long(to)) }
+    }
+    gone
+}
+
 /// None: not a job for this, nothing was done. Else what was done, and the files that Windows should try, with their folders.
-pub fn fast(job: &Job) -> Option<(Done, Vec<(String, String)>)> {
-    if job.kind != Kind::Copy || job.paths.first().is_none_or(|p| same_path(parent(p), &job.folder)) {
+/// With a ticket the progress shows in Kept's small window, else in the bar at the foot.
+pub fn fast(job: &Job, ticket: Option<&Ticket>) -> Option<(Done, Vec<(String, String)>)> {
+    let moves = job.kind == Kind::Move && ticket.is_some() && job.paths.iter().all(|p| volume(p) != volume(&job.folder));
+    if job.kind != Kind::Copy && !moves || job.paths.first().is_none_or(|p| same_path(parent(p), &job.folder)) {
         return None;
     }
     let plan = plan(job)?;
@@ -114,22 +189,41 @@ pub fn fast(job: &Job) -> Option<(Done, Vec<(String, String)>)> {
         }
     }
     COPIED.store(0, Ordering::Relaxed);
-    ALL.store(plan.files.len(), Ordering::Relaxed);
+    BYTES.store(0, Ordering::Relaxed);
+    WAIT.store(false, Ordering::Relaxed);
+    if ticket.is_none() {
+        ALL.store(plan.files.len(), Ordering::Relaxed);
+    }
     // Large files fill the disk's time by themselves.
-    let threads = if plan.bytes / plan.files.len() as u64 > 4 << 20 { 2 } else { 8 };
-    let (next, failed) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let each = plan.bytes / plan.files.len() as u64;
+    let threads = if each >= LARGE { 1 } else if each > 4 << 20 { 2 } else { 8 };
+    let (next, failed, busy) = (AtomicUsize::new(0), Mutex::new(Vec::new()), AtomicUsize::new(threads));
     if !done.stopped {
         std::thread::scope(|s| {
             for _ in 0..threads {
                 s.spawn(|| {
                     while STOP.load(Ordering::Relaxed) == 0 {
-                        let Some((from, to)) = plan.files.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
-                        if copy_one(from, to).is_err() {
+                        let Some((from, to, size)) = plan.files.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+                        if copy_one(from, to, *size).is_err() || moves && !clear(from, to, *size) {
                             failed.lock().unwrap().push((from.clone(), parent(to).to_string()));
                         }
                         COPIED.fetch_add(1, Ordering::Relaxed);
+                        rest();
                     }
+                    busy.fetch_sub(1, Ordering::Relaxed);
                 });
+            }
+            while let Some(t) = ticket.filter(|_| busy.load(Ordering::Relaxed) > 0) {
+                if t.stopped() {
+                    stop();
+                }
+                WAIT.store(t.paused(), Ordering::Relaxed);
+                if let Some((from, ..)) = plan.files.get(next.load(Ordering::Relaxed).saturating_sub(1)) {
+                    t.now(leaf(from));
+                }
+                t.at((0, 0), (BYTES.load(Ordering::Relaxed).min(plan.bytes), plan.bytes), (COPIED.load(Ordering::Relaxed) as u64, plan.files.len() as u64));
+                t.pump();
+                std::thread::sleep(std::time::Duration::from_millis(15));
             }
         });
     }
@@ -142,7 +236,7 @@ pub fn fast(job: &Job) -> Option<(Done, Vec<(String, String)>)> {
     for path in &job.paths {
         let to = join(&job.folder, leaf(path));
         if exists(&to) && !failed.iter().any(|(f, _)| f == path) {
-            done.undo.push(Step::Remove { path: to.clone() });
+            done.undo.push(if moves { Step::MoveBack { path: to.clone(), folder: parent(path).into(), name: leaf(path).into() } } else { Step::Remove { path: to.clone() } });
             done.made.push(to);
         }
     }

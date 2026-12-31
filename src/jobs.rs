@@ -44,6 +44,14 @@ pub enum Kind {
 pub struct Bin(usize);
 unsafe impl Send for Bin {}
 unsafe impl Sync for Bin {}
+impl Bin {
+    pub fn of(place: usize) -> Bin {
+        Bin(place)
+    }
+    pub fn place(&self) -> *const ITEMIDLIST {
+        self.0 as *const ITEMIDLIST
+    }
+}
 impl Drop for Bin {
     fn drop(&mut self) {
         unsafe { CoTaskMemFree(Some(self.0 as *const _)) }
@@ -104,7 +112,7 @@ struct Notes {
     there: HashSet<String>,
 }
 
-fn path_of(item: Ref<IShellItem>) -> String {
+pub fn path_of(item: Ref<IShellItem>) -> String {
     item.as_ref().map_or(String::new(), |i| unsafe { i.GetDisplayName(SIGDN_FILESYSPATH) }.map_or(String::new(), owned))
 }
 
@@ -248,7 +256,10 @@ pub fn run(job: Job) -> Done {
         _ if beyond(&job.folder) || job.paths.first().is_some_and(|p| beyond(p)) => return elsewhere(job),
         _ => {}
     }
-    let Some((mut done, left)) = crate::copy::fast(&job) else { return run_with_windows(job) };
+    if !job.quiet && crate::panel::there() {
+        return ours(job);
+    }
+    let Some((mut done, left)) = crate::copy::fast(&job, None) else { return run_with_windows(job) };
     // Windows tries the ones that failed. It can say why, wait for a file that is in use, or ask for an administrator.
     let mut folders: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     left.into_iter().for_each(|(path, folder)| folders.entry(folder).or_default().push(path));
@@ -267,7 +278,27 @@ pub fn run(job: Job) -> Done {
     done
 }
 
-/// The way Windows does it, with its own questions and progress.
+/// With Kept's own window for progress and questions.
+fn ours(job: Job) -> Done {
+    let ticket = Arc::new(crate::panel::begin(crate::work::title(&job)));
+    let Some((mut done, left)) = crate::copy::fast(&job, Some(&ticket)) else { return crate::work::run_with(job, &ticket) };
+    let mut folders: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    left.into_iter().for_each(|(path, folder)| folders.entry(folder).or_default().push(path));
+    for (folder, paths) in folders {
+        if ticket.stopped() {
+            break;
+        }
+        let more = crate::work::run_with(Job { kind: done.job.kind, window: job.window, paths, folder: folder.clone(), ..Default::default() }, &ticket);
+        done.stopped |= more.stopped;
+        if same_path(&folder, &done.job.folder) {
+            done.made.extend(more.made);
+            done.undo.extend(more.undo);
+        }
+    }
+    done
+}
+
+/// The way Windows does it, with its own questions and progress. For the tests, where nobody sees a window.
 pub fn run_with_windows(job: Job) -> Done {
     let notes = Arc::new(Mutex::new(Notes { asked: job.paths.iter().map(|p| key(p)).collect(), ..Default::default() }));
     let result = work(&job, &notes);

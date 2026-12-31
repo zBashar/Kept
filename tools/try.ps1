@@ -180,6 +180,35 @@ Keys "zz l" 1500; Keys " " 6000; Shot "layout-look"; Keys "{ESC}" 1500; Shot "la
 Keys "{HOME}" 500; Keys "^+8" 3500; Shot "gallery"; Keys "{RIGHT}" 3000; Shot "gallery-next"; Keys "{END}" 5000; Shot "gallery-end"
 Check (@(Get-Content $set | Where-Object { $_ -match '^folder=.*real\t-2\t' }).Count -eq 1) "the gallery is remembered for the folder"
 Keys "^+6" 1500; Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the real files: $($p.MainWindowTitle)"
+# Numbered files: a search counts them as the folder does, 1, 2, 3 and not 1, 10, 11. The views of names with small signs,
+# the message at a name that cannot be, and what the large look says of a file and of a folder.
+New-Item -ItemType Directory -Force c:\counts, c:\counts\Sketches | Out-Null; foreach ($i in 1..90) { [IO.File]::WriteAllText("c:\counts\Frame $i.txt", "x" * $i) }; foreach ($i in 1..3) { [IO.File]::WriteAllText("c:\counts\Sketches\part $i.txt", "words") }
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$isFile = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::ListItem)
+function Names($like) { @([Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle).FindAll([Windows.Automation.TreeScope]::Descendants, $isFile) | ForEach-Object { $_.Current.Name } | Where-Object { $_ -like $like }) }
+Keys "^l"; Keys "c:\counts{ENTER}" 2500; Keys "^f"; Keys "frame" 2500; Shot "counts-search"; $n = Names "Frame*"
+Check (($n[0..11] -join ",") -eq ((1..12 | ForEach-Object { "Frame $_.txt" }) -join ",")) "a search counts as the folder does: $($n[0..11] -join ', ')"; Keys "{ESC}" 1000
+# More than the first sixty that come at once, in a folder below: 7, 8 and 9 stand before 10 there too.
+New-Item -ItemType Directory -Force c:\counts\Cups | Out-Null; foreach ($i in 1..600) { [IO.File]::WriteAllText("c:\counts\Cups\Dune cup $i.txt", "x" * ($i % 13)) }; Start-Sleep 2
+Keys "^f"; Keys "dune cup" 3000; Shot "counts-many"; $n = @(Names "Dune cup*"); $last = [Math]::Min($n.Count, 18) - 1
+Check ($last -ge 9 -and ($n[0..$last] -join ",") -eq ((1..($last + 1) | ForEach-Object { "Dune cup $_.txt" }) -join ",")) "and it does so with 600 files in a folder below: $($n[0..$last] -join ', ')"; Keys "{ESC}" 1000
+Remove-Item -Recurse -Force c:\counts\Cups; Start-Sleep 1
+Keys "^+4" 1500; Shot "view-small"; $n = Names "Frame*"; Check ($n.Count -gt 40) "small icons stand in several columns ($($n.Count) in sight)"
+Keys "^+5" 1500; Shot "view-list"; $n = Names "Frame*"; Check ($n.Count -gt 30) "the list goes down and then across ($($n.Count) in sight)"
+Keys "{HOME}{DOWN}{DOWN}" 500; Keys "{RIGHT}" 800; Shot "view-list-right"; Keys "{END}" 1500; Shot "view-list-end"; Check (@(Names "Frame 90*").Count -eq 1) "the End key goes to the last column"
+DragTo 760 640 420 330; Shot "view-list-marquee"; LetGo 300
+Keys "{HOME}{DOWN}{DOWN}" 800; Keys "{F2}" 500; Keys "Take"; Keys "?" 500; Shot "name-bad"; Keys " one" 500; Shot "name-good"; Keys "{ENTER}" 1500; Check (Test-Path "c:\counts\Take one.txt") "a letter that no name can have is left out"
+Keys "^+6" 1000; Keys "sketches" 1200; Keys " " 2500; Shot "look-folder"; Keys "{ESC}" 1200; Keys "frame 1" 1200; Keys " " 2000; Shot "look-one-byte"; Keys "{ESC}" 1200
+RightClick 400 197 3000; Shot "menu-folder"; Keys "{ESC}" 500; Keys "{ESC}" 500; Keys "sketches" 1200; Keys "{ENTER}" 2000; RightClick 500 520 3000; Shot "menu-empty"; Keys "{ESC}" 500; Keys "{ESC}" 500; Keys "%{LEFT}" 1500
+Click 410 122 800; Shot "menu-sort-or-view"; Keys "{ESC}" 500
+Keys "%{LEFT}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "back from the numbered files: $($p.MainWindowTitle)"
+# The Tab key goes through the parts of the window with a ring, and in the settings it reaches every switch.
+Keys "poster 1" 1000; foreach ($i in 1..8) { Keys "{TAB}" 500; Shot "tab-$i" }; Keys "{TAB}" 500
+foreach ($i in 1..2) { Keys "+{TAB}" 300 }; Keys "{DOWN}{DOWN}" 500; Shot "tab-place"; Keys "{ENTER}" 2500; $p.Refresh(); $where = $p.MainWindowTitle; Keys "%{LEFT}" 2000; Check ($where -notlike "Work*") "Tab and the arrows reach a folder at the side, and Enter opens it ($where)"
+Keys "{ESC}" 500; Keys "poster 1" 1000; Keys "^," 1500; Keys "{TAB}" 500; Shot "tab-pages"; Keys "{RIGHT}" 300; Keys " " 1200; Keys "{TAB}" 500; Shot "tab-switch"
+$was = @(Get-Content $set | Where-Object { $_ -like "hidden=*" }); Keys " " 1200; $now = @(Get-Content $set | Where-Object { $_ -like "hidden=*" }); Keys " " 1200; $then = @(Get-Content $set | Where-Object { $_ -like "hidden=*" })
+Check ("$was" -ne "$now" -and "$then" -eq "$was") "Tab, the arrows and the space reach a switch in the settings ($was, $now, $then)"
+Keys "+{TAB}" 300; Keys "{HOME}" 300; Keys " " 1000; Keys "{TAB}" 400; Shot "tab-styles"; Keys "{DOWN}" 400; Shot "tab-styles-down"; foreach ($i in 1..4) { Keys "{TAB}" 500 }; Shot "tab-wheel"; foreach ($i in 1..4) { Keys "{TAB}" 500 }; Shot "tab-far"; Keys "{ESC}" 1500
 Keys "^f"; Keys "poster" 2000; Shot "search"; Keys "{ESC}" 800
 Keys "^t" 2000; Shot "pc"
 Keys "^l"; Keys "c:\windows{ENTER}" 2500; $p.Refresh(); Check ($p.MainWindowTitle -ceq "Windows - Kept") "an address can be typed: $($p.MainWindowTitle)"
@@ -262,6 +291,14 @@ Keys "{ESC}"; Keys "zz t" 1500; Keys " " 4000; Shot "look-sound"; Keys "{ESC}" 1
 Keys "zw v" 1500; Keys " " 9000; Shot "look-voice"; "the voice message said: " + ((Get-Content "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue) -join " | "); Keys "{ESC}" 1500
 $p.Refresh(); Check (-not $p.HasExited) "a voice message (Opus) in the big preview does no harm"
 Keys "{ESC}"; Keys "poster 3" 800
+# A tool is installed while the window is open: its button is there as soon as the window is in front again. The settings
+# then say what is in them to a screen reader.
+$dune = "$env:LOCALAPPDATA\Kept\tools\dune.txt"; New-Item -ItemType Directory -Force (Split-Path $dune) | Out-Null
+Set-Content $dune "name=DUNE", "program=C:\Windows\notepad.exe", "button=Open DUNE|"
+$other = Start-Process notepad -PassThru; Start-Sleep 3; Stop-Process -Id $other.Id -ErrorAction SilentlyContinue; Start-Sleep 1; [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null; Start-Sleep 2; Shot "tool-came"
+Keys "^," 1500
+& pwsh -NoProfile -File "$PSScriptRoot\describe.ps1" ([long]$p.MainWindowHandle) -Sheet | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
+Remove-Item $dune; Keys "{ESC}" 1500
 # The settings behind the gear: the sheet opens beside the files, its pages turn, Esc closes it.
 Click 934 122 0; Burst "sheet-in" 14; Start-Sleep 1; Shot "settings"; Click 690 121 1200; Shot "settings-files"; Click 750 121 1200; Shot "settings-windows"; Click 815 121 1200; Shot "settings-tools"; Click 870 121 1200; Shot "settings-about"
 # Under every page: the version and the button that looks for a newer one, which says how it went in its place.
@@ -271,7 +308,7 @@ $p.Refresh(); Check ($p.MainWindowTitle -eq "Work - Kept") "the settings open an
 RightClick 420 456 4000; Shot "filemenu"
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\menu.ps1" "$work\Poster 3.png" | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
 # Its second level, by the keys: first Kept's own, then those that Windows fills only when they open.
-Keys "{DOWN}" 300; Keys "{RIGHT}" 800; Shot "filemenu-convert"; Check ([W]::Menus() -eq 2) "the keys open the menu below a line ($([W]::Menus()))"; Keys "{ESC}" 500
+Keys "{DOWN}{DOWN}" 300; Keys "{RIGHT}" 800; Shot "filemenu-convert"; Check ([W]::Menus() -eq 2) "the keys open the menu below a line ($([W]::Menus()))"; Keys "{ESC}" 500
 Keys "h" 2500; Shot "filemenu-openwith"; "levels after Open with: $([W]::Menus())"; Keys "{LEFT}" 500; Keys "n" 2500; Shot "filemenu-sendto"; "levels after Send to: $([W]::Menus())"; Keys "{ESC}" 500; Keys "{ESC}" 500; Keys "{ESC}" 500
 $p.CloseMainWindow() | Out-Null; Start-Sleep 2
 
@@ -498,6 +535,7 @@ Set-Content "$work\chosen in kept.txt" "this came through Kept"
 $eye = "$env:TEMP\kept-seen.txt"; Copy-Item (Join-Path (Split-Path $Exe) "tests.exe") "$env:TEMP\looks-on.exe"
 $looks = Start-Process "$env:TEMP\looks-on.exe" "seen `"$eye`" #32770" -PassThru -WindowStyle Hidden
 function Small { $h = [St]::GetForegroundWindow(); $r = New-Object St+RECT; [St]::GetWindowRect($h, [ref]$r) | Out-Null; $t = New-Object Text.StringBuilder 300; [St]::GetWindowText($h, $t, 300) | Out-Null; "$t" -like "* - Kept" -and ($r.Right - $r.Left) -le 980 -and ($r.Bottom - $r.Top) -le 660 -and $r.Left -gt 0 -and $r.Top -gt 0 }
+function Placed { $r = New-Object St+RECT; [St]::GetWindowRect([St]::GetForegroundWindow(), [ref]$r) | Out-Null; @($r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top)) }
 $env:KEPT_TRACE = "1"
 $k = Start-Process $Exe "`"$work`"" -PassThru; Start-Sleep 4
 # A program with options of its own in the window (Notepad has "Encoding" and kinds of file): Kept shows them in its
@@ -508,7 +546,7 @@ Keys "saved through Kept" 500; Keys "^s" 3000; foreach ($n in 1..25) { if (Small
 Check (Small) "a window with the program's own options goes through Kept too"
 Keys "^a" 300; Keys "own options.txt" 500; Keys "^l" 800; Keys "$work" 500; Keys "{ENTER}" 2500
 # The list under "Encoding" opens as a menu: the line after the first is UTF-16 LE.
-Click 480 563 1500; Shot "pick-own-list"; Keys "{HOME}{DOWN}{ENTER}" 1500
+$at = Placed; Click ($at[0] + 448) ($at[1] + $at[3] - 107) 1500; Shot "pick-own-list"; Keys "{HOME}{DOWN}{ENTER}" 1500
 Shot "pick-own-chosen"; Keys "^s" 5000; Shot "pick-own-saved"
 $bytes = if (Test-Path "$work\own options.txt") { [IO.File]::ReadAllBytes("$work\own options.txt") } else { @() }
 "OWN saved: $($bytes.Count) bytes, begins $(($bytes | Select-Object -First 4 | ForEach-Object { $_.ToString('X2') }) -join ' ')"
@@ -617,6 +655,14 @@ Remove-Item $asked -ErrorAction SilentlyContinue
 Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`"" | Out-Null; Start-Sleep 4; foreach ($n in 1..25) { if (Small) { break }; Start-Sleep 1 }; Start-Sleep 2
 "BEGINS AGAIN $(Begins)"
 Check ((Begins) -like "*begins in ?C:\Beside the file?*") "the next time, the same program begins where it saved last"
+# Its size: roomy, never the one another program squeezed it into, and the one somebody pulls it to.
+function Next-One { Keys "{ESC}" 2000; Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force; Remove-Item $asked -ErrorAction SilentlyContinue; Start-Process (Join-Path (Split-Path $Exe) "tests.exe") "asks `"$asked`"" | Out-Null; Start-Sleep 4; foreach ($n in 1..25) { if (Small) { break }; Start-Sleep 1 }; Start-Sleep 2; Placed }
+$roomy = Placed; Check ($roomy[2] -ge 900 -and $roomy[3] -ge 600) "it opens roomy: $($roomy -join ', ')"
+[W]::MoveWindow([St]::GetForegroundWindow(), 30, 30, 600, 500, $true) | Out-Null; Start-Sleep 1; $now = Placed; $again = Next-One
+Check ($now[2] -eq 600 -and $again[2] -eq $roomy[2] -and $again[3] -eq $roomy[3]) "squeezed by another program to $($now -join ', '), the next one is roomy again: $($again -join ', ')"
+$l = Placed; DragTo ($l[0] + $l[2] - 3) ($l[1] + $l[3] - 3) ($l[0] + $l[2] - 163) ($l[1] + $l[3] - 83); LetGo 1000; $given = Placed; Shot "pick-pulled"; $again = Next-One
+Check ($given[2] -lt $l[2] - 100 -and $again[2] -eq $given[2] -and $again[3] -eq $given[3]) "pulled by hand to $($given -join ', '), the next one has that size: $($again -join ', ')"
+$l = Placed; DragTo ($l[0] + $l[2] - 3) ($l[1] + $l[3] - 3) ($l[0] + $l[2] + 157) ($l[1] + $l[3] + 77); LetGo 1000
 Keys "{ESC}" 2000; Get-Process tests -ErrorAction SilentlyContinue | Stop-Process -Force
 # A browser has plain windows: Kept comes for saving a page and for choosing a file to send.
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -664,7 +710,7 @@ $flashed = @(Get-Content $eye | Where-Object { $_ -match "SHOWS (\d+)x(\d+)" -an
 $there = "$work\Fresh\saved here\named in kept.html"; Set-Content $there "the work of someone"; $was = (Get-FileHash $there).Hash
 Front $bw; Keys "^s" 7000; Keys "^a" 300; Keys "named in kept" 500; Keys "^l" 800; Keys "$work\Fresh\saved here" 500; Keys "{ENTER}" 2500; Keys "^s" 3000
 # On a busy PC Windows takes up to nine seconds for its first question.
-foreach ($n in 1..30) { if ([St]::FindWindow("#32770", "Confirm Save As") -ne [IntPtr]::Zero) { break }; "waiting for the question"; Start-Sleep 1 }; Start-Sleep 2; Shot "save-replace"
+foreach ($n in 1..30) { $q = [St]::FindWindow("#32770", "Confirm Save As"); if ($q -ne [IntPtr]::Zero -and [St]::IsWindowVisible($q)) { break }; "waiting for the question"; Start-Sleep 1 }; Start-Sleep 2; Shot "save-replace"
 $front = [St]::FindWindow("#32770", "Confirm Save As"); $place = New-Object St+RECT; [St]::GetWindowRect($front, [ref]$place) | Out-Null
 Check ($front -ne [IntPtr]::Zero -and [St]::IsWindowVisible($front) -and $place.Left -gt -100 -and $place.Top -gt -100) "the question whether to replace shows on the screen, at $($place.Left), $($place.Top)"
 Check ([St]::GetForegroundWindow() -eq $front) "and it has the keyboard, so Y, N and Esc answer it"

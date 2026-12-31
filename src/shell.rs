@@ -1,6 +1,7 @@
 //! The parts of Windows that other programs plug into: the clipboard, the right-click menu, opening files.
 use crate::base::*;
 use crate::entries::{self, About, Entry};
+use crate::words::{tr, trf};
 use std::cell::RefCell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::*;
@@ -157,7 +158,8 @@ pub fn put_text(value: &str) -> bool {
 
 pub fn clipboard_text() -> String {
     unsafe {
-        if OpenClipboard(None).is_err() {
+        // Another program may be looking into it for a moment, such as Windows' own history of what was copied.
+        if !(0..10).any(|n| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(5 * n)); false }) {
             return String::new();
         }
         let mut out = String::new();
@@ -196,7 +198,76 @@ pub fn open_file(window: HWND, path: &str) {
     open_with(Some(window), None, path, "", parent(path));
 }
 
+/// What is known about files, in Kept's own window. Drives, and what is not on this PC, Windows knows best.
 pub fn properties(window: HWND, paths: &[String]) {
+    use std::os::windows::fs::MetadataExt;
+    let plain = !paths.is_empty() && paths.iter().all(|p| p.len() > 3 && !beyond(p) && !p.starts_with("::") && !p.starts_with("shell:") && attributes(p).is_some());
+    if !plain {
+        return all_properties(window, paths);
+    }
+    let first = &paths[0];
+    let about = std::fs::symlink_metadata(long(first).to_string_lossy()).ok();
+    let day = |t: u64| if t == 0 { String::new() } else { date_text(t) };
+    let mut facts = vec![(tr("Size").to_string(), tr("Counting\u{2026}").to_string())];
+    let title = if paths.len() == 1 {
+        facts.insert(0, (tr("Type").into(), crate::files::type_name(leaf(first), is_folder(first)).into()));
+        facts.push((tr("Folder").into(), if crate::words::arabic() { format!("\u{200E}{}", parent(first)) } else { parent(first).into() }));
+        if let Some(m) = about {
+            facts.push((tr("Created").into(), day(m.creation_time())));
+            facts.push((tr("Modified").into(), day(m.last_write_time())));
+            let marks: Vec<&str> = [(1, "Read-only"), (2, "Hidden"), (4, "Part of Windows")].iter().filter(|b| m.file_attributes() & b.0 != 0).map(|b| tr(b.1)).collect();
+            if !marks.is_empty() {
+                facts.push((tr("Marks").into(), marks.join(if crate::words::arabic() { "\u{060C} " } else { ", " })));
+            }
+        }
+        leaf(first).to_string()
+    } else {
+        facts.push((tr("Folder").into(), parent(first).into()));
+        trf("{} items", &[&count_text(paths.len())])
+    };
+    let at = facts.iter().position(|f| f.0 == tr("Size")).unwrap_or(0);
+    let question = crate::panel::Question { title, facts, buttons: vec![tr("Close").into(), tr("All details in Windows").into()], ..Default::default() };
+    let (home, all) = (Win::of(window), paths.to_vec());
+    let id = crate::panel::ask_then(question, move |button, _| {
+        if button == 1 {
+            all_properties(home.hwnd(), &all);
+        }
+    });
+    let paths = paths.to_vec();
+    std::thread::spawn(move || {
+        let (mut bytes, mut files, mut folders, mut said) = (0u64, 0usize, 0usize, ticks());
+        let mut left: Vec<String> = Vec::new();
+        for p in &paths {
+            if is_folder(p) {
+                folders += 1;
+                left.push(p.clone());
+            } else {
+                files += 1;
+                bytes += std::fs::symlink_metadata(long(p).to_string_lossy()).map_or(0, |m| m.len());
+            }
+        }
+        let whole = left.is_empty();
+        let words = |bytes: u64, files: usize, folders: usize| {
+            let size = if bytes < 1024 { size_text(bytes) } else { trf("{} ({} bytes)", &[&size_text(bytes), &count_text(bytes as usize)]) };
+            if whole { size } else { format!("{size}\n{}", trf("Files: {}, folders: {}", &[&count_text(files), &count_text(folders)])) }
+        };
+        // The folder itself is not one of those in it.
+        folders = folders.saturating_sub((paths.len() == 1) as usize);
+        let whole = crate::files::weigh(left, |b, f, d| {
+            if ticks() - said > 200 {
+                said = ticks();
+                return crate::panel::learn(id, at, words(bytes + b, files + f, folders + d));
+            }
+            true
+        });
+        if let Some((b, f, d)) = whole {
+            crate::panel::learn(id, at, words(bytes + b, files + f, folders + d));
+        }
+    });
+}
+
+/// The window of Windows itself, with everything other programs add to it.
+fn all_properties(window: HWND, paths: &[String]) {
     unsafe {
         match paths {
             [one] => _ = SHObjectProperties(Some(window), SHOP_FILEPATH, &h(one), None),
@@ -340,6 +411,8 @@ pub struct Line {
     pub text: String,
     pub checked: bool,
     pub off: bool,
+    /// What a double click does.
+    pub strong: bool,
     pub below: Vec<Line>,
     /// The name of one of our tools, whose logo stands in front.
     pub logo: String,
