@@ -674,6 +674,8 @@ $bw = 0; foreach ($try in 1..15) { $bw = (Get-Process msedge -ErrorAction Silent
 [W]::MoveWindow($bw, 20, 10, 985, 690, $true) | Out-Null
 foreach ($try in 1..5) { Front $bw; Start-Sleep 1; if ([St]::GetForegroundWindow() -eq $bw) { break } }
 "BROWSER window $bw, in front: $([St]::GetForegroundWindow() -eq $bw)"
+# And until the page itself is there: its name is in the title then.
+foreach ($n in 1..60) { if ((Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq $bw } | Select-Object -First 1).MainWindowTitle -like "*Kept*") { break }; Start-Sleep 1 }; "the page took $n s"; Start-Sleep 1
 # Choosing a file to send.
 Click 75 114 8000
 # The first click may only wake the browser.
