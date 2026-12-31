@@ -400,9 +400,9 @@ pub fn run() {
             WaitForSingleObject(process, 10000);
             _ = CloseHandle(process);
         }
-        let one = CreateMutexW(None, true, w!("Kept.One"));
+        let one = CreateMutexW(None, true, w!("Kept.One")).ok();
         // A copy that was just ended from outside can take a moment to be gone: then this one takes its place.
-        if GetLastError() == ERROR_ALREADY_EXISTS && !one.is_ok_and(taken_over) {
+        if GetLastError() == ERROR_ALREADY_EXISTS && !one.is_some_and(taken_over) {
             if wait {
                 return;
             }
@@ -511,6 +511,11 @@ pub fn run() {
         while GetMessageW(&mut m, None, 0, 0).0 > 0 {
             _ = TranslateMessage(&m);
             DispatchMessageW(&m);
+        }
+        // Writing the list of names can take a moment. Who opens Kept again meanwhile does not wait for it.
+        if let Some(one) = one {
+            _ = DestroyWindow(hidden);
+            _ = ReleaseMutex(one);
         }
         index::finish();
         _ = TerminateProcess(GetCurrentProcess(), 0); // a thumbnail or a sleeping network drive must not keep it alive
