@@ -8,7 +8,7 @@
 #![allow(non_upper_case_globals)] // the names Windows gave its numbers
 
 use crate::look::*;
-use crate::app::WM_SCROLLTO;
+use crate::app::{WM_PRESS, WM_SCROLLTO};
 use crate::window::*;
 use crate::words::{arabic, tr};
 use std::collections::HashMap;
@@ -52,6 +52,34 @@ pub struct Described {
     pub fits: f64,
     /// The lines, when the window is a menu.
     pub lines: Vec<MenuLine>,
+    /// What the open settings are made of, in the order it is read.
+    pub parts: Vec<(Part, RECT)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// One of the pages.
+    Page,
+    Switch,
+    /// One of several.
+    Option,
+    Button,
+    /// Words only.
+    Words,
+}
+
+/// One part of the settings.
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub id: usize,
+    pub kind: Kind,
+    pub name: String,
+    /// What it does, or the setting it belongs to.
+    pub about: String,
+    pub on: bool,
+    pub area: Rect,
+    /// It is not scrolled out of sight.
+    pub seen: bool,
 }
 
 #[derive(Clone, Default)]
@@ -133,6 +161,13 @@ impl Window {
             d.areas.push((Area::Card, px(card)));
             return d;
         }
+        // The settings lie over the right side: nothing behind them is said to be there.
+        let sheet = self.sheet.as_ref().filter(|_| !self.sheet_out).map(|_| self.sheet_place());
+        let whole = px;
+        let px = |r: Rect| {
+            let r = if let Some(s) = sheet.filter(|s| r.b > s.t && r.r > s.l) { rect(r.l, r.t, s.l.max(r.l), r.b) } else { r };
+            whole(r)
+        };
         let (t, bottom, top) = (self.tab(), h - self.foot(), self.top());
         let g = self.grid(t);
         d.areas.push((Area::Tabs, px(rect(0., 0., w, TITLE))));
@@ -146,10 +181,10 @@ impl Window {
             d.areas.push((Area::Preview, px(rect(w - 8. - self.pane_wide(), top, w - 8., bottom))));
         }
         d.areas.push((Area::Status, px(rect(0., bottom, w, h))));
-        if self.sheet.is_some()
-            && let Some(z) = self.zones.borrow().iter().find(|z| z.hot == Hot::Sheet)
-        {
-            d.areas.push((Area::Settings, px(z.area)));
+        d.areas.retain(|a| a.1.right > a.1.left);
+        if let Some(s) = sheet {
+            d.areas.push((Area::Settings, whole(s)));
+            d.parts = self.parts.borrow().iter().map(|p| (p.clone(), whole(p.area))).collect();
         }
 
         let first = g.range(t).0;
@@ -159,7 +194,7 @@ impl Window {
                 break;
             }
             let seen = rect(r.l.max(g.area.l), r.t.max(g.area.t), r.r.min(g.area.r), r.b.min(g.area.b));
-            if seen.w() > 0. && seen.h() > 0. {
+            if seen.w() > 0. && seen.h() > 0. && sheet.is_none_or(|s| r.l < s.l - 20.) {
                 d.rows.push((i, px(seen), t.items[i].name.clone()));
             }
         }
@@ -168,6 +203,14 @@ impl Window {
         d.scrolled = if more > 0. { (t.scroll / more * 100.).clamp(0., 100.) as f64 } else { -1. }; // -1 is how "does not scroll" is said
         d.fits = if g.all > 0. { (g.seen() / g.all * 100.).clamp(0., 100.) as f64 } else { 100. };
         d
+    }
+
+    /// A screen reader pressed a part of the settings. Only what is there now can be pressed.
+    pub fn press_part(&mut self, id: usize) {
+        if self.sheet.is_some() && !self.sheet_out && self.parts.borrow().iter().any(|p| p.id == id && p.kind != Kind::Words) {
+            self.set(id);
+            self.redraw();
+        }
     }
 
     /// Notes where things are, for whoever asks next.
@@ -217,10 +260,12 @@ enum What {
     Row(usize),
     /// A line of a menu.
     Line(usize),
+    /// A part of the settings, by its number.
+    Part(usize),
 }
 
 /// Asked on any thread, so it knows the window only by its number and never touches it.
-#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot, IScrollProvider)]
+#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot, IScrollProvider, IInvokeProvider, IToggleProvider, ISelectionItemProvider)]
 struct Piece {
     window: isize,
     what: What,
@@ -259,6 +304,7 @@ impl Piece {
             What::Area(a) => d.areas.iter().find(|x| x.0 == a).map(|x| x.1),
             What::Row(i) => d.rows.iter().find(|x| x.0 == i).map(|x| x.1),
             What::Line(i) => d.lines.iter().find(|x| x.index == i).map(|x| x.place),
+            What::Part(i) => d.parts.iter().find(|x| x.0.id == i).map(|x| x.1),
         }
     }
 
@@ -277,6 +323,7 @@ impl Piece {
             })
             .to_string(),
             What::Line(_) => self.line().map(|l| l.name).unwrap_or_default(),
+            What::Part(_) => self.part().map(|p| p.name).unwrap_or_default(),
             What::Row(i) => self.known().ok().and_then(|d| d.rows.iter().find(|r| r.0 == i).map(|r| r.2.clone())).unwrap_or_default(),
         }
     }
@@ -284,6 +331,17 @@ impl Piece {
     fn line(&self) -> Option<MenuLine> {
         let What::Line(i) = self.what else { return None };
         self.known().ok()?.lines.iter().find(|l| l.index == i).cloned()
+    }
+
+    fn part(&self) -> Option<Part> {
+        let What::Part(i) = self.what else { return None };
+        self.known().ok()?.parts.iter().find(|p| p.0.id == i).map(|p| p.0.clone())
+    }
+
+    /// Presses a part of the settings, when the window gets to it.
+    fn press(&self) -> Result<()> {
+        let Some(p) = self.part().filter(|p| p.kind != Kind::Words) else { return Err(Error::from_hresult(HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32))) };
+        unsafe { PostMessageW(Some(self.hwnd()), WM_PRESS, WPARAM(p.id), LPARAM(0)) }
     }
 
     /// Asks the window to do it, when it gets to it.
@@ -315,6 +373,15 @@ impl IRawElementProviderSimple_Impl for Piece_Impl {
             let scroll: IScrollProvider = Piece::new(self.hwnd(), self.what).into();
             return scroll.cast();
         }
+        if let Some(part) = self.part() {
+            let piece = Piece::new(self.hwnd(), self.what);
+            match (part.kind, pattern) {
+                (Kind::Button, UIA_InvokePatternId) => return IInvokeProvider::from(piece).cast(),
+                (Kind::Switch, UIA_TogglePatternId) => return IToggleProvider::from(piece).cast(),
+                (Kind::Page | Kind::Option, UIA_SelectionItemPatternId) => return ISelectionItemProvider::from(piece).cast(),
+                _ => {}
+            }
+        }
         nothing()
     }
 
@@ -329,6 +396,13 @@ impl IRawElementProviderSimple_Impl for Piece_Impl {
             What::Area(Area::Status) => UIA_StatusBarControlTypeId,
             What::Area(_) => UIA_PaneControlTypeId,
             What::Row(_) => UIA_ListItemControlTypeId,
+            What::Part(_) => match self.part().map(|p| p.kind) {
+                Some(Kind::Page) => UIA_TabItemControlTypeId,
+                Some(Kind::Switch) => UIA_CheckBoxControlTypeId,
+                Some(Kind::Option) => UIA_RadioButtonControlTypeId,
+                Some(Kind::Button) => UIA_ButtonControlTypeId,
+                _ => UIA_TextControlTypeId,
+            },
         };
         Ok(match property {
             UIA_ControlTypePropertyId => VARIANT::from(kind.0),
@@ -336,6 +410,8 @@ impl IRawElementProviderSimple_Impl for Piece_Impl {
             UIA_IsEnabledPropertyId if matches!(self.what, What::Line(_)) => VARIANT::from(self.line().is_some_and(|l| l.on)),
             UIA_AcceleratorKeyPropertyId => VARIANT::from(BSTR::from(self.line().map(|l| l.keys).unwrap_or_default())),
             UIA_ItemStatusPropertyId => VARIANT::from(BSTR::from(self.line().map_or("", |l| if l.checked { tr("Chosen") } else if l.more { tr("Has more") } else { "" }))),
+            UIA_HelpTextPropertyId if matches!(self.what, What::Part(_)) => VARIANT::from(BSTR::from(self.part().map(|p| p.about).unwrap_or_default())),
+            UIA_IsOffscreenPropertyId if matches!(self.what, What::Part(_)) => VARIANT::from(!self.part().is_some_and(|p| p.seen)),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId | UIA_IsEnabledPropertyId => VARIANT::from(true),
             UIA_IsOffscreenPropertyId => VARIANT::from(self.known().is_ok_and(|d| self.place(&d).is_none())),
             UIA_IsKeyboardFocusablePropertyId => VARIANT::from(matches!(self.what, What::Row(_) | What::Line(_))),
@@ -369,7 +445,13 @@ impl IRawElementProviderFragment_Impl for Piece_Impl {
         let areas = || d.areas.iter().map(|a| What::Area(a.0)).collect::<Vec<_>>();
         let rows = || d.rows.iter().map(|r| What::Row(r.0)).collect::<Vec<_>>();
         let lines = || d.lines.iter().map(|l| What::Line(l.index)).collect::<Vec<_>>();
+        let parts = || d.parts.iter().map(|p| What::Part(p.0.id)).collect::<Vec<_>>();
         let to = match (self.what, direction) {
+            (What::Area(Area::Settings), NavigateDirection_FirstChild) => parts().first().copied(),
+            (What::Area(Area::Settings), NavigateDirection_LastChild) => parts().last().copied(),
+            (What::Part(_), NavigateDirection_Parent) => Some(What::Area(Area::Settings)),
+            (What::Part(_), NavigateDirection_NextSibling) => beside(parts(), true),
+            (What::Part(_), NavigateDirection_PreviousSibling) => beside(parts(), false),
             (What::Window, NavigateDirection_FirstChild) if !d.lines.is_empty() => lines().first().copied(),
             (What::Window, NavigateDirection_LastChild) if !d.lines.is_empty() => lines().last().copied(),
             (What::Line(_), NavigateDirection_Parent) => Some(What::Window),
@@ -399,6 +481,7 @@ impl IRawElementProviderFragment_Impl for Piece_Impl {
             What::Area(a) => (1, a as i32),
             What::Row(i) => (2, i as i32),
             What::Line(i) => (3, i as i32),
+            What::Part(i) => (4, i as i32),
         };
         unsafe {
             let list = SafeArrayCreateVector(VT_I4, 0, 3);
@@ -450,6 +533,11 @@ impl IRawElementProviderFragmentRoot_Impl for Piece_Impl {
         {
             return self.fragment(What::Row(row.0));
         }
+        if area.0 == Area::Settings
+            && let Some(part) = d.parts.iter().find(|p| p.0.seen && has(&p.1))
+        {
+            return self.fragment(What::Part(part.0.id));
+        }
         self.fragment(What::Area(area.0))
     }
 
@@ -460,6 +548,44 @@ impl IRawElementProviderFragmentRoot_Impl for Piece_Impl {
             Some(i) => self.fragment(What::Row(i)),
             None => nothing(),
         }
+    }
+}
+
+impl IInvokeProvider_Impl for Piece_Impl {
+    fn Invoke(&self) -> Result<()> {
+        self.press()
+    }
+}
+
+impl IToggleProvider_Impl for Piece_Impl {
+    fn Toggle(&self) -> Result<()> {
+        self.press()
+    }
+
+    fn ToggleState(&self) -> Result<ToggleState> {
+        Ok(if self.part().is_some_and(|p| p.on) { ToggleState_On } else { ToggleState_Off })
+    }
+}
+
+impl ISelectionItemProvider_Impl for Piece_Impl {
+    fn Select(&self) -> Result<()> {
+        self.press()
+    }
+
+    fn AddToSelection(&self) -> Result<()> {
+        self.press()
+    }
+
+    fn RemoveFromSelection(&self) -> Result<()> {
+        Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into())
+    }
+
+    fn IsSelected(&self) -> Result<BOOL> {
+        Ok(self.part().is_some_and(|p| p.on).into())
+    }
+
+    fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
+        Ok(Piece::new(self.hwnd(), What::Area(Area::Settings)).into())
     }
 }
 

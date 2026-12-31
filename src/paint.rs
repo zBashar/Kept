@@ -909,6 +909,7 @@ impl Window {
         }
         if self.canvas.lost.take() {
             *self.wheel.borrow_mut() = None;
+            self.littles.borrow_mut().clear();
             *self.pdf.borrow_mut() = Default::default();
             self.pictures.clear();
         }
@@ -1450,7 +1451,7 @@ impl Window {
             x = r.r + 4.;
         }
         if self.tools.is_empty() && !small {
-            self.label_button(Hot::Tools, glyph::TOOLS, tr("Tools"), &mut x, y, tr("Snipt, Typt, Kashkool and others"), true);
+            self.label_button(Hot::Tools, glyph::TOOLS, tr("Tools"), &mut x, y, tr("Snipt, Typt, Dockt, Kashkool and others"), true);
         } else if self.tools.is_empty() && x + 80. < limit {
             self.button(Hot::Tools, glyph::TOOLS, rect(x, y, x + 36., y + BUTTON), tr("Tools"), true, false);
             x += 40.;

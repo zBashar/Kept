@@ -1,5 +1,5 @@
 //! Links with other tools. Each tool is one small text file in %LOCALAPPDATA%\Kept\tools, which it can put there itself when it
-//! is installed. docs/tools.md describes the lines. Snipt, Typt and Kashkool are known already, without a file.
+//! is installed. docs/tools.md describes the lines. Snipt, Typt, Dockt and Kashkool are known already, without a file.
 use crate::base::*;
 use crate::words::tr;
 use crate::settings::{folder, known_folder};
@@ -88,12 +88,12 @@ fn snipt() -> Option<String> {
     ))
 }
 
-/// Where the Typt that is running now was started from.
-fn running_typt() -> Option<String> {
+/// Where the program of the window of this class was started from.
+fn running(class: &str) -> Option<String> {
     use windows::Win32::System::Threading::*;
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
     unsafe {
-        let bar = FindWindowW(windows::core::w!("KashkoolBar"), None).ok()?; // its window kept the first name of the tool
+        let bar = FindWindowW(&h(class), None).ok()?;
         let mut id = 0;
         GetWindowThreadProcessId(bar, Some(&mut id));
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
@@ -105,22 +105,39 @@ fn running_typt() -> Option<String> {
     }
 }
 
-fn typt() -> Option<String> {
-    // Typt starts with Windows, and says there where it is.
+/// The program of a tool that starts with Windows: it says there where it is.
+fn at_start(names: &[&str], class: &str, note: &str) -> Option<String> {
     let run = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    let from_start = switch::read(run, "Typt").or_else(|| switch::read(run, "Kashkool")).and_then(|s| s.trim_start_matches('"').split('"').next().map(str::to_string)).filter(|p| exists(p));
+    let from_start = names.iter().find_map(|n| switch::read(run, n)).and_then(|s| s.trim_start_matches('"').split('"').next().map(str::to_string)).filter(|p| exists(p));
     // Not everyone lets it start with Windows. Then it is found while it runs, and remembered for the times it does not.
-    let note = join(&folder(), "typt.txt");
-    let program = match from_start.or_else(running_typt) {
+    let note = join(&folder(), note);
+    match from_start.or_else(|| running(class)) {
         Some(found) => {
             if std::fs::read_to_string(&note).ok().as_deref() != Some(found.as_str()) {
                 _ = std::fs::write(&note, &found);
             }
-            found
+            Some(found)
         }
-        None => std::fs::read_to_string(&note).ok().filter(|p| exists(p))?,
-    };
+        None => std::fs::read_to_string(&note).ok().filter(|p| exists(p)),
+    }
+}
+
+fn typt() -> Option<String> {
+    let program = at_start(&["Typt", "Kashkool"], "KashkoolBar", "typt.txt")?; // its window kept the first name of the tool
     Some(format!("name=Typt\nprogram={program}\nbutton=Open the bar|\nbutton=Settings|settings"))
+}
+
+/// Whether this version of Dockt opens its search and its settings when asked. Test versions up to 404 would only start again.
+fn asked_with_words(version: &str) -> bool {
+    match version.split_once("-test.") {
+        Some((_, number)) => number.parse::<u32>().is_ok_and(|n| n > 404),
+        None => !version.is_empty() && !version.starts_with("0."),
+    }
+}
+
+fn dockt() -> Option<String> {
+    let program = at_start(&["Dockt"], "Dockt", "dockt.txt")?;
+    asked_with_words(&crate::setups::version_of(&program)).then(|| format!("name=Dockt\nprogram={program}\nbutton=Search|--search\nbutton=Settings|--settings"))
 }
 
 const KASHKOOL: &str = "name=Kashkool
@@ -141,7 +158,7 @@ pub fn all() -> Vec<Tool> {
         files.sort();
         tools.extend(files.iter().take(50).filter_map(|p| std::fs::read(p).ok()).filter_map(|b| parse(String::from_utf8_lossy(&b).trim_start_matches('\u{FEFF}'))));
     }
-    for text in [snipt(), typt(), Some(KASHKOOL.into())].into_iter().flatten() {
+    for text in [snipt(), typt(), dockt(), Some(KASHKOOL.into())].into_iter().flatten() {
         if let Some(tool) = parse(&text)
             && !tools.iter().any(|t| t.name == tool.name)
         {
@@ -159,7 +176,7 @@ pub fn lines(tools: &[Tool], paths: &[String], first: u32) -> (Vec<Line>, Vec<Ac
         let fits = |a: &&Action| if paths.is_empty() { a.kinds.is_empty() } else { !a.kinds.is_empty() && kinds.iter().all(|k| a.kinds.iter().any(|w| w == k || w == "*")) };
         let mut below = Vec::new();
         for a in tool.actions.iter().filter(fits) {
-            below.push(line(first + actions.len() as u32, &a.label));
+            below.push(line(first + actions.len() as u32, &crate::words::said(&a.label)));
             actions.push(a.clone());
         }
         if !below.is_empty() {

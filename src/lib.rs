@@ -58,6 +58,8 @@ pub mod veil;
 pub mod window;
 pub mod words;
 pub mod work;
+pub mod little;
+pub mod tongue;
 
 pub const NAME: &str = "Kept";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

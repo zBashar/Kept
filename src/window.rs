@@ -373,6 +373,12 @@ pub struct Window {
     pub places: Vec<Place>,
     /// Snipt, Typt, Kashkool and whatever else is linked: each has a button of its own.
     pub tools: Vec<crate::tools::Tool>,
+    /// The little pictures of the styles, by what they show.
+    pub littles: RefCell<std::collections::HashMap<String, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
+    /// When they were last looked up.
+    pub tools_seen: u64,
+    /// What the settings showed when they were last painted, for screen readers.
+    pub parts: RefCell<Vec<crate::describe::Part>>,
 
     pub address: Field,
     pub search: Field,
@@ -605,7 +611,7 @@ extern "system" fn proc(h: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 }
                 WM_SIZE => holder.size.set(true),
                 WM_NCHITTEST => return LRESULT(HTCLIENT as isize),
-                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED | WM_FONTS => _ = PostMessageW(Some(h), message, w, l),
+                WM_LISTED | WM_FOUND | WM_CHANGED | WM_PICTURE | WM_JOBDONE | WM_SIZED | WM_FONTS | WM_TOOLS | WM_PRESS => _ = PostMessageW(Some(h), message, w, l),
                 _ => return usual(),
             }
             return LRESULT(0);
@@ -825,6 +831,9 @@ impl Window {
                 zones: RefCell::default(),
                 crumbs: RefCell::default(),
                 tools: Vec::new(),
+                tools_seen: 0,
+                parts: Default::default(),
+                littles: Default::default(),
                 above: RefCell::default(),
                 stage: RefCell::default(),
                 layout: RefCell::default(),
@@ -1115,6 +1124,9 @@ impl Window {
                 WM_NCACTIVATE => {
                     self.active = w.0 != 0;
                     if self.active {
+                        self.look_for_tools();
+                    }
+                    if self.active {
                         let me = self.win();
                         let mut a = app();
                         a.windows.retain(|w| *w != me);
@@ -1319,6 +1331,14 @@ impl Window {
                     self.sized(*take::<Sizes>(l));
                     Some(0)
                 }
+                WM_TOOLS => {
+                    self.tools_are(*take::<Vec<crate::tools::Tool>>(l));
+                    Some(0)
+                }
+                WM_PRESS => {
+                    self.press_part(w.0);
+                    Some(0)
+                }
                 WM_SCROLLTO => {
                     self.scroll_asked(w.0);
                     Some(0)
@@ -1432,6 +1452,7 @@ impl Window {
                 }
                 thread_local! { static AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
                 self.later(|_| crate::menu::warm());
+                self.later(|_| crate::menus::language_news());
                 let now = crate::kit::written();
                 if AT.replace(now) != now && now != 0 {
                     self.later(|_| crate::menus::restyle(|_| {}));
@@ -1970,6 +1991,22 @@ impl Window {
             t.loading = false;
         }
         self.redraw();
+    }
+
+    /// The window comes to the front: a tool may have been installed or removed meanwhile. Looked up away from the window.
+    fn look_for_tools(&mut self) {
+        let (window, now) = (self.win(), ticks());
+        if self.tools_seen != 0 && now - self.tools_seen < 1000 {
+            return;
+        }
+        self.tools_seen = now;
+        std::thread::spawn(move || window.send(WM_TOOLS, 0, crate::tools::all()));
+    }
+    fn tools_are(&mut self, tools: Vec<crate::tools::Tool>) {
+        if tools != self.tools {
+            self.find_places();
+            self.redraw();
+        }
     }
 
     pub fn find_places(&mut self) {

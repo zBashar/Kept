@@ -73,6 +73,11 @@ pub fn about(path: &str) -> About {
     a
 }
 
+/// The version a program says it is, or nothing.
+pub fn version_of(path: &str) -> String {
+    of_program(path).version
+}
+
 fn of_program(path: &str) -> About {
     let mut a = About::default();
     let name = long(path);

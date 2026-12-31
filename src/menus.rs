@@ -131,6 +131,28 @@ fn ask_font(window: HWND, now: &str) -> Option<String> {
 }
 
 /// Changes the look of every window.
+/// A language that was chosen here or in another of our programs.
+fn speak(language: &str, seen: u64) {
+    {
+        let mut a = app();
+        (a.settings.language, a.settings.language_seen) = (language.into(), seen);
+        a.settings.save();
+        crate::words::choose(language);
+    }
+    each(|w| {
+        w.find_places();
+        w.set_title();
+        w.redraw();
+    });
+}
+
+pub(crate) fn language_news() {
+    let mut seen = app().settings.language_seen;
+    if let Some(language) = crate::tongue::news(&mut seen) {
+        speak(language, seen);
+    }
+}
+
 pub(crate) fn restyle(change: impl FnOnce(&mut Theme)) {
     let theme = {
         let mut a = app();
@@ -219,7 +241,7 @@ impl Window {
             if i == with_files && with_files > 0 {
                 lines.push(gap());
             }
-            lines.push(line(TOOL + i as u32, &a.label));
+            lines.push(line(TOOL + i as u32, &crate::words::said(&a.label)));
         }
         if with_files == 0 && tool.actions.iter().any(|a| !a.kinds.is_empty()) {
             lines.extend([gap(), line(0, tr("Select a picture to see what the tools can do with it")).when(false)]);
@@ -331,7 +353,7 @@ impl Window {
             line(WINDOWS_OWN, tr("Open in File Explorer")),
             line(BESIDE, &format!("{}\tCtrl+Shift+E", tr("Two windows side by side"))),
             gap(),
-            Line { text: tr("Look").into(), below: look, ..Default::default() },
+            Line { text: tr("Style").into(), below: look, ..Default::default() },
             line(KEYS, tr("Your own shortcuts\u{2026}")),
             line(SETTINGS, &format!("{}\tCtrl+,", tr("Settings"))),
             check(REPLACE, tr("Use Kept in place of File Explorer"), explorer::is_on()),
@@ -344,7 +366,7 @@ impl Window {
         drop(a);
         let mut lines = lines;
         if self.tab().drives() || crate::net::is(&self.tab().path) {
-            // Before "Look": the places of other computers.
+            // Before "Style": the places of other computers.
             lines.splice(9..9, [gap(), line(MAP, tr("Give a shared folder a drive letter\u{2026}")), line(UNMAP, tr("Take a drive letter away\u{2026}"))]);
         }
         if self.pick.is_some() {
@@ -498,17 +520,11 @@ impl Window {
                 self.redraw();
             }
             LANGUAGE..=152 => self.later(move |_| {
-                {
-                    let mut a = app();
-                    a.settings.language = ["", "en", "ar"][(id - LANGUAGE) as usize].to_string();
-                    a.settings.save();
-                    crate::words::choose(&a.settings.language);
-                }
-                each(|w| {
-                    w.find_places();
-                    w.set_title();
-                    w.redraw();
-                });
+                let language = crate::tongue::ALL[(id - LANGUAGE) as usize];
+                // The other programs take it over.
+                let mut seen = app().settings.language_seen;
+                crate::tongue::chose(language, "Kept", &mut seen);
+                speak(language, seen);
             }),
             _ => self.later(move |_| {
                 restyle(|t| match id {

@@ -1150,6 +1150,20 @@ impl Canvas {
         }
     }
 
+    /// Letters in a size of their own in the little picture of a style. Their place counts from the left also in Arabic.
+    pub fn letters(&self, text: &str, r: Rect, l: &crate::little::Letters) {
+        let r = self.flip(r);
+        let family = installed(&self.write, if l.mono { &["Cascadia Mono", "Consolas"] } else { &["Segoe UI"] });
+        unsafe {
+            let Ok(f) = self.write.CreateTextFormat(&h(&family), None, if l.mono { DWRITE_FONT_WEIGHT_NORMAL } else { DWRITE_FONT_WEIGHT_SEMI_BOLD }, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, l.size, w!("")) else { return };
+            let words: Vec<u16> = text.encode_utf16().collect();
+            let Ok(layout) = self.write.CreateTextLayout(&words, &f, 200., 100.) else { return };
+            let (mut lines, mut count) = ([DWRITE_LINE_METRICS::default()], 0);
+            _ = layout.GetLineMetrics(Some(&mut lines), &mut count);
+            self.draw(&layout, dot(r.l + l.x, r.t + l.y - lines[0].baseline), rgb(l.ink, 1.));
+        }
+    }
+
     pub fn text(&self, text: &str, r: Rect, font: Font, color: Color) {
         self.text_in(text, r, font, color, Align::Left, false);
     }

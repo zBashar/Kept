@@ -28,6 +28,8 @@ pub const WM_FOUND: u32 = WM_APP + 12; // window::Found
 pub const WM_WORD: u32 = WM_APP + 13; // window::Tried
 pub const WM_FONTS: u32 = WM_APP + 14; // fonts::Worked
 pub const WM_PANEL: u32 = WM_APP + 15; // something new for the window of panel.rs
+pub const WM_TOOLS: u32 = WM_APP + 16; // Vec<tools::Tool>: the tools that are on this PC now
+pub const WM_PRESS: u32 = WM_APP + 17; // which: a part of the settings that a screen reader presses, see describe.rs
 pub const WM_SCROLLTO: u32 = WM_APP + 10; // which: how far down a program wants the files, see describe.rs
 
 /// Someone wants to see these. "" is This PC.
@@ -419,7 +421,12 @@ pub fn run() {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(home), hInstance: instance, lpszClassName: HOME, ..Default::default() });
         let Ok(hidden) = CreateWindowExW(WS_EX_TOOLWINDOW, HOME, w!("Kept"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None) else { return };
         crate::backup::begin();
-        let settings = Settings::load();
+        let mut settings = Settings::load();
+        // A language chosen in Dockt, Typt or Snipt meanwhile is the one here too.
+        if let Some(language) = crate::tongue::news(&mut settings.language_seen) {
+            settings.language = language.into();
+            settings.save();
+        }
         note(&format!("start: after {after:?}, hidden {wait}, asked for {:?}, tabs remembered {:?}", request.paths, settings.tabs));
         crate::words::choose(&settings.language);
         let find = settings.find;

@@ -20,4 +20,4 @@ page=Compress|.png .jpg|https://example.com/compress
 | `file` | A line for files, under Tools and in the right-click menu: name, kinds of files (`*` for all), then the words. `%1` is the file. Several files start it several times. |
 | `page` | The same, for a web page: the files are copied, the page opens, and Ctrl+V puts them in. Only `https://`. |
 
-`%NAME%` works in paths. Lines that are not known are ignored. Snipt, Typt and Kashkool are built in, until they bring a file with the same name.
+`%NAME%` works in paths. Lines that are not known are ignored. Snipt, Typt, Dockt and Kashkool are built in, until they bring a file with the same name.
