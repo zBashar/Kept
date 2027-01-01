@@ -169,6 +169,7 @@ fn servers(root: &str) {
     let home = ftp::typed(&format!("ftp://me:secret@127.0.0.1:{port}/")).unwrap();
     check!(home == format!("ftp://me@127.0.0.1:{port}"));
     check!(ftp::typed(&format!(" FTP://me@127.0.0.1:{port}/تصاميم/deeper/ ")).unwrap() == format!("ftp://me@127.0.0.1:{port}\\تصاميم\\deeper"));
+    check!(ftp::plain("a%40b%3Ac") == "a@b:c" && ftp::plain("100%") == "100%" && ftp::plain("5%zz%4") == "5%zz%4");
     check!(ftp::typed("C:\\Work").is_none() && ftp::typed("ftp://").is_none() && ftp::typed("ftp://a b").is_none());
     check!(parent(&join(&home, "تصاميم")) == home && parent(&home).is_empty() && leaf(&home) == home);
     let found = ftp::list(&home).unwrap();

@@ -93,6 +93,7 @@ fn take_over(home: Win, text: &str) -> bool {
         twice
     });
     if twice {
+        crate::peek::note("the same files were handed over twice");
         return true;
     }
     crate::jobs::start(Job { kind, window: home, paths, folder, ..Default::default() }, WM_JOBDONE);

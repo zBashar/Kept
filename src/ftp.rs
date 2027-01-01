@@ -40,14 +40,28 @@ pub fn typed(text: &str) -> Option<String> {
         return None;
     }
     let root = if user.is_empty() { format!("ftp://{host}") } else { format!("ftp://{user}@{host}") };
-    if let Some(password) = password.filter(|p| clean(p)) {
-        KEYS.lock().unwrap().get_or_insert_with(Default::default).insert(root.to_lowercase(), password.to_string());
+    if let Some(password) = password.map(plain).filter(|p| clean(p)) {
+        KEYS.lock().unwrap().get_or_insert_with(Default::default).insert(root.to_lowercase(), password);
     }
     let mut path = root;
     for part in within.split(['/', '\\']).filter(|p| !p.is_empty()) {
         path = join(&path, part);
     }
     Some(path)
+}
+
+/// "%40" in a name or a password of an address stands for "@". What is no such sign stays as it is.
+pub fn plain(text: &str) -> String {
+    let b = text.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        let two = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().filter(|t| t.iter().all(u8::is_ascii_hexdigit));
+        match two.and_then(|t| u8::from_str_radix(std::str::from_utf8(t).ok()?, 16).ok()) {
+            Some(letter) => (out.push(letter), i += 3).1,
+            None => (out.push(b[i]), i += 1).1,
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.into())
 }
 
 /// Nothing in it that would start a new line in the talk with the server.
@@ -112,7 +126,7 @@ impl Talk {
         if talk.hear()?.0 / 100 != 2 {
             return Err(unreachable());
         }
-        let user = if place.user.is_empty() { "anonymous" } else { &place.user };
+        let user = if place.user.is_empty() { "anonymous".into() } else { Some(plain(&place.user)).filter(|u| clean(u)).unwrap_or_default() };
         let password = KEYS.lock().unwrap().as_ref().and_then(|k| k.get(&place.root).cloned()).unwrap_or_else(|| if place.user.is_empty() { "anonymous@".into() } else { String::new() });
         let mut code = talk.say(&format!("USER {user}"))?.0;
         if code == 331 {

@@ -965,7 +965,7 @@ impl Window {
                     _ if id == RESET + 1 => crate::backup::reset(crate::backup::Reset::All),
                     _ => self.sheet.as_ref().and_then(|s| s.backups.get(id - BRING).cloned()).is_some_and(|b| crate::backup::bring(&b.0)),
                 };
-                if done { self.restart() } else { self.say(tr("This file is not a Kept backup."), false) }
+                if done { self.restart() } else { self.say(tr(if id < BRING { "That did not work" } else { "This file is not a Kept backup." }), false) }
             }
             RESET..BRING => self.ask_twice(id),
             _ if (BRING..BRING + 10).contains(&id) => self.ask_twice(id),

@@ -10,7 +10,7 @@
 use crate::look::*;
 use crate::app::{WM_PRESS, WM_SCROLLTO};
 use crate::window::*;
-use crate::words::{arabic, tr};
+use crate::words::{arabic, comma, tr, trf};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
@@ -46,6 +46,8 @@ pub struct Described {
     pub areas: Vec<(Area, RECT)>,
     /// The files that can be seen: which one, where, and its name.
     pub rows: Vec<(usize, RECT, String)>,
+    /// What the card says that lies over everything else.
+    pub card: String,
     pub focus: Option<usize>,
     /// The part of the settings with the ring.
     pub ring: Option<usize>,
@@ -198,6 +200,7 @@ impl Window {
                 let (cw, ch) = (380f32.min(w - 24.), 500f32.min(h - 24.));
                 rect((w - cw) / 2., (h - ch) / 2., (w + cw) / 2., (h + ch) / 2.)
             };
+            d.card = if self.asking.is_some() { tr("This archive is locked with a password").into() } else if self.looking { format!("{}{}{}", tr("Preview"), comma(), self.tab().focus.and_then(|f| self.tab().items.get(f)).map_or("", |i| &i.name)) } else { self.sharing.as_ref().map_or(String::new(), |s| if s.paths.is_empty() { tr("Receive from a phone").into() } else { trf("Send to a phone: {}", &[&s.paths.len().to_string()]) }) };
             d.areas.push((Area::Card, px(card)));
             return d;
         }
@@ -375,7 +378,8 @@ impl Piece {
                 Area::Tools => "Tools",
                 Area::Places => "Places",
                 Area::Files => "Files",
-                Area::Preview | Area::Card => "Preview",
+                Area::Card => return self.known().map(|d| d.card.clone()).unwrap_or_default(),
+                Area::Preview => "Preview",
                 Area::Status => "Status",
                 Area::Settings => "Settings",
             })
