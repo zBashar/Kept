@@ -445,6 +445,7 @@ fn sound(job: Job) -> Done {
         let to = free_name(parent(path), stem(leaf(path)), ".m4a");
         match crate::sound::save(path, &to, || work.going()) {
             Ok(()) => done.made.push(to),
+            Err(_) if !work.going() => break, // stopped by the person: nothing is wrong with the file
             Err(_) => bad.push(path.clone()),
         }
         if !work.step() {
@@ -454,6 +455,7 @@ fn sound(job: Job) -> Done {
     done.undo = done.made.iter().map(|path| Step::Remove { path: path.clone() }).collect();
     done.stopped = !bad.is_empty() || !work.going();
     done.note = match (&bad[..], done.made.len()) {
+        _ if !work.going() => tr("Stopped").into(),
         ([], 1) => trf("Made {}", &[leaf(&done.made[0])]),
         ([], n) => trf("Made {} sound files", &[&n.to_string()]),
         ([one], _) => trf("Windows could not read the sound of {}", &[leaf(one)]),

@@ -3,6 +3,7 @@
 //! started when one of them is used.
 
 use crate::base::*;
+use crate::copy::{Heed, halt, halted};
 use crate::locks;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -160,7 +161,7 @@ pub fn zip(paths: &[String], to: &str, each: impl FnMut() -> bool) -> io::Result
 /// As `zip`, with this many processor cores at work on a large file.
 pub fn zip_with(paths: &[String], to: &str, threads: usize, mut each: impl FnMut() -> bool) -> io::Result<()> {
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(to))?;
-    let done = write_zip(paths, to, file, threads, &mut each);
+    let done = write_zip(paths, to, file, threads, &mut each).map_err(halt);
     if done.is_err() {
         _ = std::fs::remove_file(open_path(to));
     }
@@ -215,6 +216,7 @@ fn pack_with_many(from: &mut File, to: &mut dyn Write, threads: usize) -> io::Re
     let mut sum = flate2::Crc::new();
     let mut size = 0u64;
     let mut written: io::Result<()> = Ok(());
+    let enough = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
         for _ in 0..threads {
             let (jobs, done) = (&jobs, done.clone());
@@ -230,7 +232,7 @@ fn pack_with_many(from: &mut File, to: &mut dyn Write, threads: usize) -> io::Re
             });
         }
         drop(done);
-        let failed = &failed;
+        let (failed, enough) = (&failed, &enough);
         scope.spawn(move || {
             let mut number = 0;
             let mut next = Vec::new();
@@ -245,6 +247,9 @@ fn pack_with_many(from: &mut File, to: &mut dyn Write, threads: usize) -> io::Re
                     *failed.lock().unwrap() = Some(e);
                     return; // the others see the end of the work and stop
                 }
+                if enough.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
                 let last = after.is_empty();
                 if give.send((number, std::mem::replace(&mut next, after), last)).is_err() || last {
                     return;
@@ -256,6 +261,12 @@ fn pack_with_many(from: &mut File, to: &mut dyn Write, threads: usize) -> io::Re
         let mut waiting: std::collections::BTreeMap<usize, (Vec<u8>, flate2::Crc, bool)> = Default::default();
         let mut wanted = 0;
         for (number, packed, piece_sum, last) in results {
+            if written.is_ok() && halted() {
+                written = Err(stopped());
+            }
+            if written.is_err() {
+                enough.store(true, std::sync::atomic::Ordering::Relaxed); // the rest need not be read any more
+            }
             waiting.insert(number, (packed, piece_sum, last));
             while let Some((packed, piece_sum, _)) = waiting.remove(&wanted) {
                 if written.is_ok() {
@@ -312,16 +323,17 @@ fn write_zip(paths: &[String], to: &str, file: File, threads: usize, each: &mut 
         out.write_all(&head)?;
         at += head.len() as u64;
         if !folder {
-            let mut from = File::open(open_path(&path)).map_err(|e| self::at(&path, e))?;
+            let mut whole = File::open(open_path(&path)).map_err(|e| self::at(&path, e))?;
             let mut sum = flate2::Crc::new();
             let mut read_all = 0u64;
             let mut counted = Counted { to: &mut out, count: 0 };
             if method == 8 && threads > 1 && size > 2 * PIECE as u64 {
-                let (crc, all) = pack_with_many(&mut from, &mut counted, threads)?;
+                let (crc, all) = pack_with_many(&mut whole, &mut counted, threads)?;
                 sum = flate2::Crc::new();
                 e.crc = crc;
                 read_all = all;
             } else if method == 8 {
+                let mut from = Heed(&mut whole);
                 let mut packer = flate2::write::DeflateEncoder::new(&mut counted, flate2::Compression::new(6));
                 loop {
                     let n = from.read(&mut buffer)?;
@@ -334,6 +346,7 @@ fn write_zip(paths: &[String], to: &str, file: File, threads: usize, each: &mut 
                 }
                 packer.finish()?;
             } else {
+                let mut from = Heed(&mut whole);
                 loop {
                     let n = from.read(&mut buffer)?;
                     if n == 0 {
@@ -618,7 +631,7 @@ fn pour(file: &mut File, e: &Entry, to: &mut dyn Write, buffer: &mut [u8], word:
             None => Box::new(locks::zip_old(packed, word, if e.flags & 8 != 0 { (e.time >> 8) as u8 } else { (e.crc >> 24) as u8 })?),
         }
     };
-    let mut from: Box<dyn Read> = if e.method == 8 { Box::new(flate2::read::DeflateDecoder::new(open)) } else { open };
+    let mut from: Box<dyn Read> = if e.method == 8 { Box::new(Heed(flate2::read::DeflateDecoder::new(open))) } else { Box::new(Heed(open)) };
     loop {
         let n = from.read(buffer)?;
         if n == 0 {
@@ -765,6 +778,9 @@ impl Rar {
         struct Summed<'a>(&'a mut dyn Write, flate2::Crc);
         impl Write for Summed<'_> {
             fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+                if halted() {
+                    return Err(other("stopped"));
+                }
                 let n = self.0.write(b)?;
                 self.1.update(&b[..n]);
                 Ok(n)
@@ -974,7 +990,11 @@ fn below<'a>(name: &str, wanted: &'a [String]) -> Option<&'a String> {
 
 /// Brings files and folders out of a ZIP into `folder`, which must be there. `wanted` are places in the ZIP, as `inside` gives them.
 /// Answers where each one is now.
-pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -> bool) -> io::Result<Vec<String>> {
+pub fn take(zip: &str, wanted: &[String], folder: &str, each: impl FnMut() -> bool) -> io::Result<Vec<String>> {
+    take_out(zip, wanted, folder, each).map_err(halt)
+}
+
+fn take_out(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -> bool) -> io::Result<Vec<String>> {
     let note = origin(zip);
     if is_rar(zip) {
         let mut archive = open_rar(zip, true)?;
@@ -1029,11 +1049,11 @@ pub fn take(zip: &str, wanted: &[String], folder: &str, mut each: impl FnMut() -
             if !out.contains(&top) {
                 out.push(top);
             }
-            let mut one = || -> io::Result<()> {
+            let one = || -> io::Result<()> {
                 let path = place(folder, &name[keep..], entry.is_directory(), &mut made)?;
                 if !entry.is_directory() {
                     let mut to = fresh(&path, &note)?;
-                    io::copy(data, &mut to)?;
+                    io::copy(&mut Heed(data), &mut to)?;
                     let to = to.into_inner().map_err(|e| e.into_error())?;
                     if entry.has_last_modified_date {
                         _ = to.set_modified(entry.last_modified_date().into());
@@ -1152,11 +1172,11 @@ fn unseven(from: &str, folder: &str, each: &mut dyn FnMut() -> bool) -> io::Resu
         if failed.is_some() {
             return Ok(false);
         }
-        let mut one = || -> io::Result<()> {
+        let one = || -> io::Result<()> {
             let path = place(folder, entry.name(), entry.is_directory(), &mut made)?;
             if !entry.is_directory() && !exists(&path) {
                 let mut to = fresh(&path, &note)?;
-                io::copy(data, &mut to)?;
+                io::copy(&mut Heed(data), &mut to)?;
                 let to = to.into_inner().map_err(|e| e.into_error())?;
                 if entry.has_last_modified_date {
                     _ = to.set_modified(entry.last_modified_date().into());
@@ -1281,6 +1301,7 @@ pub fn unpack(from: &str, folder: &str, mut each: impl FnMut() -> bool) -> io::R
             run(c, || each())
         });
     }
+    done = done.map_err(halt);
     if done.is_err() && exists(folder) {
         _ = std::fs::remove_dir_all(open_path(folder)); // only what was just made here
     }
@@ -1306,7 +1327,7 @@ pub fn seven_with(paths: &[String], to: &str, threads: usize, mut each: impl FnM
                 continue;
             }
             let entry = sevenz_rust2::ArchiveEntry::from_path(open_path(&path), name.trim_end_matches('/').to_string());
-            let from = if data.is_dir() { None } else { Some(File::open(open_path(&path)).map_err(|e| self::at(&path, e))?) };
+            let from = if data.is_dir() { None } else { Some(Heed(File::open(open_path(&path)).map_err(|e| self::at(&path, e))?)) };
             out.push_archive_entry(entry, from).map_err(|e| other(&e.to_string()))?;
             if !each() {
                 return Err(stopped());
@@ -1314,7 +1335,7 @@ pub fn seven_with(paths: &[String], to: &str, threads: usize, mut each: impl FnM
         }
         out.finish().map(|_| ())
     };
-    let done = work();
+    let done = work().map_err(halt);
     if done.is_err() {
         _ = std::fs::remove_file(open_path(to));
     }

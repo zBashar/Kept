@@ -209,7 +209,11 @@ impl Talk {
             return Err(if code == 550 { io::Error::from(io::ErrorKind::NotFound) } else { io::Error::other(text) });
         }
         let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(open_path(to))?;
-        io::copy(&mut data, &mut out)?;
+        if let Err(e) = io::copy(&mut crate::copy::Heed(&mut data), &mut out) {
+            drop(out);
+            _ = std::fs::remove_file(open_path(to)); // half a file is none
+            return Err(crate::copy::halt(e));
+        }
         drop(data);
         if self.hear()?.0 / 100 != 2 {
             return Err(io::Error::other("the download broke off"));
@@ -330,7 +334,15 @@ impl Talk {
         if code / 100 != 1 {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, text));
         }
-        io::copy(&mut file, &mut data)?;
+        if let Err(e) = io::copy(&mut crate::copy::Heed(&mut file), &mut data) {
+            drop(data);
+            if crate::copy::halted() {
+                // Half a file is none: it does not stay on the server.
+                _ = self.hear();
+                _ = self.say(&format!("DELE {remote}"));
+            }
+            return Err(crate::copy::halt(e));
+        }
         drop(data); // that was all of it
         if self.hear()?.0 / 100 != 2 {
             return Err(io::Error::other("the upload broke off"));

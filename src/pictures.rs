@@ -585,6 +585,29 @@ fn fetch(want: &Wanted, p: &mut Picture) {
     }
 }
 
+/// Whether this is the plain folder that Windows gives for a place of its own (This PC, the network) while it has not
+/// found the place's real icon yet.
+fn only_a_folder(p: &Picture, size: i32) -> bool {
+    let mut plain = Picture::default();
+    fetch(&Wanted { path: "folder".into(), size, folder: true, by_type: true, ..Default::default() }, &mut plain);
+    !plain.pixels.is_empty() && plain.pixels == p.pixels
+}
+
+/// The icon of This PC, straight from the file that Windows keeps it in.
+fn computer(size: i32, p: &mut Picture) {
+    unsafe {
+        let mut info = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
+        if SHGetStockIconInfo(SIID_DESKTOPPC, SHGSI_ICONLOCATION, &mut info).is_err() {
+            return;
+        }
+        let mut icon = HICON::default();
+        if SHDefExtractIconW(PCWSTR(info.szPath.as_ptr()), info.iIcon, 0, Some(&mut icon), None, size as u32).is_ok() && !icon.is_invalid() {
+            from_icon(icon, size, p);
+            _ = DestroyIcon(icon);
+        }
+    }
+}
+
 fn work(message: u32) {
     let _com = Com::start();
     unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) }
@@ -606,6 +629,12 @@ fn work(message: u32) {
         for wait in [0, 120, 400] {
             std::thread::sleep(std::time::Duration::from_millis(wait));
             fetch(&want, &mut picture);
+            if want.path.starts_with("::") && only_a_folder(&picture, want.size) {
+                if wait == 400 && want.path.eq_ignore_ascii_case(crate::device::PC) {
+                    computer(want.size, &mut picture);
+                }
+                continue;
+            }
             if !picture.pixels.is_empty() || !(want.by_type || want.path.starts_with("::") || exists(&want.path)) {
                 break;
             }

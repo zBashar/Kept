@@ -262,8 +262,32 @@ pub fn fast(job: &Job, ticket: Option<&Ticket>) -> Option<(Done, Vec<(String, St
 /// Other long jobs show in the same bar and stop with the same button. One at a time.
 pub struct Work(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
 
+thread_local! {
+    /// This thread is the one that does the work the bar shows, so Stop is meant for it.
+    static MINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Stop was pressed for what this thread does. Asked in the middle of a large file too.
+pub fn halted() -> bool {
+    MINE.get() && STOP.load(Ordering::Relaxed) != 0
+}
+
+/// The same error, or "stopped" where the person stopped it.
+pub fn halt(e: std::io::Error) -> std::io::Error {
+    if halted() { std::io::Error::new(std::io::ErrorKind::Interrupted, "stopped") } else { e }
+}
+
+/// Reads, and breaks off when Stop is pressed. Not as "interrupted": that would only be tried again by whoever reads.
+pub struct Heed<R>(pub R);
+impl<R: std::io::Read> std::io::Read for Heed<R> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        if halted() { Err(std::io::Error::other("stopped")) } else { self.0.read(into) }
+    }
+}
+
 pub fn begin(all: usize, word: &'static str) -> Work {
     let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    MINE.set(true);
     *WORD.lock().unwrap() = word;
     STOP.store(0, Ordering::Relaxed);
     COPIED.store(0, Ordering::Relaxed);
@@ -289,6 +313,7 @@ impl Work {
 
 impl Drop for Work {
     fn drop(&mut self) {
+        MINE.set(false);
         *WORD.lock().unwrap() = tr("Copying");
         ALL.store(0, Ordering::Relaxed);
     }
