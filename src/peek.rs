@@ -111,7 +111,9 @@ impl Window {
     /// A text file on a sheet of paper: every line of it, and the wheel moves through them.
     fn paint_words(&self, path: &str, item: &Item, r: Rect) {
         let (c, look) = (&self.canvas, &self.look);
-        let key = format!("{path}|{}|{}", item.modified, item.size);
+        // With the window's own number: what was read for another window is left to it.
+        let own = format!("{}|", self.hwnd.0 as isize);
+        let key = format!("{own}{path}|{}|{}", item.modified, item.size);
         let mut w = self.peek_words.borrow_mut();
         if w.key != key {
             *w = Words { key: key.clone(), cut: item.size > 8 << 20 && !crate::office::is(&item.name), ..Default::default() };
@@ -121,8 +123,9 @@ impl Window {
         let inner = r.inset(14., 10.);
         let fit = (inner.w() / (c.measure("abcdefghij klmnopqrst", Font::Small) / 21.) * 0.94) as usize;
         if let Ok(mut read) = READ.lock() {
-            for (of, fit, lines) in read.drain(..) {
-                if of == key {
+            for (of, fit, lines) in read.extract_if(.., |x| x.0.starts_with(&own)) {
+                // One that was cut for a width of before may come last.
+                if of == key && (fit == w.asked || w.fit == 0) {
                     (w.fit, w.lines) = (fit, lines);
                 }
             }
@@ -803,6 +806,8 @@ pub struct Pdf {
     pub scroll: f32,
     /// The page that is on its way to the middle (from 0), after a turn of the wheel or a key.
     pub aim: Option<usize>,
+    /// The page to stand on as soon as its place is known: the one that was read at another size.
+    pub stand: Option<usize>,
     pub failed: bool,
     /// Why it could not be read: behind a password, or not.
     pub locked: bool,
@@ -914,7 +919,14 @@ impl Window {
         let mut pdf = self.pdf.borrow_mut();
         if pdf.key != key {
             let (ask, wanted) = std::sync::mpsc::channel();
-            *pdf = Pdf { key, ask: Some(ask), ..Default::default() };
+            let same = format!("{path}|{}|{}|", item.modified, item.size);
+            let was = std::mem::take(&mut *pdf);
+            *pdf = if was.key.starts_with(&same) && !was.shapes.is_empty() {
+                // The same file at another size: it stays at its page, and the pages that are there stand in for the new ones.
+                Pdf { key, ask: Some(ask), stand: Some(was.aim.unwrap_or(was.at.max(1) - 1)), at: was.at, shapes: was.shapes, pages: was.pages, thumbs: was.thumbs, ..Default::default() }
+            } else {
+                Pdf { key, ask: Some(ask), ..Default::default() }
+            };
             let (path, hwnd, view) = (path.to_string(), self.hwnd.0 as isize, std::sync::Arc::downgrade(&pdf.here));
             std::thread::spawn(move || {
                 unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }
@@ -1030,6 +1042,9 @@ impl Window {
         let room = |s: &f32| (wide * s).max(r.h()) + 10.;
         pdf.tops = pdf.shapes.iter().scan(0f32, |sum, s| { let top = *sum; *sum += room(s); Some(top) }).collect();
         let tall: f32 = pdf.shapes.iter().map(room).sum::<f32>() - 10.;
+        if let Some(page) = pdf.stand.take() {
+            pdf.scroll = pdf.tops.get(page).copied().unwrap_or(0.);
+        }
         // A page on its way comes to the middle: quick at first, soft at the end, and at once without animations.
         if let Some(page) = pdf.aim {
             let to = pdf.tops.get(page).copied().unwrap_or(0.).clamp(0., (tall - r.h()).max(0.));
@@ -1061,7 +1076,7 @@ impl Window {
         }
         // The pages in view and one screen around them are drawn. Those far away give their room back.
         for i in &near {
-            if !pdf.pages.contains_key(i) && pdf.asked.insert(*i) {
+            if pdf.asked.insert(*i) {
                 if let Some(ask) = &pdf.ask {
                     _ = ask.send(*i);
                 }

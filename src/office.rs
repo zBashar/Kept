@@ -78,12 +78,16 @@ fn value<'a>(more: &'a str, name: &str) -> Option<&'a str> {
 /// The lines of a Word file or of one slide. The cells of a table stand beside each other.
 pub fn paragraphs(xml: &str) -> String {
     let mut out = String::new();
-    let (mut words, mut cells) = (false, 0);
+    // What stands in `Fallback` is a text box once more, for old programs.
+    let (mut words, mut cells, mut again) = (false, 0, 0);
     walk(xml, |piece| match piece {
+        Piece::Open("Fallback", _, false) => again += 1,
+        Piece::Close("Fallback") => again -= 1,
+        _ if again > 0 => {}
         Piece::Open("t", _, false) => words = true,
         Piece::Close("t") => words = false,
         Piece::Text(text) if words => out.push_str(&plain(text)),
-        Piece::Open("tab", _, true) => out.push_str("    "),
+        Piece::Open("tab", more, true) if value(more, "w:pos").is_none() => out.push_str("    "),
         Piece::Open("br" | "cr", ..) => out.push('\n'),
         Piece::Open("tc", _, false) => cells += 1,
         Piece::Close("tc") => {

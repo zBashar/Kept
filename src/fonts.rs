@@ -539,7 +539,9 @@ impl Window {
     /// The font in this room. In the large look with everything that can be changed, at the side only how it looks.
     pub(crate) fn paint_font(&self, path: &str, item: &Item, r: Rect) {
         let (c, look) = (&self.canvas, &self.look);
-        let key = format!("{path}|{}|{}", item.modified, item.size);
+        // With the window's own number: another window that shows the same font reads it for itself.
+        let own = format!("{}|", self.hwnd.0 as isize);
+        let key = format!("{own}{path}|{}|{}", item.modified, item.size);
         let mut shown = self.font.borrow_mut();
         let f = &mut *shown;
         if f.key != key {
@@ -554,10 +556,10 @@ impl Window {
         }
         {
             let mut read = READ.lock().unwrap();
-            let news: Vec<_> = read.extract_if(.., |x| x.0 == key).collect();
-            read.truncate(4); // read for a file that is no longer looked at
+            let news: Vec<_> = read.extract_if(.., |x| x.0.starts_with(&own)).collect();
             drop(read);
-            for (_, got) in news {
+            // The others were read for a file that is no longer looked at.
+            for (_, got) in news.into_iter().filter(|x| x.0 == key) {
                 let Some((data, facts, place)) = got else {
                     f.failed = true;
                     continue;

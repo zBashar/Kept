@@ -224,6 +224,9 @@ fn office(root: &str) {
     let page = r#"<?xml version="1.0"?><w:document><w:body><w:p><w:r><w:t xml:space="preserve">Fish &amp; </w:t></w:r><w:r><w:t>chips</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>أول</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>&#1579;&#x627;ن</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/></w:body></w:document>"#;
     let words = office::paragraphs(page);
     check!(words.starts_with("Fish & chips\n") && words.contains("أول") && words.contains("ثان"));
+    // A text box stands there twice, once for old programs; and where the tab key goes is no tab.
+    let page_box = r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t></w:r><mc:AlternateContent><mc:Choice><w:t>box</w:t></mc:Choice><mc:Fallback><w:t>box</w:t></mc:Fallback></mc:AlternateContent></w:p>"#;
+    check!(office::paragraphs(page_box) == "a    bbox\n");
     let sheet = r#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>1</v></c><c r="C1"><v>12.5</v></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>here</t></is></c></row></sheetData></worksheet>"#;
     let strings = "<sst><si><t>zero</t></si><si><r><t>o</t></r><r><t>ne</t></r></si></sst>";
     check!(office::rows(sheet, strings) == "one  |    |  12.5\nhere\n");

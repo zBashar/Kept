@@ -770,7 +770,7 @@ impl Window {
         self.hover(at);
         let hot = self.hot;
         self.pressed = at;
-        (self.hold, self.single) = (Hold::None, false);
+        (self.hold, self.single, self.leaves) = (Hold::None, false, false);
         let stays = match hot.hot {
             Hot::RenameField | Hot::KeyField | Hot::SampleField => true,
             Hot::Address => self.field == Some(Which::Address),
@@ -910,8 +910,12 @@ impl Window {
             Some(i) if shift => self.select_to(i, control),
             Some(i) => {
                 let t = self.tab_mut();
-                if control {
-                    t.items[i].selected = !t.items[i].selected;
+                if control && t.items[i].selected {
+                    // Taken out when it is let go: held and moved, it is copied with the others.
+                    (t.focus, t.anchor) = (Some(i), Some(i));
+                    self.leaves = true;
+                } else if control {
+                    t.items[i].selected = true;
                     (t.focus, t.anchor) = (Some(i), Some(i));
                 } else if t.items[i].selected {
                     t.focus = Some(i);
@@ -1045,6 +1049,14 @@ impl Window {
         self.end_capture();
         if held == Hold::Tab {
             self.settle_tab();
+        }
+        if held == Hold::Item
+            && std::mem::take(&mut self.leaves)
+            && let Some(i) = index
+            && self.index_at(at) == index
+            && let Some(item) = self.tab_mut().items.get_mut(i)
+        {
+            item.selected = false;
         }
         if held == Hold::Item
             && alone

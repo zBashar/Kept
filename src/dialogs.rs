@@ -1070,6 +1070,7 @@ impl Window {
             let name = crate::tools::filled(name).replace('/', "\\");
             match () {
                 _ if name == ".." => parent(&folder).to_string(),
+                _ if name.len() == 2 && name.ends_with(':') => format!("{name}\\"), // a drive, not the folder a program last used on it
                 _ if name.starts_with("\\\\") || name.get(1..2) == Some(":") => name,
                 _ if name.starts_with('\\') => format!("{}{name}", folder.get(..2).unwrap_or("")),
                 _ if folder.is_empty() => name,

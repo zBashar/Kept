@@ -290,7 +290,8 @@ impl Window {
 
     pub(crate) fn paint_setup(&self, path: &str, item: &Item, r: Rect) {
         let (c, look) = (&self.canvas, &self.look);
-        let key = format!("{path}|{}|{}", item.modified, item.size);
+        let own = format!("{}|", self.hwnd.0 as isize);
+        let key = format!("{own}{path}|{}|{}", item.modified, item.size);
         let mut shown = self.setup.borrow_mut();
         if shown.key != key {
             *shown = Shown { key: key.clone(), about: None };
@@ -303,10 +304,11 @@ impl Window {
         }
         {
             let mut read = READ.lock().unwrap();
-            for (_, got) in read.extract_if(.., |x| x.0 == key) {
-                shown.about = Some(got);
+            for (of, got) in read.extract_if(.., |x| x.0.starts_with(&own)) {
+                if of == key {
+                    shown.about = Some(got);
+                }
             }
-            read.truncate(16);
         }
         let known = shown.about.is_some();
         let a = shown.about.clone().unwrap_or_default();

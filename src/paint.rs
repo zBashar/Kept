@@ -649,6 +649,12 @@ impl Window {
                     if let Ok(read) = std::fs::read_dir(crate::archive::open_path(&path)) {
                         for entry in read.flatten().take(400) {
                             let name = entry.file_name().to_string_lossy().into_owned();
+                            // Hidden ones are not shown, and those that are only in the cloud are not fetched for a picture.
+                            let attributes = entry.metadata().map_or(0, |m| std::os::windows::fs::MetadataExt::file_attributes(&m));
+                            let one = Item { attributes, ..Default::default() };
+                            if one.hidden() || one.in_cloud() {
+                                continue;
+                            }
                             if SHOWN.contains(&extension(&name).as_str()) && !name.starts_with('.') {
                                 names.push(join(&path, &name));
                                 if names.len() == 2 {

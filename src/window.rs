@@ -446,6 +446,8 @@ pub struct Window {
     pub pressed_index: Option<usize>,
     /// A click on one of several selected files selects only it, but not before the button is up.
     pub single: bool,
+    /// Pressed with Ctrl on a file that was chosen: it is no longer, once it is let go.
+    pub leaves: bool,
 
     /// The folder a drag is over.
     pub drop_on: Option<String>,
@@ -931,6 +933,7 @@ impl Window {
                 loose: false,
                 pressed_index: None,
                 single: false,
+                leaves: false,
                 drop_on: None,
                 dropping: false,
                 dragging: false,
