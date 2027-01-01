@@ -2207,9 +2207,15 @@ impl Window {
             self.draw_picture(large.and_then(|p| p.bitmap.as_ref()), rect(r.l, (middle - 96.).max(r.t), r.r, middle + 8.), 1.);
             let why = if item.size == 0 { tr("This file is empty") } else { tr("This picture cannot be shown") };
             self.canvas.text_in(why, rect(r.l + 12., middle + 20., r.r - 12., middle + 42.), Font::Body, look.text, Align::Center, false);
-            if item.size > 0 && [".png", ".jpg", ".jpeg", ".jfif", ".bmp", ".gif", ".tif", ".tiff", ".ico", ".webp", ".svg"].contains(&extension(&item.name).as_str()) {
+            if item.size > 0 && [".png", ".jpg", ".jpeg", ".jfif", ".bmp", ".gif", ".tif", ".tiff", ".ico", ".webp"].contains(&extension(&item.name).as_str()) {
                 self.canvas.text_in(tr("The file may be damaged or incomplete"), rect(r.l + 12., middle + 42., r.r - 12., middle + 62.), Font::Small, look.dim, Align::Center, false);
             }
+            return Default::default();
+        }
+        if large.is_none() && extension(&item.name) == ".svg" {
+            // The sign of the browser would only stand here to go again.
+            let middle = (r.t + r.b) / 2.;
+            self.canvas.text_in(tr("Loading\u{2026}"), rect(r.l + 12., middle - 11., r.r - 12., middle + 11.), Font::Small, self.look.dim, Align::Center, false);
             return Default::default();
         }
         let shown = large.or_else(|| self.picture(path, Some(item), 96., false, false));

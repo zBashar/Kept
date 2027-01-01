@@ -118,7 +118,8 @@ if ($Part -eq "looks" -or $Part -eq "arabic") {
   [IO.File]::WriteAllText("$work\Mark.svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><defs><style>.a{fill:#c25b2a}.b{fill:none;stroke:#222;stroke-width:6}</style></defs><path class="a" d="M10 70Q60-20 110 70Z"/><circle class="b" cx="145" cy="40" r="22"/><text x="176" y="50" font-size="22">DUNE</text></svg>')
   [IO.File]::WriteAllText("$work\White mark.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path fill="#fff" d="M2 20Q12-8 22 20Z"/></svg>')
   [IO.File]::WriteAllText("$work\Lost.png", "no picture at all"); [IO.File]::WriteAllText("$work\Void.jpg", ""); [IO.File]::WriteAllText("$work\Torn.svg", "<svg"); Start-Sleep 2
-  foreach ($n in "mark", "white", "lost", "void", "torn") { Keys $n 900; Keys " " 2500; Shot "look-$n"; Keys "{ESC}" 700 }; Keys "^+2" 2500; Shot "drawings"; Keys "^+6" 700
+  foreach ($n in "mark", "white", "lost", "void", "torn") { Keys $n 2500; Keys " " 2500; Shot "look-$n"; if ($n -eq "mark") { Start-Sleep 6; Shot "look-mark-later" }; Keys "{ESC}" 700 }
+  Keys "^+2" 1500; Keys "mark" 2500; Shot "drawings"; Keys "^+6" 700; Get-Content "$env:TEMP\kept-play.txt" -ErrorAction SilentlyContinue | ForEach-Object { "NOTE $_" }
   Open (@("kit_style=$style", "kit_style_dark=0", $details) + $also) "::pc"; Shot "this-pc"; Right (X 420) 180; Shot "menu-disk"; Keys "{ESC}" 500
   foreach ($s in "Liquid Glass", "Frosted", "Kashkool", "Linux", "Aero", "Clear") { Open (@("kit_style=$s", "kit_style_dark=$(if ($s -in 'Aero', 'Kashkool') { 0 } else { 1 })", "view=96`t0`t0`t0") + $also); Keys "cups" 700; Keys "%p" 1500; Shot "style-$($s.ToLower().Replace(' ', '-'))"; Keys "%p" 500; Right (X 420) 600; Shot "style-$($s.ToLower().Replace(' ', '-'))-menu"; Keys "{ESC}" 400 }
   Alive "at the end"

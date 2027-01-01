@@ -11,8 +11,9 @@ fn fonts() -> &'static usvg::FontdbResolver {
     static FONTS: OnceLock<usvg::FontdbResolver> = OnceLock::new();
     FONTS.get_or_init(|| {
         usvg::FontdbResolver::new(|| {
-            let mut all = usvg::fontdb::Database::new();
+            let (mut all, begun) = (usvg::fontdb::Database::new(), crate::base::ticks());
             all.load_system_fonts();
+            crate::peek::note(&format!("{} fonts for drawings read in {} ms", all.len(), crate::base::ticks() - begun));
             all.set_sans_serif_family("Segoe UI");
             all
         })
@@ -81,7 +82,9 @@ pub fn of(path: &str, size: u32) -> Option<Picture> {
     }
     _ = std::fs::create_dir_all(note.parent()?);
     _ = std::fs::write(&note, &me);
+    let begun = crate::base::ticks();
     let drawn = draw(&data, size);
+    crate::peek::note(&format!("drawing at {size}: {} in {} ms", if drawn.is_some() { "there" } else { "nothing" }, crate::base::ticks() - begun));
     _ = std::fs::remove_file(&note);
     drawn
 }
