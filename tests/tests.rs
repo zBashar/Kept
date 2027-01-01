@@ -219,6 +219,19 @@ fn servers(root: &str) {
     check!(found.len() == 2 && found[0].name == "شعار.txt" && found[0].size == 19 && found[1].name == "deeper" && found[1].folder);
 }
 
+/// SVG files: colours from a style sheet, letters, and what is none.
+fn drawings() {
+    let begun = ticks();
+    let page = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><style>.a{fill:#c25b2a}</style><rect class="a" width="50" height="100"/><text x="100" y="70" font-size="60" font-family="Georgia">D ق</text></svg>"##;
+    let p = kept::drawing::draw(page.as_bytes(), 400);
+    println!("a drawing with letters took {} ms", ticks() - begun);
+    check!(p.as_ref().is_some_and(|p| (p.width, p.height) == (400, 200) && p.dimensions == "200 x 100" && p.pixels[..4] == [0x2A, 0x5B, 0xC2, 255]));
+    let dark = |from: usize, to: usize| p.as_ref().map_or(0, |p| p.pixels.chunks(4).enumerate().filter(|(i, c)| (from..to).contains(&(i % 400)) && c[1] < 80).count());
+    check!(dark(200, 290) > 300);
+    check!(dark(300, 400) > 100);
+    check!(kept::drawing::draw(b"<svg", 400).is_none() && kept::drawing::draw(b"", 400).is_none());
+}
+
 fn office(root: &str) {
     use kept::office;
     check!(office::is("Offer.DOCX") && office::is("a.xlsx") && !office::is("a.doc"));
@@ -1729,6 +1742,7 @@ fn main() {
     own_keys();
     phone(&root);
     servers(&root);
+    drawings();
     office(&root);
     println!("packing");
     packing_speed(&root);

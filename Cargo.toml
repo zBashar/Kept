@@ -37,7 +37,7 @@ aes = "0.9"
 sha2 = "0.11"
 sha1 = "0.11"
 hmac = "0.13"
-resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] } # draws SVG files
+resvg = { version = "0.51", default-features = false, features = ["text", "raster-images"] } # draws SVG files
 
 [dependencies.windows]
 version = "0.101"
