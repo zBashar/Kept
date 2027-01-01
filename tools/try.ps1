@@ -107,7 +107,7 @@ DragTo 300 421 300 197; Shot "drag"; LetGo
 # A move writes the file at its new place first and takes the old one away after: wait for both.
 foreach ($n in 1..30) { if ((Test-Path "$work\Clients\notes.txt") -and -not (Test-Path "$work\notes.txt")) { break }; Start-Sleep -Milliseconds 500 }
 Check ((Test-Path "$work\Clients\notes.txt") -and -not (Test-Path "$work\notes.txt")) "dragging a file into a folder moves it (there: $(Test-Path "$work\Clients\notes.txt"), still here: $(Test-Path "$work\notes.txt"))"
-Keys "^z" 2000; Check (Test-Path "$work\notes.txt") "Ctrl+Z takes the move back"
+$watch = [Diagnostics.Stopwatch]::StartNew(); Keys "^z" 2000; $took = $watch.ElapsedMilliseconds; $hung = [W]::IsHungAppWindow($h); Check (Test-Path "$work\notes.txt") "Ctrl+Z takes the move back ($took ms, window hangs: $hung)"
 # On the Recycle Bin at the side it is deleted. Where that line stands depends on how many disks the PC has.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $bin = [Windows.Automation.AutomationElement]::FromHandle($h).FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), "Recycle Bin"))
