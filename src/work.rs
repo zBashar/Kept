@@ -72,6 +72,16 @@ struct Notes {
     binless: Vec<String>,
 }
 
+/// What was to be moved lies at its new place and no longer at the old one: it is done, whatever Windows said about it.
+/// Happens when another program reads the file in the very moment it arrives, or moves the same files too.
+fn arrived(op: &Op, before: &std::collections::HashMap<String, (u64, u64)>) -> bool {
+    if op.what != What::Move || op.bin.is_some() || op.over || op.from.is_empty() || exists(&op.from) {
+        return false;
+    }
+    let target = op.target();
+    exists(&target) && (is_folder(&target) || before.get(&key(&op.from)).is_some_and(|b| *b == about(&target)))
+}
+
 fn free<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -861,7 +871,18 @@ pub fn run_with(job: Job, ticket: &Arc<Ticket>) -> Done {
             let end = (at..ops.len()).find(|&i| ops[i].mode() != ops[at].mode()).unwrap_or(ops.len());
             let batch = &ops[at..end];
             at = end;
+            let before = batch.iter().filter(|o| o.what == What::Move && o.bin.is_none()).map(|o| (key(&o.from), about(&o.from))).collect();
             let result = perform(batch, ticket, &notes);
+            {
+                let mut n = free(&notes);
+                let (done, failed) = std::mem::take(&mut n.failed).into_iter().partition(|f: &(Op, HRESULT)| arrived(&f.0, &before));
+                n.failed = failed;
+                for (op, _) in done {
+                    if !n.made.iter().any(|m| same_path(m, &op.target())) {
+                        note(&mut n, &op, op.target(), None);
+                    }
+                }
+            }
             // What was on its way to take the place of an older file and did not get there.
             for o in batch.iter().filter(|o| !o.alias.is_empty()) {
                 let alias = join(&o.folder, &o.alias);

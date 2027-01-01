@@ -24,6 +24,8 @@ pub struct Picture {
     pub dimensions: String,
     /// The main colours, only for the preview of a picture.
     pub colors: Vec<u32>,
+    /// A picture file of which only the sign of its kind could be had: it is empty or broken.
+    pub sign: bool,
 }
 
 #[derive(Clone, Default)]
@@ -482,7 +484,14 @@ fn fetch(want: &Wanted, p: &mut Picture) {
     // What Windows shows as the icon of the program that opens it, Kept shows as what is in it.
     if want.thumbnail && !want.in_cloud && !want.folder && !want.by_type && want.size > 32 {
         let kind = extension(&want.path);
-        if matches!(kind.as_str(), ".pdf" | ".ai") && std::fs::metadata(crate::archive::open_path(&want.path)).is_ok_and(|m| m.len() < 400 << 20) {
+        if kind == ".svg" {
+            if let Some(drawn) = crate::drawing::of(&want.path, (want.size as u32).clamp(64, 2048)) {
+                *p = Picture { key: std::mem::take(&mut p.key), ..drawn };
+                if want.dimensions {
+                    p.colors = crate::convert::colors(&p.pixels);
+                }
+            }
+        } else if matches!(kind.as_str(), ".pdf" | ".ai") && std::fs::metadata(crate::archive::open_path(&want.path)).is_ok_and(|m| m.len() < 400 << 20) {
             match first_page(&want.path, (want.size as u32).clamp(64, 1024)) {
                 Ok(mut page) => {
                     // Names show without their ending, so the page says what it is: a small mark in its lower corner.
@@ -556,6 +565,7 @@ fn fetch(want: &Wanted, p: &mut Picture) {
                 // A film, a document or a design that shows what is in it also says which program it belongs to.
                 // A plain picture needs no such sign, and neither do folders or programs.
                 let kind = extension(&want.path);
+                p.sign = want.dimensions && want.thumbnail && !inside && !want.in_cloud && !want.folder && (kind == ".svg" || crate::convert::KINDS.contains(&kind.as_str()) && crate::convert::read(&want.path).is_err());
                 if inside && !want.folder && !want.by_type && !PLAIN.contains(&kind.as_str()) {
                     badge(p, &kind);
                 }

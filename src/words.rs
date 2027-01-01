@@ -593,6 +593,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Slant", "الميل"),
     ("Italic", "مائل"),
     ("For size", "للحجم"),
+    ("This picture cannot be shown", "لا يمكن عرض هذه الصورة"),
     ("This font cannot be shown", "لا يمكن عرض هذا الخط"),
     ("{} styles", "الأنماط: {}"),
     ("Variable", "متغيّر"),

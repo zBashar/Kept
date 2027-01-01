@@ -786,6 +786,9 @@ pub(crate) fn says_locked(path: &str) -> bool {
     has(&part[..read])
 }
 
+/// From here on a page that has not come yet says that it is on its way, in milliseconds.
+const SLOW: u64 = 600;
+
 #[derive(Default)]
 pub struct Pdf {
     /// Which file, and when it was last changed.
@@ -809,6 +812,8 @@ pub struct Pdf {
     /// The page to stand on as soon as its place is known: the one that was read at another size.
     pub stand: Option<usize>,
     pub failed: bool,
+    /// When it was opened. What takes longer than a moment says so.
+    since: u64,
     /// Why it could not be read: behind a password, or not.
     pub locked: bool,
 }
@@ -923,11 +928,15 @@ impl Window {
             let was = std::mem::take(&mut *pdf);
             *pdf = if was.key.starts_with(&same) && !was.shapes.is_empty() {
                 // The same file at another size: it stays at its page, and the pages that are there stand in for the new ones.
-                Pdf { key, ask: Some(ask), stand: Some(was.aim.unwrap_or(was.at.max(1) - 1)), at: was.at, shapes: was.shapes, pages: was.pages, thumbs: was.thumbs, ..Default::default() }
+                Pdf { key, ask: Some(ask), stand: Some(was.aim.unwrap_or(was.at.max(1) - 1)), since: ticks(), at: was.at, shapes: was.shapes, pages: was.pages, thumbs: was.thumbs, ..Default::default() }
             } else {
-                Pdf { key, ask: Some(ask), ..Default::default() }
+                Pdf { key, ask: Some(ask), since: ticks(), ..Default::default() }
             };
             let (path, hwnd, view) = (path.to_string(), self.hwnd.0 as isize, std::sync::Arc::downgrade(&pdf.here));
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(SLOW + 20));
+                unsafe { _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(HWND(hwnd as *mut _)), None, false) }
+            });
             std::thread::spawn(move || {
                 unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }
                 let tell = || unsafe { _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(HWND(hwnd as *mut _)), None, false) };
@@ -963,11 +972,14 @@ impl Window {
             drawn.retain(|d| d.0.strong_count() > 0); // what was drawn for a file that is no longer looked at
         }
         if pdf.shapes.is_empty() {
-            let (failed, locked) = (pdf.failed, pdf.locked);
+            let (failed, locked, slow) = (pdf.failed, pdf.locked, ticks() - pdf.since >= SLOW);
             drop(pdf);
             if !failed {
                 // Until Windows has opened it: the picture of the file.
                 self.paint_large(path, item, r, size);
+                if slow {
+                    c.text_in(tr("Loading\u{2026}"), rect(r.l + 12., r.b - 32., r.r - 12., r.b - 10.), Font::Small, look.dim, Align::Center, false);
+                }
                 return;
             }
             // It cannot be shown: the picture of the file, small, and a plain word why.
@@ -1068,7 +1080,13 @@ impl Window {
                 let place = rect(r.l, y, r.l + wide, y + page_tall);
                 match pdf.pages.get(&i) {
                     Some(page) => c.image(page, place, 1.),
-                    None => c.fill(place, rgb(0xFFFFFF, 1.), 0.),
+                    None => {
+                        c.fill(place, rgb(0xFFFFFF, 1.), 0.);
+                        if ticks() - pdf.since >= SLOW {
+                            let (top, end) = (place.t.max(r.t), place.b.min(r.b));
+                            c.text_in(tr("Loading\u{2026}"), rect(place.l, (top + end) / 2. - 11., place.r, (top + end) / 2. + 11.), Font::Small, rgb(0x6B6B6B, 1.), Align::Center, false);
+                        }
+                    }
                 }
                 c.stroke(place, look.field_line, 0., 1.);
             }

@@ -6,6 +6,7 @@ pub mod kit;
 pub mod archive;
 pub mod backup;
 pub mod bin;
+pub mod drawing;
 pub mod device;
 pub mod net;
 pub mod flow;

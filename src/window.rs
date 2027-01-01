@@ -307,6 +307,8 @@ pub struct Cached {
     pub used: Cell<u64>,
     pub dimensions: String,
     pub colors: Vec<u32>,
+    /// Only the sign of its kind: the picture in it cannot be shown.
+    pub sign: bool,
 }
 
 pub const T_CHANGED: usize = 1;
@@ -1467,7 +1469,7 @@ impl Window {
                 WM_PICTURE => {
                     let p = take::<Picture>(l);
                     let bitmap = self.canvas.bitmap(&p);
-                    self.pictures.insert(p.key, Cached { bitmap, used: Cell::new(self.frame), dimensions: p.dimensions, colors: p.colors });
+                    self.pictures.insert(p.key, Cached { bitmap, used: Cell::new(self.frame), dimensions: p.dimensions, colors: p.colors, sign: p.sign });
                     self.redraw();
                     Some(0)
                 }

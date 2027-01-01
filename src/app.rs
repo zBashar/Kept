@@ -85,6 +85,16 @@ fn take_over(home: Win, text: &str) -> bool {
     if paths.is_empty() || !paths.iter().all(whole) || kind != Kind::Recycle && !whole(&folder) {
         return false;
     }
+    // The same once more in the same moment is one wish, not two.
+    thread_local!(static LAST: RefCell<(String, u64)> = RefCell::default());
+    let twice = LAST.with_borrow_mut(|last| {
+        let twice = last.0 == text && ticks() - last.1 < 1500;
+        *last = (text.into(), ticks());
+        twice
+    });
+    if twice {
+        return true;
+    }
     crate::jobs::start(Job { kind, window: home, paths, folder, ..Default::default() }, WM_JOBDONE);
     true
 }

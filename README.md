@@ -167,4 +167,4 @@ If you run **Kept.exe** without installing it, turn **Kept in place of File Expl
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Kept uses the `windows` crates (MIT or Apache 2.0), `memchr` (MIT or Unlicense), `flate2` (MIT or Apache 2.0) with `zlib-rs` (Zlib), `qrcodegen` (MIT), `emojis` (MIT or Apache 2.0, with Unicode data under Unicode-3.0), `sevenz-rust2` with `lzma-rust2` (Apache 2.0), `rar-reader` (BSD 2-Clause; a port of libarchive's RAR readers, Copyright 2003-2007 Tim Kientzle, 2011 Andres Mejia, 2018 Grzegorz Antoniak) and libwebp through the `webp` crate (BSD 3-Clause, Copyright 2010 Google Inc.).
+MIT, see [LICENSE](LICENSE). Kept uses the `windows` crates (MIT or Apache 2.0), `memchr` (MIT or Unlicense), `flate2` (MIT or Apache 2.0) with `zlib-rs` (Zlib), `qrcodegen` (MIT), `resvg` (MIT or Apache 2.0), `emojis` (MIT or Apache 2.0, with Unicode data under Unicode-3.0), `sevenz-rust2` with `lzma-rust2` (Apache 2.0), `rar-reader` (BSD 2-Clause; a port of libarchive's RAR readers, Copyright 2003-2007 Tim Kientzle, 2011 Andres Mejia, 2018 Grzegorz Antoniak) and libwebp through the `webp` crate (BSD 3-Clause, Copyright 2010 Google Inc.).

@@ -103,6 +103,8 @@ if ($Part -in "all", "use") {
 Shot "details"
 # Other programs can ask what the window is made of: a screen reader, or Snipt when it captures one panel.
 & pwsh -NoProfile -File "$PSScriptRoot\describe.ps1" ([long]$h) | ForEach-Object { $_; if ($_ -like "FAILED*") { $fails++ } }
+# A key that means nothing: how long the first one takes by itself, and how long Kept takes to answer after it.
+$watch = [Diagnostics.Stopwatch]::StartNew(); Keys "{F15}" 0; "the first key took $($watch.ElapsedMilliseconds) ms"
 DragTo 300 421 300 197; Shot "drag"; LetGo
 # A move writes the file at its new place first and takes the old one away after: wait for both.
 foreach ($n in 1..30) { if ((Test-Path "$work\Clients\notes.txt") -and -not (Test-Path "$work\notes.txt")) { break }; Start-Sleep -Milliseconds 500 }

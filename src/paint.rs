@@ -482,6 +482,8 @@ impl Window {
         let shape = real.width as f32 / real.height as f32;
         match numbers[..] {
             // Only believed when it has the shape of the picture: a turned photo says its sizes the other way round.
+            // A drawing has no size of its own: as large as the window lets it be.
+            _ if extension(&item.name) == ".svg" => Some((real.width as f32 * 4., real.height as f32 * 4.)),
             [w, h] if h > 0. && ((w / h) / shape - 1.).abs() < 0.05 => Some((w / s, h / s)),
             [w, h] if w > 0. && ((h / w) / shape - 1.).abs() < 0.05 => Some((h / s, w / s)),
             _ => Some((real.width as f32 / s, real.height as f32 / s)),
@@ -2197,6 +2199,17 @@ impl Window {
             let fit = (r.w() / real.width as f32).min(r.h() / real.height as f32);
             let (w, h) = (real.width as f32 * fit, real.height as f32 * fit);
             self.canvas.image(small, rect(r.l + (r.w() - w) / 2., r.t + (r.h() - h) / 2., r.l + (r.w() + w) / 2., r.t + (r.h() + h) / 2.), 1.);
+            return Default::default();
+        }
+        if large.is_some_and(|p| p.sign) && r.h() > 150. && r.w() > 150. {
+            // The sign of its kind, small, and a plain word why there is no more.
+            let (middle, look) = ((r.t + r.b) / 2., &self.look);
+            self.draw_picture(large.and_then(|p| p.bitmap.as_ref()), rect(r.l, (middle - 96.).max(r.t), r.r, middle + 8.), 1.);
+            let why = if item.size == 0 { tr("This file is empty") } else { tr("This picture cannot be shown") };
+            self.canvas.text_in(why, rect(r.l + 12., middle + 20., r.r - 12., middle + 42.), Font::Body, look.text, Align::Center, false);
+            if item.size > 0 && [".png", ".jpg", ".jpeg", ".jfif", ".bmp", ".gif", ".tif", ".tiff", ".ico", ".webp", ".svg"].contains(&extension(&item.name).as_str()) {
+                self.canvas.text_in(tr("The file may be damaged or incomplete"), rect(r.l + 12., middle + 42., r.r - 12., middle + 62.), Font::Small, look.dim, Align::Center, false);
+            }
             return Default::default();
         }
         let shown = large.or_else(|| self.picture(path, Some(item), 96., false, false));
