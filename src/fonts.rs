@@ -178,13 +178,17 @@ fn spread() {
     unsafe { _ = SendNotifyMessageW(HWND_BROADCAST, WM_FONTCHANGE, WPARAM(0), LPARAM(0)) }
 }
 
-fn unlist(name: &str, file: &str) {
-    unsafe {
-        for _ in 0..10 {
-            if !RemoveFontResourceW(&h(file)).as_bool() {
-                break;
-            }
+fn unload(file: &str) {
+    for _ in 0..10 {
+        if !unsafe { RemoveFontResourceW(&h(file)) }.as_bool() {
+            break;
         }
+    }
+}
+
+fn unlist(name: &str, file: &str) {
+    unload(file);
+    unsafe {
         _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(LIST), &HSTRING::from(name));
     }
 }
@@ -205,24 +209,31 @@ pub fn install(path: &str) -> Option<String> {
         }
         std::fs::write(&file, &data).ok()?;
     }
-    // Another version of the same font gives way to this one.
-    for (name, old) in mine(&facts) {
-        unlist(&name, &old);
-        if !same_path(&old, &file) && same(&old) && inside(&old, &folder) {
-            _ = std::fs::remove_file(&old);
-        }
-    }
+    let before = mine(&facts);
     let name = format!("{} ({})", facts.full.join(" & "), if facts.post { "OpenType" } else { "TrueType" });
     let units: Vec<u16> = file.encode_utf16().chain([0]).collect();
     let done = unsafe {
         AddFontResourceW(&h(&file)) > 0 && RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(LIST), &HSTRING::from(&name), REG_SZ.0, Some(units.as_ptr() as *const _), units.len() as u32 * 2) == ERROR_SUCCESS
     };
     if !done {
-        unlist(&name, &file);
+        // What was there before stays as it was.
+        unsafe { _ = RemoveFontResourceW(&h(&file)) };
         if !there {
             _ = std::fs::remove_file(&file);
         }
         return None;
+    }
+    // Another version of the same font gives way to this one, now that this one is in place.
+    for (old_name, old) in before {
+        if !same_path(&old, &file) {
+            unload(&old);
+            if same(&old) && inside(&old, &folder) {
+                _ = std::fs::remove_file(&old);
+            }
+        }
+        if old_name != name {
+            unsafe { _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(LIST), &HSTRING::from(&old_name)) };
+        }
     }
     Some(if facts.family.is_empty() { facts.full[0].clone() } else { facts.family })
 }
