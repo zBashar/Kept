@@ -21,6 +21,9 @@ pub fn items(paths: &[String]) -> Option<IShellItemArray> {
         let ids: Vec<*const ITEMIDLIST> = paths
             .iter()
             .filter_map(|p| {
+                if crate::device::is(p) {
+                    return crate::device::item(p).and_then(|i| SHGetIDListFromObject(&i)).ok().map(|id| id as *const _);
+                }
                 let mut id = std::ptr::null_mut();
                 SHParseDisplayName(&h(p), None, &mut id, 0, None).ok().map(|_| id as *const _)
             })

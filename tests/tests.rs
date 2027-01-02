@@ -551,6 +551,10 @@ fn archives(root: &str) {
     println!("windows listed {:?}", shown.iter().map(|e| (e.name.clone(), e.folder, e.size, e.path.len())).collect::<Vec<_>>());
     let alone = shown.iter().find(|e| e.name == "alone.txt").cloned().unwrap_or_default();
     check!(shown.len() == 2 && !alone.folder && alone.size == 3 && shown.iter().any(|e| e.folder));
+    // Its address is not what it is found by: that is how places in a device are reached whose address Windows cannot read.
+    check!(kept::device::name(&alone.path) == "alone.txt" && kept::device::item(&alone.path).is_ok());
+    check!(kept::device::walk(&zip, &shown.iter().find(|e| e.folder).map_or(String::new(), |e| join(&e.path, "deep\\photo.jpg"))).is_some());
+    check!(kept::device::walk(&zip, &join(&zip, "no such\\photo.jpg")).is_none());
     let out = join(&f, "from windows");
     make(&out);
     let got = if alone.path.is_empty() { Ok(Vec::new()) } else { kept::device::take(&[alone.path.clone()], &out, || true) };

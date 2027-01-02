@@ -545,6 +545,8 @@ fn fetch(want: &Wanted, p: &mut Picture) {
             // Any file of this kind looks the same, so describe one instead of opening one.
             let bind: IFileSystemBindData = About(std::sync::Mutex::new(WIN32_FIND_DATAW { dwFileAttributes: kind.0, ..Default::default() })).into();
             CreateBindCtx(0).and_then(|c| c.RegisterObjectParam(w!("File System Bind Data"), &bind).and_then(|_| SHCreateItemFromParsingName(&path, &c))).ok()
+        } else if crate::device::is(&want.path) {
+            crate::device::item(&want.path).ok()
         } else {
             SHCreateItemFromParsingName(&path, None).ok()
         };
