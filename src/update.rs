@@ -192,6 +192,14 @@ pub fn begin_installed(tests: bool) {
     }
 }
 
+/// Whether the switch for test versions is on show. They are for whoever builds and tries the programs, so other people
+/// never see it: only a PC with the mark below does, and a copy that followed them when it was started, so that
+/// nobody is left with a switch that cannot be turned off. The answer holds until the program ends.
+pub fn tester(tests: bool) -> bool {
+    static SHOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SHOWN.get_or_init(|| tests || crate::switch::number("Software\\Kashkool Kit", "Tester") == Some(1))
+}
+
 /// Looks for an update of an installed copy. When someone asked, the installer's task is started now and given a
 /// while; otherwise only what that task did by itself is noticed.
 fn look_installed(asked: bool, places: &[String]) -> What {

@@ -156,7 +156,7 @@ If you run **Kept.exe** without installing it, turn **Kept in place of File Expl
 
 ### Publishing one
 
-- **To try it first:** push to the branch `test`. GitHub builds it, tests it on Windows and replaces the test version. Only copies with **Test versions** on get it.
+- **To try it first:** push to the branch `test`. GitHub builds it, tests it on Windows and replaces the test version. Only copies set up to follow test versions get it.
 - **For everyone:** raise the version in `Cargo.toml` and push to `main`. The text of the release page is `docs/releases/v<version>.md`, and changing that file later changes the page.
 
 ## More tools

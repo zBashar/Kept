@@ -18,7 +18,7 @@ const MOST: usize = 64 << 20;
 /// How many of the backups made by itself are kept, and how many are offered.
 const KEPT: usize = 5;
 /// What a reset leaves alone: which files carry a colour or a tag is somebody's work and no setting.
-const WORK: [&str; 5] = ["color=", "tag=", "order=", "tests=", "language="];
+const WORK: [&str; 6] = ["color=", "tag=", "order=", "tests=", "early=", "language="];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Reset {

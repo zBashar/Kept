@@ -368,8 +368,12 @@ impl Window {
             check(TESTS, tr("Test versions"), a.settings.tests),
             line(0, &format!("{} {}", crate::NAME, crate::VERSION)).when(false),
         ];
+        let tester = update::tester(a.settings.tests);
         drop(a);
         let mut lines = lines;
+        if !tester {
+            lines.retain(|l| l.id != TESTS);
+        }
         if self.tab().drives() || crate::net::is(&self.tab().path) {
             // Before "Style": the places of other computers.
             lines.splice(9..9, [gap(), line(MAP, tr("Give a shared folder a drive letter\u{2026}")), line(UNMAP, tr("Take a drive letter away\u{2026}"))]);

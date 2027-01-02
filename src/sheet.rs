@@ -596,7 +596,9 @@ impl Window {
             }
             _ => {
                 p.y += 8.;
-                p.toggle(TESTS, tr("Test versions"), tr("Get changes early, before they are released to everyone. They can have rough edges."), settings.tests);
+                if crate::update::tester(settings.tests) {
+                    p.toggle(TESTS, tr("Test versions"), tr("Get changes early, before they are released to everyone. They can have rough edges."), settings.tests);
+                }
                 p.action(BACKUP, tr("Backup"), tr("Settings, folder colours, tags, shortcuts and tools in one file in Documents. A backup in Documents or Downloads can be restored here."), tr("Save a backup"));
                 let sure = |id: usize, words: String| if sheet.sure == Some(id) { tr("Press again").to_string() } else { words };
                 let made: Vec<String> = sheet.backups.iter().enumerate().map(|(i, b)| sure(BRING + i, b.1.clone())).collect();
