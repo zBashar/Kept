@@ -50,7 +50,7 @@ function In-Kept($title, $what) {
 function Flip {
   $w = [S]::Of("KeptWindow")[0].Key; [S]::MoveWindow($w, 10, 10, 1000, 690, $true) | Out-Null; [S]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
   Click 100 32; Click 688 122 900; Shot "more-$args"
-  Keys "{UP 4}"; Keys "{ENTER}" 2500; Shot "switched-$args"
+  Keys "{UP 3}"; Keys "{ENTER}" 2500; Shot "switched-$args"
 }
 $work = "C:\Switch"
 New-Item -ItemType Directory -Force "$work\One", "$work\Two", "$work\Three", "$work\Four", "$work\Five", "$work\Six" | Out-Null

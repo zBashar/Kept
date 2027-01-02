@@ -92,12 +92,12 @@ function Again { # Kept has started itself again: find it, bring it to the same 
   Start-Sleep 6; $script:p = Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if (-not $script:p) { return $false }
   $script:h = $script:p.MainWindowHandle; [M]::SetForegroundWindow($script:h) | Out-Null; [M]::SetWindowPos($script:h, [IntPtr]::Zero, 0, 0, 1016, 712, 0x14) | Out-Null; Start-Sleep 1; $true
 }
-Open $work @("kit_style=Frosted", "kit_style_dark=1"); Keys "^," 1500; Click 862 118 1500; Click 658 317 2000; Shot "backup-saved"
+Open $work @("kit_style=Frosted", "kit_style_dark=1"); Keys "^," 1500; Click 862 118 1500; Click 658 248 2000; Shot "backup-saved"
 $zip = @(Get-ChildItem ([Environment]::GetFolderPath("MyDocuments")) -Filter "Kept backup *.zip"); Check ($zip.Count -eq 1) "Save a backup puts one file among the documents: $($zip.Name)"
 if ($zip.Count) { Check ((tar -tf $zip[0].FullName) -contains "settings.txt") "and it is an ordinary zip with the settings" }
-Click 650 509 1000; Shot "reset-asked"; Check ((Worn) -eq "Frosted") "one press resets nothing: $(Worn)"
-Click 650 509 500; $there = Again; Check ($there -and (Worn) -ne "Frosted") "the second press resets the settings and Kept is back: [$(Worn)]"; Shot "reset-done"
-Keys "{ESC}" 500; Keys "^," 1500; Click 862 118 1500; Shot "restore-offered"; Click 660 406 1000; Shot "restore-asked"; Click 660 406 500; $there = Again; Check ($there -and (Worn) -eq "Frosted") "a backup brings the settings back: [$(Worn)]"; Shot "restore-done"
+Click 650 440 1000; Shot "reset-asked"; Check ((Worn) -eq "Frosted") "one press resets nothing: $(Worn)"
+Click 650 440 500; $there = Again; Check ($there -and (Worn) -ne "Frosted") "the second press resets the settings and Kept is back: [$(Worn)]"; Shot "reset-done"
+Keys "{ESC}" 500; Keys "^," 1500; Click 862 118 1500; Shot "restore-offered"; Click 660 337 1000; Shot "restore-asked"; Click 660 337 500; $there = Again; Check ($there -and (Worn) -eq "Frosted") "a backup brings the settings back: [$(Worn)]"; Shot "restore-done"
 if ($Often) { Settings-Often $Often }
 Get-Content $stalls
 "$fails failed"; exit $fails
